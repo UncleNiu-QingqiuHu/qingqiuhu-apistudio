@@ -1,16 +1,28 @@
-mod commands;
-mod db;
-mod http;
-mod model;
+//! 青丘湖 API Studio（Rust + Tauri 2 后端库入口）。
 
-use std::sync::Mutex;
-use std::time::Duration;
+pub mod agent;
+pub mod assert;
+pub mod commands;
+pub mod convert;
+pub mod db;
+pub mod http;
+pub mod mcp;
+pub mod mock;
+pub mod model;
+pub mod runner;
+pub mod runtime;
+pub mod script;
+pub mod tools;
+pub mod variables;
+
+use std::sync::Arc;
 
 use tauri::Manager;
 
+use crate::runtime::Core;
+
 pub struct AppState {
-    pub db: Mutex<rusqlite::Connection>,
-    pub client: reqwest::Client,
+    pub core: Arc<Core>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -20,21 +32,55 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let conn = db::init(dir.join("qingqiuhu-api.db"))?;
-            let client = reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(15))
-                .timeout(Duration::from_secs(120))
-                .build()?;
-            app.manage(AppState { db: Mutex::new(conn), client });
+            let db_path = dir.join(runtime::DB_FILE_NAME);
+            let core = Core::open(&db_path).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            app.manage(AppState { core });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_app_info,
+            commands::get_settings,
+            commands::save_settings,
+            commands::test_agent_connection,
+            commands::list_projects,
+            commands::save_project,
+            commands::delete_project,
+            commands::list_folders,
+            commands::save_folder,
+            commands::delete_folder,
             commands::list_apis,
+            commands::get_api,
             commands::save_api,
             commands::delete_api,
-            commands::get_env,
-            commands::save_env,
+            commands::list_environments,
+            commands::save_environment,
+            commands::delete_environment,
             commands::send_request,
+            commands::list_history,
+            commands::clear_history,
+            commands::list_test_cases,
+            commands::save_test_case,
+            commands::delete_test_case,
+            commands::list_test_suites,
+            commands::save_test_suite,
+            commands::delete_test_suite,
+            commands::run_test_case,
+            commands::run_test_suite,
+            commands::list_flows,
+            commands::save_flow,
+            commands::delete_flow,
+            commands::run_flow,
+            commands::list_mock_rules,
+            commands::save_mock_rule,
+            commands::delete_mock_rule,
+            commands::mock_status,
+            commands::mock_start,
+            commands::mock_stop,
+            commands::import_collection,
+            commands::export_project,
+            commands::generate_code,
+            commands::parse_curl,
+            commands::agent_chat,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

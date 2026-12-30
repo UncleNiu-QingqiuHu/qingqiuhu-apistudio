@@ -1,13 +1,21 @@
 <script setup lang="ts">
 import type { KV } from "../types";
 
-const props = defineProps<{ rows: KV[] }>();
+const props = withDefaults(
+  defineProps<{
+    rows: KV[];
+    keyPlaceholder?: string;
+    valuePlaceholder?: string;
+    showDescription?: boolean;
+  }>(),
+  { keyPlaceholder: "Key", valuePlaceholder: "Value", showDescription: false },
+);
 const emit = defineEmits<{ "update:rows": [rows: KV[]] }>();
 
-function update(i: number, patch: Partial<KV>) {
+function patch(i: number, p: Partial<KV>) {
   emit(
     "update:rows",
-    props.rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)),
+    props.rows.map((r, idx) => (idx === i ? { ...r, ...p } : r)),
   );
 }
 
@@ -19,32 +27,45 @@ function remove(i: number) {
 }
 
 function add() {
-  emit("update:rows", [...props.rows, { key: "", value: "", enabled: true }]);
+  emit("update:rows", [...props.rows, { key: "", value: "", enabled: true, description: "" }]);
 }
 
 function onCheck(i: number, e: Event) {
-  update(i, { enabled: (e.target as HTMLInputElement).checked });
+  patch(i, { enabled: (e.target as HTMLInputElement).checked });
 }
 
-function onInput(i: number, field: "key" | "value", e: Event) {
-  update(i, { [field]: (e.target as HTMLInputElement).value });
+function onField(i: number, field: "key" | "value" | "description", e: Event) {
+  const value = (e.target as HTMLInputElement).value;
+  emit(
+    "update:rows",
+    props.rows.map((r, idx) => {
+      if (idx !== i) return r;
+      if (field === "key") return { ...r, key: value };
+      if (field === "value") return { ...r, value };
+      return { ...r, description: value };
+    }),
+  );
 }
 </script>
 
 <template>
   <div class="kv">
-    <div class="kv-row kv-head">
+    <div class="kv-row" :class="{ 'with-desc': showDescription, 'kv-head': true }">
       <span></span>
-      <span>Key</span>
-      <span>Value</span>
+      <span>{{ keyPlaceholder }}</span>
+      <span>{{ valuePlaceholder }}</span>
+      <span v-if="showDescription">描述</span>
       <span></span>
     </div>
-    <div v-for="(r, i) in rows" :key="i" class="kv-row">
+    <div v-for="(r, i) in rows" :key="i" class="kv-row" :class="{ 'with-desc': showDescription }">
       <input type="checkbox" :checked="r.enabled" @change="onCheck(i, $event)" />
-      <input :value="r.key" placeholder="key" @input="onInput(i, 'key', $event)" />
-      <input :value="r.value" placeholder="value" @input="onInput(i, 'value', $event)" />
-      <button class="icon-btn" title="删除" @click="remove(i)">×</button>
+      <input :value="r.key" :placeholder="keyPlaceholder" @input="onField(i, 'key', $event)" />
+      <input :value="r.value" :placeholder="valuePlaceholder" @input="onField(i, 'value', $event)" />
+      <input v-if="showDescription" :value="r.description ?? ''" placeholder="说明" @input="onField(i, 'description', $event)" />
+      <button class="icon-btn" title="删除该行" @click="remove(i)">×</button>
     </div>
-    <button class="add-row" @click="add">+ 添加一行</button>
+    <div>
+      <button class="btn sm" @click="add">+ 添加一行</button>
+    </div>
   </div>
 </template>

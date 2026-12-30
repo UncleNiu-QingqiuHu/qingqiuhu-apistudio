@@ -1,13 +1,22 @@
 [package]
-name = "qingqiuhu-api"
-version = "0.1.0"
-description = "青丘湖 API —— 基于 Rust + Tauri 2 的轻量接口调试工具"
-authors = ["BobCheung"]
+name = "qingqiuhu-apistudio"
+version = "0.2.0"
+description = "青丘湖 API Studio —— 基于 Rust + Tauri 2 的 API 调试与协作工作台，内置 API Agent 与 MCP（stdio）"
+authors = ["bobcheung <bob@qingqiuhu.com>"]
 edition = "2024"
+rust-version = "1.85"
 
 [lib]
-name = "qingqiuhu_api_lib"
+name = "qingqiuhu_apistudio_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "qingqiuhu-apistudio"
+path = "src/main.rs"
+
+[[bin]]
+name = "apistudio-mcp"
+path = "src/bin/apistudio_mcp.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -17,13 +26,21 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate", "stream"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "io-std", "net"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "gzip", "brotli", "deflate", "zstd", "stream", "json", "cookies", "multipart", "charset", "http2", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 futures-util = "0.3"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 chrono = "0.4"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.23"
+urlencoding = "2"
+regex = "1"
+boa_engine = "0.22"
+axum = "0.8"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tempfile = "3"
 
 [profile.release]
 codegen-units = 1

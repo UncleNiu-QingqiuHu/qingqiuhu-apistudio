@@ -1,0 +1,98 @@
+// 后端命令的统一封装。所有命令参数均为 snake_case（Rust 侧标注 rename_all = "snake_case"）。
+
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  AgentConfig,
+  AgentMessage,
+  AgentReply,
+  ApiDoc,
+  AppInfo,
+  AppSettings,
+  Environment,
+  ExecuteOutcome,
+  Flow,
+  FlowReport,
+  Folder,
+  HistoryItem,
+  ImportSummary,
+  MockRule,
+  MockStatus,
+  Project,
+  RequestSpec,
+  SuiteReport,
+  TestCase,
+  TestCaseResult,
+  TestSuite,
+  KV,
+} from "./types";
+
+export const api = {
+  // 信息与设置
+  getAppInfo: () => invoke<AppInfo>("get_app_info"),
+  getSettings: () => invoke<AppSettings>("get_settings"),
+  saveSettings: (settings: AppSettings) => invoke<AppSettings>("save_settings", { settings }),
+  testAgentConnection: (cfg: AgentConfig) => invoke<string>("test_agent_connection", { cfg }),
+
+  // 项目 / 目录 / 接口
+  listProjects: () => invoke<Project[]>("list_projects"),
+  saveProject: (project: Project) => invoke<Project>("save_project", { project }),
+  deleteProject: (id: number) => invoke<void>("delete_project", { id }),
+  listFolders: (project_id: number) => invoke<Folder[]>("list_folders", { project_id }),
+  saveFolder: (folder: Folder) => invoke<Folder>("save_folder", { folder }),
+  deleteFolder: (id: number) => invoke<void>("delete_folder", { id }),
+  listApis: (project_id: number) => invoke<ApiDoc[]>("list_apis", { project_id }),
+  getApi: (id: number) => invoke<ApiDoc | null>("get_api", { id }),
+  saveApi: (api: ApiDoc) => invoke<ApiDoc>("save_api", { api }),
+  deleteApi: (id: number) => invoke<void>("delete_api", { id }),
+
+  // 环境
+  listEnvironments: () => invoke<Environment[]>("list_environments"),
+  saveEnvironment: (env: Environment) => invoke<Environment>("save_environment", { env }),
+  deleteEnvironment: (id: number) => invoke<void>("delete_environment", { id }),
+
+  // 请求与历史
+  sendRequest: (payload: {
+    api_id: number | null;
+    project_id: number;
+    spec: RequestSpec;
+    env_id: number;
+    save_history: boolean;
+  }) => invoke<ExecuteOutcome>("send_request", { payload }),
+  listHistory: (limit?: number) => invoke<HistoryItem[]>("list_history", { limit: limit ?? null }),
+  clearHistory: () => invoke<void>("clear_history"),
+
+  // 自动化测试
+  listTestCases: (project_id: number) => invoke<TestCase[]>("list_test_cases", { project_id }),
+  saveTestCase: (case_: TestCase) => invoke<TestCase>("save_test_case", { case: case_ }),
+  deleteTestCase: (id: number) => invoke<void>("delete_test_case", { id }),
+  listTestSuites: (project_id: number) => invoke<TestSuite[]>("list_test_suites", { project_id }),
+  saveTestSuite: (suite: TestSuite) => invoke<TestSuite>("save_test_suite", { suite }),
+  deleteTestSuite: (id: number) => invoke<void>("delete_test_suite", { id }),
+  runTestCase: (case_id: number) => invoke<TestCaseResult>("run_test_case", { case_id }),
+  runTestSuite: (suite_id: number) => invoke<SuiteReport>("run_test_suite", { suite_id }),
+
+  // 流程测试
+  listFlows: (project_id: number) => invoke<Flow[]>("list_flows", { project_id }),
+  saveFlow: (flow: Flow) => invoke<Flow>("save_flow", { flow }),
+  deleteFlow: (id: number) => invoke<void>("delete_flow", { id }),
+  runFlow: (flow_id: number) => invoke<FlowReport>("run_flow", { flow_id }),
+
+  // Mock
+  listMockRules: (project_id: number) => invoke<MockRule[]>("list_mock_rules", { project_id }),
+  saveMockRule: (rule: MockRule) => invoke<MockRule>("save_mock_rule", { rule }),
+  deleteMockRule: (id: number) => invoke<void>("delete_mock_rule", { id }),
+  mockStatus: () => invoke<MockStatus>("mock_status"),
+  mockStart: (port?: number) => invoke<MockStatus>("mock_start", { port: port ?? null }),
+  mockStop: () => invoke<MockStatus>("mock_stop"),
+
+  // 导入导出 / 代码生成
+  importCollection: (project_id: number, format: string, content: string) =>
+    invoke<ImportSummary>("import_collection", { project_id, format, content }),
+  exportProject: (project_id: number, format: string) => invoke<string>("export_project", { project_id, format }),
+  generateCode: (spec: RequestSpec, vars: KV[], language: string) =>
+    invoke<string>("generate_code", { spec, vars, language }),
+  parseCurl: (command: string) => invoke<RequestSpec>("parse_curl", { command }),
+
+  // API Agent
+  agentChat: (messages: AgentMessage[]) => invoke<AgentReply>("agent_chat", { messages }),
+};

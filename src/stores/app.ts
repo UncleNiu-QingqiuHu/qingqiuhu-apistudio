@@ -1,0 +1,587 @@
+import { defineStore } from "pinia";
+import { computed, ref } from "vue";
+import { api } from "../api";
+import type {
+  ApiDoc,
+  AppInfo,
+  AppSettings,
+  Environment,
+  ExecuteOutcome,
+  Folder,
+  HistoryItem,
+  KV,
+  MockStatus,
+  Project,
+  RequestSpec,
+  RequestTabState,
+  RespTabKey,
+  TestResult,
+  ViewKey,
+} from "../types";
+
+let tabSeq = 0;
+let toastId = 0;
+
+export function emptyAuth() {
+  return {
+    auth_type: "none",
+    bearer_token: "",
+    basic_username: "",
+    basic_password: "",
+    api_key_name: "",
+    api_key_value: "",
+    api_key_in: "header",
+    oauth2_token: "",
+    oauth2_header_prefix: "Bearer",
+    oauth2_add_to: "header",
+    oauth2_query_name: "",
+  };
+}
+
+export function emptySpec(): RequestSpec {
+  return {
+    method: "GET",
+    url: "",
+    query: [],
+    headers: [],
+    cookies: [],
+    auth: emptyAuth(),
+    body_type: "none",
+    body: "",
+    form_data: [],
+    urlencoded: [],
+    pre_script: "",
+    post_script: "",
+    assertions: [],
+  };
+}
+
+export function pickSpec(apiDoc: ApiDoc): RequestSpec {
+  return {
+    method: apiDoc.method || "GET",
+    url: apiDoc.url || "",
+    query: structuredClone(apiDoc.query ?? []),
+    headers: structuredClone(apiDoc.headers ?? []),
+    cookies: structuredClone(apiDoc.cookies ?? []),
+    auth: { ...emptyAuth(), ...(apiDoc.auth ?? {}) },
+    body_type: apiDoc.body_type || "none",
+    body: apiDoc.body ?? "",
+    form_data: structuredClone(apiDoc.form_data ?? []),
+    urlencoded: structuredClone(apiDoc.urlencoded ?? []),
+    pre_script: apiDoc.pre_script ?? "",
+    post_script: apiDoc.post_script ?? "",
+    assertions: structuredClone(apiDoc.assertions ?? []),
+  };
+}
+
+function defaultSettings(): AppSettings {
+  return {
+    verify_tls: true,
+    follow_redirects: true,
+    timeout_ms: 60000,
+    history_limit: 500,
+    active_env_id: 0,
+    last_project_id: 0,
+    global_vars: [],
+    agent: {
+      base_url: "https://api.openai.com/v1",
+      api_key: "",
+      model: "gpt-4o-mini",
+      temperature: 0.2,
+      max_steps: 8,
+    },
+    mock_port: 3658,
+  };
+}
+
+export function errText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  try {
+    return JSON.stringify(e);
+  } catch {
+    return String(e);
+  }
+}
+
+export const useAppStore = defineStore("app", () => {
+  const projects = ref<Project[]>([]);
+  const folders = ref<Folder[]>([]);
+  const apis = ref<ApiDoc[]>([]);
+  const environments = ref<Environment[]>([]);
+  const activeProjectId = ref(0);
+  const activeEnvId = ref(0);
+  const globalVars = ref<KV[]>([]);
+  const settings = ref<AppSettings>(defaultSettings());
+  const appInfo = ref<AppInfo | null>(null);
+  const history = ref<HistoryItem[]>([]);
+  const tabs = ref<RequestTabState[]>([]);
+  const activeTabKey = ref("");
+  const currentView = ref<ViewKey>("workbench");
+  const mockStatus = ref<MockStatus>({ running: false, port: 3658, url: "", rule_count: 0, logs: [] });
+  const toast = ref<{ text: string; kind: "info" | "ok" | "err"; id: number } | null>(null);
+  const dialog = ref<{
+    open: boolean;
+    kind: "confirm" | "prompt";
+    title: string;
+    message: string;
+    value: string;
+    resolver: ((v: string | null) => void) | null;
+  }>({ open: false, kind: "confirm", title: "", message: "", value: "", resolver: null });
+
+  let toastTimer: number | undefined;
+
+  const activeEnv = computed<Environment | null>(
+    () => environments.value.find((e) => e.id === activeEnvId.value) ?? environments.value[0] ?? null,
+  );
+  const activeTab = computed<RequestTabState | null>(
+    () => tabs.value.find((t) => t.key === activeTabKey.value) ?? null,
+  );
+  const activeProject = computed<Project | null>(
+    () => projects.value.find((p) => p.id === activeProjectId.value) ?? null,
+  );
+  const mergedVars = computed<KV[]>(() => {
+    const map = new Map<string, string>();
+    const push = (list: KV[] | undefined) => {
+      for (const kv of list ?? []) {
+        if (kv.enabled && kv.key.trim()) map.set(kv.key.trim(), kv.value);
+      }
+    };
+    push(globalVars.value);
+    push(activeEnv.value?.vars);
+    return [...map.entries()].map(([key, value]) => ({ key, value, enabled: true }));
+  });
+
+  function notify(text: string, kind: "info" | "ok" | "err" = "info") {
+    toast.value = { text, kind, id: ++toastId };
+    if (toastTimer) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => {
+      toast.value = null;
+    }, kind === "err" ? 6000 : 3000);
+  }
+
+  function askConfirm(message: string, title = "请确认"): Promise<boolean> {
+    return new Promise((resolve) => {
+      dialog.value = {
+        open: true,
+        kind: "confirm",
+        title,
+        message,
+        value: "",
+        resolver: (v) => resolve(v === "yes"),
+      };
+    });
+  }
+
+  function askText(title: string, message: string, defaultValue = ""): Promise<string | null> {
+    return new Promise((resolve) => {
+      dialog.value = { open: true, kind: "prompt", title, message, value: defaultValue, resolver: resolve };
+    });
+  }
+
+  function resolveDialog(v: string | null) {
+    const r = dialog.value.resolver;
+    dialog.value = { ...dialog.value, open: false, resolver: null };
+    r?.(v);
+  }
+
+  async function saveSettings(next: AppSettings) {
+    settings.value = await api.saveSettings(next);
+    globalVars.value = settings.value.global_vars;
+    activeEnvId.value = settings.value.active_env_id || activeEnvId.value;
+    return settings.value;
+  }
+
+  async function bootstrap() {
+    try {
+      const [info, st, list, envs, mock] = await Promise.all([
+        api.getAppInfo(),
+        api.getSettings(),
+        api.listProjects(),
+        api.listEnvironments(),
+        api.mockStatus(),
+      ]);
+      appInfo.value = info;
+      settings.value = st;
+      globalVars.value = st.global_vars;
+      projects.value = list;
+      environments.value = envs;
+      mockStatus.value = mock;
+      activeEnvId.value = envs.some((e) => e.id === st.active_env_id) ? st.active_env_id : (envs[0]?.id ?? 0);
+      const pid = list.some((p) => p.id === st.last_project_id) ? st.last_project_id : (list[0]?.id ?? 0);
+      if (pid) await selectProject(pid);
+      await loadHistory();
+    } catch (e) {
+      notify(`初始化失败：${errText(e)}`, "err");
+    }
+  }
+
+  async function refreshEnvironments() {
+    environments.value = await api.listEnvironments();
+    if (!environments.value.some((e) => e.id === activeEnvId.value)) {
+      activeEnvId.value = environments.value[0]?.id ?? 0;
+    }
+  }
+
+  async function refreshAfterRun() {
+    const [envs, st] = await Promise.all([api.listEnvironments(), api.getSettings()]);
+    environments.value = envs;
+    settings.value = st;
+    globalVars.value = st.global_vars;
+    void loadHistory();
+  }
+
+  async function selectProject(id: number) {
+    activeProjectId.value = id;
+    const [f, a] = await Promise.all([api.listFolders(id), api.listApis(id)]);
+    folders.value = f;
+    apis.value = a;
+    if (settings.value.last_project_id !== id) {
+      try {
+        await saveSettings({ ...settings.value, last_project_id: id });
+      } catch {
+        /* 忽略持久化失败，不阻塞界面 */
+      }
+    }
+  }
+
+  async function selectEnv(id: number) {
+    activeEnvId.value = id;
+    try {
+      await saveSettings({ ...settings.value, active_env_id: id });
+    } catch {
+      /* 忽略持久化失败 */
+    }
+  }
+
+  async function reloadProjects(preferId?: number) {
+    projects.value = await api.listProjects();
+    const target = preferId ?? (projects.value.some((p) => p.id === activeProjectId.value) ? activeProjectId.value : projects.value[0]?.id);
+    if (target) await selectProject(target);
+  }
+
+  async function reloadTree() {
+    if (!activeProjectId.value) {
+      folders.value = [];
+      apis.value = [];
+      return;
+    }
+    const [f, a] = await Promise.all([api.listFolders(activeProjectId.value), api.listApis(activeProjectId.value)]);
+    folders.value = f;
+    apis.value = a;
+  }
+
+  async function createProject(name: string) {
+    const p = await api.saveProject({ id: 0, name, description: "", created_at: "", updated_at: "" });
+    await reloadProjects(p.id);
+    notify(`已创建项目「${p.name}」`, "ok");
+  }
+
+  async function renameProject(id: number, name: string) {
+    const p = projects.value.find((x) => x.id === id);
+    if (!p) return;
+    await api.saveProject({ ...p, name });
+    await reloadProjects(id);
+  }
+
+  async function deleteProject(id: number) {
+    const p = projects.value.find((x) => x.id === id);
+    const ok = await askConfirm(`删除项目「${p?.name ?? id}」会同时删除其下所有目录、接口、测试用例、流程与 Mock 规则，且不可恢复。`, "删除项目");
+    if (!ok) return;
+    await api.deleteProject(id);
+    if (activeProjectId.value === id) {
+      activeProjectId.value = 0;
+      tabs.value = tabs.value.filter((t) => t.project_id !== id);
+      activeTabKey.value = tabs.value[0]?.key ?? "";
+    }
+    await reloadProjects();
+    notify("项目已删除", "ok");
+  }
+
+  async function createFolder(parentId: number, name: string) {
+    const saved = await api.saveFolder({
+      id: 0,
+      project_id: activeProjectId.value,
+      parent_id: parentId,
+      name,
+      sort_order: 0,
+      created_at: "",
+      updated_at: "",
+    });
+    await reloadTree();
+    return saved;
+  }
+
+  async function renameFolder(folder: Folder, name: string) {
+    await api.saveFolder({ ...folder, name });
+    await reloadTree();
+  }
+
+  async function deleteFolder(id: number) {
+    const ok = await askConfirm("删除目录会同时删除其中的子目录与接口，且不可恢复。", "删除目录");
+    if (!ok) return;
+    // 记录即将被删除的接口 id，清理对应标签页的关联
+    const doomed = collectFolderIds(id);
+    const doomedApis = new Set(apis.value.filter((a) => doomed.includes(a.folder_id)).map((a) => a.id));
+    await api.deleteFolder(id);
+    for (const t of tabs.value) {
+      if (t.api_id && doomedApis.has(t.api_id)) t.api_id = null;
+    }
+    await reloadTree();
+    notify("目录已删除", "ok");
+  }
+
+  function collectFolderIds(rootId: number): number[] {
+    const ids = [rootId];
+    for (let i = 0; i < ids.length; i++) {
+      for (const f of folders.value) if (f.parent_id === ids[i]) ids.push(f.id);
+    }
+    return ids;
+  }
+
+  async function deleteApi(apiDoc: ApiDoc) {
+    const ok = await askConfirm(`确认删除接口「${apiDoc.name}」？此操作不可恢复。`, "删除接口");
+    if (!ok) return;
+    await api.deleteApi(apiDoc.id);
+    for (const t of tabs.value) if (t.api_id === apiDoc.id) t.api_id = null;
+    await reloadTree();
+    notify("接口已删除", "ok");
+  }
+
+  function createTab(init?: {
+    apiDoc?: ApiDoc;
+    folderId?: number;
+    prefill?: Partial<RequestSpec>;
+    name?: string;
+    projectId?: number;
+  }): RequestTabState {
+    const spec = init?.apiDoc ? pickSpec(init.apiDoc) : emptySpec();
+    if (init?.prefill) Object.assign(spec, init.prefill);
+    const tab: RequestTabState = {
+      key: `t${++tabSeq}`,
+      api_id: init?.apiDoc?.id ?? null,
+      project_id: init?.apiDoc?.project_id ?? init?.projectId ?? activeProjectId.value,
+      folder_id: init?.apiDoc?.folder_id ?? init?.folderId ?? 0,
+      name: init?.apiDoc?.name ?? init?.name ?? "未命名接口",
+      description: init?.apiDoc?.description ?? "",
+      spec,
+      dirty: !init?.apiDoc,
+      sending: false,
+      outcome: null,
+      sendError: "",
+      reqTab: "params",
+      respTab: "body",
+      respView: "pretty",
+    };
+    tabs.value.push(tab);
+    activeTabKey.value = tab.key;
+    currentView.value = "workbench";
+    return tabs.value[tabs.value.length - 1];
+  }
+
+  function openApi(apiDoc: ApiDoc) {
+    const existing = tabs.value.find((t) => t.api_id === apiDoc.id);
+    if (existing) {
+      activeTabKey.value = existing.key;
+      currentView.value = "workbench";
+      if (!existing.dirty) {
+        existing.spec = pickSpec(apiDoc);
+        existing.name = apiDoc.name;
+        existing.description = apiDoc.description;
+        existing.folder_id = apiDoc.folder_id;
+      }
+      return;
+    }
+    createTab({ apiDoc });
+  }
+
+  async function openHistoryItem(item: HistoryItem) {
+    if (item.api_id) {
+      try {
+        const doc = await api.getApi(item.api_id);
+        if (doc) {
+          openApi(doc);
+          return;
+        }
+      } catch {
+        /* 接口已删除则按临时请求打开 */
+      }
+    }
+    createTab({ name: item.name || "历史请求", prefill: { method: item.method, url: item.url } });
+  }
+
+  function closeTab(key: string) {
+    const idx = tabs.value.findIndex((t) => t.key === key);
+    if (idx < 0) return;
+    tabs.value.splice(idx, 1);
+    if (activeTabKey.value === key) {
+      activeTabKey.value = tabs.value[idx]?.key ?? tabs.value[idx - 1]?.key ?? "";
+    }
+  }
+
+  async function closeTabGuarded(key: string) {
+    const tab = tabs.value.find((t) => t.key === key);
+    if (!tab) return;
+    if (tab.dirty) {
+      const ok = await askConfirm(`「${tab.name}」有未保存的修改，关闭后将丢失。`, "关闭标签页");
+      if (!ok) return;
+    }
+    closeTab(key);
+  }
+
+  function touch(tab: RequestTabState) {
+    tab.dirty = true;
+  }
+
+  async function saveTab(tab: RequestTabState): Promise<boolean> {
+    try {
+      const doc: ApiDoc = {
+        ...structuredClone(tab.spec),
+        id: tab.api_id ?? 0,
+        project_id: tab.project_id || activeProjectId.value,
+        folder_id: tab.folder_id,
+        name: tab.name.trim() || "未命名接口",
+        description: tab.description,
+        sort_order: 0,
+        created_at: "",
+        updated_at: "",
+      };
+      const saved = await api.saveApi(doc);
+      tab.api_id = saved.id;
+      tab.name = saved.name;
+      tab.folder_id = saved.folder_id;
+      tab.project_id = saved.project_id;
+      tab.dirty = false;
+      apis.value = await api.listApis(activeProjectId.value);
+      notify("接口已保存", "ok");
+      return true;
+    } catch (e) {
+      notify(`保存失败：${errText(e)}`, "err");
+      return false;
+    }
+  }
+
+  async function sendTab(tab: RequestTabState) {
+    if (tab.sending) return;
+    tab.sending = true;
+    tab.sendError = "";
+    try {
+      const outcome: ExecuteOutcome = await api.sendRequest({
+        api_id: tab.api_id,
+        project_id: tab.project_id || activeProjectId.value,
+        spec: structuredClone(tab.spec),
+        env_id: activeEnvId.value,
+        save_history: true,
+      });
+      tab.outcome = outcome;
+      tab.respTab = "body";
+      const hasUpdates =
+        outcome.env_updates.length > 0 ||
+        outcome.env_removals.length > 0 ||
+        outcome.global_updates.length > 0 ||
+        outcome.global_removals.length > 0;
+      if (hasUpdates) await refreshAfterRun();
+      else void loadHistory();
+    } catch (e) {
+      tab.sendError = errText(e);
+      tab.outcome = null;
+      notify(tab.sendError, "err");
+    } finally {
+      tab.sending = false;
+    }
+  }
+
+  async function loadHistory() {
+    try {
+      history.value = await api.listHistory(200);
+    } catch {
+      /* 历史加载失败不阻塞主流程 */
+    }
+  }
+
+  async function clearHistory() {
+    const ok = await askConfirm("确认清空所有请求历史？", "清空历史");
+    if (!ok) return;
+    await api.clearHistory();
+    history.value = [];
+    notify("历史已清空", "ok");
+  }
+
+  function setActiveEnv(id: number) {
+    void selectEnv(id);
+  }
+
+  function goto(view: ViewKey) {
+    currentView.value = view;
+  }
+
+  function setResponseTab(tab: RequestTabState, t: RespTabKey) {
+    tab.respTab = t;
+  }
+
+  function countTests(tests: TestResult[]): { passed: number; failed: number } {
+    let passed = 0;
+    let failed = 0;
+    for (const t of tests) t.passed ? passed++ : failed++;
+    return { passed, failed };
+  }
+
+  return {
+    // state
+    projects,
+    folders,
+    apis,
+    environments,
+    activeProjectId,
+    activeEnvId,
+    globalVars,
+    settings,
+    appInfo,
+    history,
+    tabs,
+    activeTabKey,
+    currentView,
+    mockStatus,
+    toast,
+    dialog,
+    // getters
+    activeEnv,
+    activeTab,
+    activeProject,
+    mergedVars,
+    // actions
+    notify,
+    askConfirm,
+    askText,
+    resolveDialog,
+    bootstrap,
+    refreshEnvironments,
+    refreshAfterRun,
+    saveSettings,
+    selectProject,
+    selectEnv,
+    setActiveEnv,
+    reloadProjects,
+    reloadTree,
+    createProject,
+    renameProject,
+    deleteProject,
+    createFolder,
+    renameFolder,
+    deleteFolder,
+    deleteApi,
+    createTab,
+    openApi,
+    openHistoryItem,
+    closeTab,
+    closeTabGuarded,
+    touch,
+    saveTab,
+    sendTab,
+    loadHistory,
+    clearHistory,
+    goto,
+    setResponseTab,
+    countTests,
+  };
+});

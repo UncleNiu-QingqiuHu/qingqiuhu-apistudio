@@ -1,6 +1,15 @@
-use serde::{Deserialize, Serialize};
+//! 青丘湖 API Studio 的全部领域模型。
+//! 这些结构同时用于 SQLite 持久化、Tauri IPC 与 MCP 工具输出，字段统一采用 snake_case。
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+fn default_true() -> bool {
+    true
+}
+
+/// 键值行，用于 query / headers / cookies / form-data / urlencoded / 变量表。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct KeyValue {
     #[serde(default)]
     pub key: String,
@@ -8,23 +17,272 @@ pub struct KeyValue {
     pub value: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
 impl Default for KeyValue {
     fn default() -> Self {
-        Self { key: String::new(), value: String::new(), enabled: true }
+        Self { key: String::new(), value: String::new(), enabled: true, description: String::new() }
     }
 }
 
-fn default_true() -> bool {
-    true
+impl KeyValue {
+    pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
+        Self { key: key.into(), value: value.into(), enabled: true, description: String::new() }
+    }
 }
 
-/// 保存在本地 SQLite 里的一个接口定义。
+// ---------------------------------------------------------------------------
+// 项目 / 目录 / 接口
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Project {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Folder {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub project_id: i64,
+    /// 0 表示项目根目录。
+    #[serde(default)]
+    pub parent_id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub sort_order: i64,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// 认证配置：none / bearer / basic / apikey / oauth2。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthConfig {
+    #[serde(default = "default_auth_type")]
+    pub auth_type: String,
+    #[serde(default)]
+    pub bearer_token: String,
+    #[serde(default)]
+    pub basic_username: String,
+    #[serde(default)]
+    pub basic_password: String,
+    #[serde(default)]
+    pub api_key_name: String,
+    #[serde(default)]
+    pub api_key_value: String,
+    /// header | query
+    #[serde(default = "default_api_key_in")]
+    pub api_key_in: String,
+    /// OAuth2 简化模式：直接填写 Access Token。
+    #[serde(default)]
+    pub oauth2_token: String,
+    #[serde(default = "default_bearer_prefix")]
+    pub oauth2_header_prefix: String,
+    /// header | query
+    #[serde(default = "default_header_where")]
+    pub oauth2_add_to: String,
+    #[serde(default)]
+    pub oauth2_query_name: String,
+}
+
+fn default_auth_type() -> String {
+    "none".into()
+}
+fn default_api_key_in() -> String {
+    "header".into()
+}
+fn default_bearer_prefix() -> String {
+    "Bearer".into()
+}
+fn default_header_where() -> String {
+    "header".into()
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        Self {
+            auth_type: default_auth_type(),
+            bearer_token: String::new(),
+            basic_username: String::new(),
+            basic_password: String::new(),
+            api_key_name: String::new(),
+            api_key_value: String::new(),
+            api_key_in: default_api_key_in(),
+            oauth2_token: String::new(),
+            oauth2_header_prefix: default_bearer_prefix(),
+            oauth2_add_to: default_header_where(),
+            oauth2_query_name: String::new(),
+        }
+    }
+}
+
+/// 断言规则。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Assertion {
+    #[serde(default)]
+    pub name: String,
+    /// status_code | response_time | body | jsonpath | header
+    #[serde(default = "default_assert_source")]
+    pub source: String,
+    /// jsonpath 表达式（如 $.data.id）、header 名称，其余类型留空。
+    #[serde(default)]
+    pub target: String,
+    /// eq | neq | contains | not_contains | regex | gt | lt | gte | lte | exists | not_exists | is_json
+    #[serde(default = "default_operator")]
+    pub operator: String,
+    #[serde(default)]
+    pub value: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_assert_source() -> String {
+    "status_code".into()
+}
+fn default_operator() -> String {
+    "eq".into()
+}
+
+impl Default for Assertion {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            source: default_assert_source(),
+            target: String::new(),
+            operator: default_operator(),
+            value: String::new(),
+            enabled: true,
+        }
+    }
+}
+
+fn default_method() -> String {
+    "GET".into()
+}
+fn default_body_type() -> String {
+    "none".into()
+}
+
+/// 一次请求的完整定义（接口文档与临时请求共用）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RequestSpec {
+    #[serde(default = "default_method")]
+    pub method: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub query: Vec<KeyValue>,
+    #[serde(default)]
+    pub headers: Vec<KeyValue>,
+    #[serde(default)]
+    pub cookies: Vec<KeyValue>,
+    #[serde(default)]
+    pub auth: AuthConfig,
+    /// none | json | xml | html | text | form_data | urlencoded | binary | graphql
+    #[serde(default = "default_body_type")]
+    pub body_type: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub form_data: Vec<KeyValue>,
+    #[serde(default)]
+    pub urlencoded: Vec<KeyValue>,
+    #[serde(default)]
+    pub pre_script: String,
+    #[serde(default)]
+    pub post_script: String,
+    #[serde(default)]
+    pub assertions: Vec<Assertion>,
+}
+
+impl Default for RequestSpec {
+    fn default() -> Self {
+        Self {
+            method: default_method(),
+            url: String::new(),
+            query: Vec::new(),
+            headers: Vec::new(),
+            cookies: Vec::new(),
+            auth: AuthConfig::default(),
+            body_type: default_body_type(),
+            body: String::new(),
+            form_data: Vec::new(),
+            urlencoded: Vec::new(),
+            pre_script: String::new(),
+            post_script: String::new(),
+            assertions: Vec::new(),
+        }
+    }
+}
+
+/// 保存在 SQLite 里的一个接口文档。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ApiDoc {
     #[serde(default)]
     pub id: i64,
+    #[serde(default)]
+    pub project_id: i64,
+    #[serde(default)]
+    pub folder_id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub sort_order: i64,
+    #[serde(flatten)]
+    pub spec: RequestSpec,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+// ---------------------------------------------------------------------------
+// 环境变量
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Environment {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub vars: Vec<KeyValue>,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+// ---------------------------------------------------------------------------
+// 历史记录
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HistoryItem {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub project_id: i64,
+    #[serde(default)]
+    pub api_id: Option<i64>,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
@@ -32,38 +290,255 @@ pub struct ApiDoc {
     #[serde(default)]
     pub url: String,
     #[serde(default)]
-    pub headers: Vec<KeyValue>,
+    pub status: i64,
     #[serde(default)]
-    pub query: Vec<KeyValue>,
+    pub duration_ms: i64,
     #[serde(default)]
-    pub body: String,
+    pub size_bytes: i64,
     #[serde(default)]
-    pub body_type: String,
+    pub created_at: String,
+}
+
+// ---------------------------------------------------------------------------
+// 自动化测试
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TestCase {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub project_id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub api_id: i64,
+    /// 0 表示跟随当前激活环境。
+    #[serde(default)]
+    pub env_id: i64,
+    /// 为空时沿用接口自带的断言。
+    #[serde(default)]
+    pub assertions: Vec<Assertion>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
 }
 
-/// 前端发起一次请求时提交的载荷，附带当前环境变量表。
-#[derive(Debug, Clone, Deserialize, Default)]
-pub struct SendRequestPayload {
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TestSuite {
     #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub project_id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub case_ids: Vec<i64>,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TestResult {
+    pub name: String,
+    pub passed: bool,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TestCaseResult {
+    pub case_id: i64,
+    pub name: String,
+    pub api_id: i64,
+    pub api_name: String,
     pub method: String,
-    #[serde(default)]
     pub url: String,
+    pub passed: bool,
+    pub status: i64,
+    pub duration_ms: i64,
+    pub size_bytes: i64,
+    #[serde(default)]
+    pub results: Vec<TestResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub body_preview: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SuiteReport {
+    pub suite_id: i64,
+    pub suite_name: String,
+    pub project_id: i64,
+    pub env_name: String,
+    pub total: usize,
+    pub passed: usize,
+    pub failed: usize,
+    pub duration_ms: i64,
+    pub started_at: String,
+    #[serde(default)]
+    pub cases: Vec<TestCaseResult>,
+}
+
+// ---------------------------------------------------------------------------
+// 流程测试
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ExtractRule {
+    #[serde(default)]
+    pub var_name: String,
+    /// jsonpath | header | body | status
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub expression: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FlowStep {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub api_id: i64,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub extract: Vec<ExtractRule>,
+    /// 为空时沿用接口自带的断言。
+    #[serde(default)]
+    pub assertions: Vec<Assertion>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Flow {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub project_id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub steps: Vec<FlowStep>,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FlowStepResult {
+    pub step_id: String,
+    pub name: String,
+    pub api_id: i64,
+    pub api_name: String,
+    pub method: String,
+    pub url: String,
+    pub passed: bool,
+    pub status: i64,
+    pub duration_ms: i64,
+    #[serde(default)]
+    pub results: Vec<TestResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub extracted: Vec<KeyValue>,
+    #[serde(default)]
+    pub body_preview: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FlowReport {
+    pub flow_id: i64,
+    pub flow_name: String,
+    pub project_id: i64,
+    pub env_name: String,
+    pub total: usize,
+    pub passed: usize,
+    pub failed: usize,
+    pub duration_ms: i64,
+    pub started_at: String,
+    #[serde(default)]
+    pub steps: Vec<FlowStepResult>,
+}
+
+// ---------------------------------------------------------------------------
+// Mock
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MockRule {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub project_id: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_method")]
+    pub method: String,
+    /// 以 / 开头的路径，末尾带 * 表示前缀匹配。
+    #[serde(default)]
+    pub path: String,
+    #[serde(default = "default_mock_status")]
+    pub status_code: u16,
     #[serde(default)]
     pub headers: Vec<KeyValue>,
     #[serde(default)]
-    pub query: Vec<KeyValue>,
-    #[serde(default)]
     pub body: String,
     #[serde(default)]
-    pub body_type: String,
+    pub delay_ms: u64,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
     #[serde(default)]
-    pub vars: Vec<KeyValue>,
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
 }
 
+fn default_mock_status() -> u16 {
+    200
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MockHit {
+    pub time: String,
+    pub method: String,
+    pub path: String,
+    pub matched: bool,
+    pub rule_name: String,
+    pub status: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MockStatus {
+    pub running: bool,
+    pub port: u16,
+    pub url: String,
+    pub rule_count: usize,
+    #[serde(default)]
+    pub logs: Vec<MockHit>,
+}
+
+// ---------------------------------------------------------------------------
+// 请求执行结果
+// ---------------------------------------------------------------------------
+
 /// 回传给前端的响应。body 已在 Rust 侧按上限截断，避免大响应灌进 WebView 堆。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HttpResponsePayload {
     pub status: u16,
     pub status_text: String,
@@ -72,4 +547,160 @@ pub struct HttpResponsePayload {
     pub duration_ms: u64,
     pub size_bytes: u64,
     pub truncated: bool,
+    /// 响应体内容的初步判断：json | html | xml | text
+    #[serde(default)]
+    pub content_kind: String,
 }
+
+/// 实际发出的请求摘要（用于「实际请求」面板与排查）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ExecutedRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<KeyValue>,
+    pub body_preview: String,
+}
+
+/// 一次完整执行（预脚本 → 请求 → 后脚本 → 断言）的结果。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ExecuteOutcome {
+    pub request: ExecutedRequest,
+    pub response: HttpResponsePayload,
+    #[serde(default)]
+    pub tests: Vec<TestResult>,
+    #[serde(default)]
+    pub logs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_error: Option<String>,
+    /// 脚本通过 pm.environment.set 写入的变量（调用方负责持久化）。
+    #[serde(default)]
+    pub env_updates: Vec<KeyValue>,
+    /// 脚本通过 pm.environment.unset 删除的变量名。
+    #[serde(default)]
+    pub env_removals: Vec<String>,
+    /// 脚本通过 pm.variables.set 写入的变量。
+    #[serde(default)]
+    pub variable_updates: Vec<KeyValue>,
+    /// 脚本通过 pm.globals.set 写入的变量。
+    #[serde(default)]
+    pub global_updates: Vec<KeyValue>,
+    /// 脚本通过 pm.globals.unset 删除的全局变量名。
+    #[serde(default)]
+    pub global_removals: Vec<String>,
+}
+
+/// 前端发起一次请求时提交的载荷。
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct SendRequestPayload {
+    #[serde(default)]
+    pub api_id: Option<i64>,
+    #[serde(default)]
+    pub project_id: i64,
+    #[serde(default)]
+    pub spec: RequestSpec,
+    /// 0 表示使用当前激活环境。
+    #[serde(default)]
+    pub env_id: i64,
+    #[serde(default = "default_true")]
+    pub save_history: bool,
+}
+
+/// Agent 对话消息（供前端回传历史对话）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentMessage {
+    pub role: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AgentToolTrace {
+    pub name: String,
+    pub arguments: Value,
+    pub result: String,
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AgentReply {
+    pub content: String,
+    #[serde(default)]
+    pub steps: Vec<AgentToolTrace>,
+    #[serde(default)]
+    pub model: String,
+}
+
+/// 导入结果统计。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ImportSummary {
+    pub format: String,
+    pub project_id: i64,
+    pub api_count: usize,
+    pub folder_count: usize,
+    pub env_count: usize,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+/// AI Agent 使用的 OpenAI 兼容模型配置。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentConfig {
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+    pub temperature: f64,
+    pub max_steps: i64,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            base_url: "https://api.openai.com/v1".into(),
+            api_key: String::new(),
+            model: "gpt-4o-mini".into(),
+            temperature: 0.2,
+            max_steps: 8,
+        }
+    }
+}
+
+/// 全局设置，序列化后保存在 meta 表的 settings 键中。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub verify_tls: bool,
+    pub follow_redirects: bool,
+    pub timeout_ms: u64,
+    pub history_limit: i64,
+    pub active_env_id: i64,
+    pub last_project_id: i64,
+    pub global_vars: Vec<KeyValue>,
+    pub agent: AgentConfig,
+    pub mock_port: u16,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            verify_tls: true,
+            follow_redirects: true,
+            timeout_ms: 60_000,
+            history_limit: 500,
+            active_env_id: 0,
+            last_project_id: 0,
+            global_vars: Vec::new(),
+            agent: AgentConfig::default(),
+            mock_port: 3658,
+        }
+    }
+}
+
+/// 创建项目时的默认环境名。
+pub const DEFAULT_ENV_NAME: &str = "默认环境";
+/// 创建数据库时的默认项目名。
+pub const DEFAULT_PROJECT_NAME: &str = "默认项目";
+/// 响应体入内存上限（2MB），超出部分只计数。
+pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;

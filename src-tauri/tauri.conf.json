@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "qingqiuhu-api",
-  "version": "0.1.0",
-  "identifier": "com.bobcheung.qingqiuhu-api",
+  "productName": "qingqiuhu-apistudio",
+  "version": "0.2.0",
+  "identifier": "com.qingqiuhu.apistudio",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,11 +12,12 @@
   "app": {
     "windows": [
       {
-        "title": "青丘湖 API",
-        "width": 1280,
-        "height": 820,
-        "minWidth": 960,
-        "minHeight": 600
+        "label": "main",
+        "title": "青丘湖 API Studio",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1080,
+        "minHeight": 640
       }
     ],
     "security": {

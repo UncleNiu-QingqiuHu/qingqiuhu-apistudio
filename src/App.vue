@@ -1,320 +1,576 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
-import { invoke } from "@tauri-apps/api/core";
-import KvEditor from "./components/KvEditor.vue";
-import type { ApiDoc, HttpResponsePayload, KV } from "./types";
+import { computed, onMounted, ref } from "vue";
+import { errText, useAppStore } from "./stores/app";
+import type { ApiDoc, ViewKey } from "./types";
+import FolderNode from "./components/FolderNode.vue";
+import RequestTab from "./components/RequestTab.vue";
+import ExportDialog from "./dialogs/ExportDialog.vue";
+import ImportDialog from "./dialogs/ImportDialog.vue";
+import AgentView from "./views/AgentView.vue";
+import EnvironmentsView from "./views/EnvironmentsView.vue";
+import FlowsView from "./views/FlowsView.vue";
+import HistoryView from "./views/HistoryView.vue";
+import MockView from "./views/MockView.vue";
+import SettingsView from "./views/SettingsView.vue";
+import TestsView from "./views/TestsView.vue";
 
-const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
-const TABS = [
-  { key: "params", label: "参数" },
-  { key: "headers", label: "请求头" },
-  { key: "body", label: "请求体" },
-] as const;
-const KEY_TOKEN = "{{key}}";
+const store = useAppStore();
+const importOpen = ref(false);
+const exportOpen = ref(false);
+const booted = ref(false);
 
-const blankApi = (): ApiDoc => ({
-  id: 0,
-  name: "",
-  method: "GET",
-  url: "",
-  headers: [],
-  query: [],
-  body: "",
-  body_type: "none",
-  updated_at: "",
-});
+const NAV: { key: ViewKey; label: string; icon: string }[] = [
+  { key: "workbench", label: "接口调试", icon: "⚡" },
+  { key: "tests", label: "自动化测试", icon: "✓" },
+  { key: "flows", label: "流程测试", icon: "⇉" },
+  { key: "mock", label: "Mock 服务", icon: "◍" },
+  { key: "history", label: "历史记录", icon: "◷" },
+  { key: "agent", label: "AI Agent", icon: "✦" },
+  { key: "environments", label: "环境变量", icon: "⚙" },
+  { key: "settings", label: "设置", icon: "☰" },
+];
 
-function errorText(e: unknown): string {
-  return typeof e === "string"
-    ? e
-    : e instanceof Error
-      ? e.message
-      : JSON.stringify(e);
-}
-
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(2)} MB`;
-}
-
-function statusClass(status: number): string {
-  if (status < 300) return "st-ok";
-  if (status < 400) return "st-warn";
-  return "st-err";
-}
-
-const apis = ref<ApiDoc[]>([]);
-const current = ref<ApiDoc>(blankApi());
-const tab = ref<"params" | "headers" | "body">("params");
-const env = ref<KV[]>([]);
-const envOpen = ref(false);
-const envDirty = ref(false);
-const resp = ref<HttpResponsePayload | null>(null);
-const respTab = ref<"body" | "headers">("body");
-const sending = ref(false);
-const error = ref("");
-const notice = ref("");
-
-const envCount = computed(() => env.value.filter((v) => v.key.trim()).length);
-const envLabel = computed(() =>
-  envCount.value > 0 ? `环境变量 (${envCount.value})` : "环境变量",
-);
-
-const bodyPlaceholder = computed(() =>
-  current.value.body_type === "json"
-    ? '{"name": "demo"}'
-    : "请求体，支持 {{变量}}",
-);
-
-const prettyBody = computed(() => {
-  const r = resp.value;
-  if (!r) return "";
-  const ct =
-    r.headers
-      .find((h) => h.key.toLowerCase() === "content-type")
-      ?.value.toLowerCase() ?? "";
-  if (ct.includes("json")) {
-    try {
-      return JSON.stringify(JSON.parse(r.body), null, 2);
-    } catch {
-      return r.body;
-    }
-  }
-  return r.body;
-});
-
-let noticeTimer: number | undefined;
-watch(notice, (value) => {
-  if (!value) return;
-  window.clearTimeout(noticeTimer);
-  noticeTimer = window.setTimeout(() => {
-    notice.value = "";
-  }, 2000);
-});
+const rootFolders = computed(() => store.folders.filter((f) => f.parent_id === 0));
+const rootApis = computed(() => store.apis.filter((a) => a.folder_id === 0));
+const version = computed(() => store.appInfo?.version ?? "0.0.0");
 
 onMounted(async () => {
-  try {
-    const [list, vars] = await Promise.all([
-      invoke<ApiDoc[]>("list_apis"),
-      invoke<KV[]>("get_env"),
-    ]);
-    apis.value = list;
-    env.value = vars;
-  } catch (e) {
-    error.value = errorText(e);
-  }
+  await store.bootstrap();
+  booted.value = true;
 });
 
-async function refresh() {
-  apis.value = await invoke<ApiDoc[]>("list_apis");
+function switchView(key: ViewKey) {
+  store.goto(key);
 }
 
-function newApi() {
-  current.value = blankApi();
-  resp.value = null;
-  error.value = "";
+async function onProjectChange(e: Event) {
+  const id = Number((e.target as HTMLSelectElement).value);
+  if (id) await store.selectProject(id);
 }
 
-function selectApi(a: ApiDoc) {
-  current.value = { ...a, headers: [...a.headers], query: [...a.query] };
-  resp.value = null;
-  error.value = "";
+async function onEnvChange(e: Event) {
+  const id = Number((e.target as HTMLSelectElement).value);
+  await store.selectEnv(id);
 }
 
-async function send() {
-  if (!current.value.url.trim()) {
-    error.value = "先填 URL";
-    return;
-  }
-  sending.value = true;
-  error.value = "";
-  notice.value = "";
-  resp.value = null;
+async function newProject() {
+  const name = await store.askText("新建项目", "请输入项目名称", "新项目");
+  if (!name || !name.trim()) return;
   try {
-    const r = await invoke<HttpResponsePayload>("send_request", {
-      req: { ...current.value, vars: env.value },
-    });
-    resp.value = r;
-    respTab.value = "body";
-  } catch (e) {
-    error.value = errorText(e);
-  } finally {
-    sending.value = false;
+    await store.createProject(name.trim());
+  } catch (err) {
+    store.notify(errText(err), "err");
   }
 }
 
-async function save() {
+async function renameCurrentProject() {
+  const p = store.activeProject;
+  if (!p) return;
+  const name = await store.askText("重命名项目", "请输入新的项目名称", p.name);
+  if (!name || !name.trim()) return;
   try {
-    current.value = await invoke<ApiDoc>("save_api", { api: current.value });
-    await refresh();
-    error.value = "";
-    notice.value = "已保存";
-  } catch (e) {
-    error.value = errorText(e);
+    await store.renameProject(p.id, name.trim());
+  } catch (err) {
+    store.notify(errText(err), "err");
   }
 }
 
-async function remove(id: number) {
+async function deleteCurrentProject() {
+  if (!store.activeProject) return;
   try {
-    await invoke("delete_api", { id });
-    await refresh();
-    if (current.value.id === id) {
-      current.value = blankApi();
-      resp.value = null;
-    }
-  } catch (e) {
-    error.value = errorText(e);
+    await store.deleteProject(store.activeProject.id);
+  } catch (err) {
+    store.notify(errText(err), "err");
   }
 }
 
-function onEnvChange(rows: KV[]) {
-  env.value = rows;
-  envDirty.value = true;
-}
-
-async function saveEnv() {
+async function newRootFolder() {
+  const name = await store.askText("新建目录", "请输入目录名称", "新建目录");
+  if (!name || !name.trim()) return;
   try {
-    await invoke("save_env", { vars: env.value });
-    envDirty.value = false;
-    envOpen.value = false;
-    notice.value = "环境变量已保存";
-  } catch (e) {
-    error.value = errorText(e);
+    await store.createFolder(0, name.trim());
+  } catch (err) {
+    store.notify(errText(err), "err");
   }
+}
+
+function newRootApi() {
+  store.createTab({ folderId: 0 });
+}
+
+function openApiRow(apiDoc: ApiDoc) {
+  store.openApi(apiDoc);
+}
+
+function onImported(projectId: number) {
+  void store.reloadProjects(projectId).then(() => {
+    store.notify("导入完成，已切换到新项目", "ok");
+  });
+}
+
+function quickStart() {
+  store.createTab({ name: "新建请求" });
 }
 </script>
 
 <template>
-  <div class="app">
+  <div class="shell">
     <header class="topbar">
-      <span class="brand">青丘湖 API</span>
-      <span class="brand-sub">Rust · Tauri 2 · Vue 3</span>
+      <div class="brand">
+        <span class="logo">青</span>
+        <span class="brand-name">青丘湖 API Studio</span>
+        <span class="pill info">v{{ version }}</span>
+      </div>
       <div class="spacer"></div>
-      <span v-if="notice" class="notice">{{ notice }}</span>
-      <button class="ghost" @click="envOpen = true">{{ envLabel }}</button>
+      <div class="row top-ctl">
+        <select class="select proj-select" :value="store.activeProjectId" title="当前项目" @change="onProjectChange">
+          <option v-if="!store.projects.length" :value="0">暂无项目</option>
+          <option v-for="p in store.projects" :key="p.id" :value="p.id">项目：{{ p.name }}</option>
+        </select>
+        <button class="btn sm" title="新建项目" @click="newProject">+ 项目</button>
+        <button class="btn sm" title="重命名当前项目" :disabled="!store.activeProject" @click="renameCurrentProject">改名</button>
+        <button class="btn sm danger" title="删除当前项目" :disabled="!store.activeProject" @click="deleteCurrentProject">删除</button>
+        <span class="divider"></span>
+        <select class="select env-top" :value="store.activeEnvId" title="当前环境" @change="onEnvChange">
+          <option v-if="!store.environments.length" :value="0">暂无环境</option>
+          <option v-for="e in store.environments" :key="e.id" :value="e.id">环境：{{ e.name }}</option>
+        </select>
+        <span class="pill" :class="store.mockStatus.running ? 'ok' : ''" title="本地 Mock 服务状态">
+          Mock {{ store.mockStatus.running ? `:${store.mockStatus.port}` : "未启动" }}
+        </span>
+        <span class="divider"></span>
+        <button class="btn sm" @click="importOpen = true">导入</button>
+        <button class="btn sm" :disabled="!store.activeProject" @click="exportOpen = true">导出</button>
+      </div>
     </header>
 
     <div class="body">
+      <nav class="rail">
+        <button
+          v-for="n in NAV"
+          :key="n.key"
+          class="rail-item"
+          :class="{ active: store.currentView === n.key }"
+          :title="n.label"
+          @click="switchView(n.key)"
+        >
+          <span class="rail-icon">{{ n.icon }}</span>
+          <span class="rail-label">{{ n.label }}</span>
+        </button>
+      </nav>
+
       <aside class="sidebar">
         <div class="side-head">
-          <span>接口</span>
-          <button class="ghost" @click="newApi">+ 新建</button>
+          <span class="ellipsis side-title" :title="store.activeProject?.name ?? '未选择项目'">
+            {{ store.activeProject?.name ?? "未选择项目" }}
+          </span>
+          <button class="btn xs" title="新建接口" :disabled="!store.activeProject" @click="newRootApi">+ 接口</button>
+          <button class="btn xs" title="新建目录" :disabled="!store.activeProject" @click="newRootFolder">+ 目录</button>
         </div>
-        <div class="api-list">
-          <div v-if="apis.length === 0" class="empty">还没有保存的接口</div>
-          <div
-            v-for="a in apis"
-            :key="a.id"
-            :class="['api-item', { active: a.id === current.id }]"
-            @click="selectApi(a)"
-          >
-            <span :class="['method', `m-${a.method}`]">{{ a.method }}</span>
-            <span class="api-name">{{ a.name }}</span>
-            <button class="icon-btn" title="删除" @click.stop="remove(a.id)">×</button>
+        <div class="side-scroll">
+          <template v-if="store.activeProject">
+            <FolderNode v-for="f in rootFolders" :key="f.id" :folder="f" :depth="0" />
+            <div v-for="api in rootApis" :key="api.id" class="root-api" @click="openApiRow(api)">
+              <span class="method" :class="`m-${api.method}`">{{ api.method }}</span>
+              <span class="ellipsis api-name" :title="api.url">{{ api.name }}</span>
+              <button class="mini-danger" title="删除接口" @click.stop="store.deleteApi(api)">×</button>
+            </div>
+            <div v-if="!rootFolders.length && !rootApis.length" class="empty side-empty">
+              <span>项目为空</span>
+              <button class="btn sm" @click="newRootApi">新建第一个接口</button>
+            </div>
+          </template>
+          <div v-else class="empty side-empty">
+            <span>还没有项目</span>
+            <button class="btn sm primary" @click="newProject">新建项目</button>
           </div>
+        </div>
+        <div class="side-foot">
+          <span class="muted small">接口 {{ store.apis.length }} 个 · 目录 {{ store.folders.length }} 个</span>
         </div>
       </aside>
 
       <main class="main">
-        <div class="req-bar">
-          <select class="method-select" v-model="current.method">
-            <option v-for="m in METHODS" :key="m" :value="m">{{ m }}</option>
-          </select>
-          <input
-            class="url-input"
-            placeholder="https://api.example.com/users/{{id}}"
-            v-model="current.url"
-            @keydown.enter="send"
-          />
-          <button class="primary" :disabled="sending" @click="send">
-            {{ sending ? "发送中…" : "发送" }}
-          </button>
-          <button class="ghost" @click="save">保存</button>
-        </div>
-
-        <div class="name-bar">
-          <input placeholder="接口名称" v-model="current.name" />
-        </div>
-
-        <div class="tabs">
-          <button
-            v-for="t in TABS"
-            :key="t.key"
-            :class="['tab', { active: tab === t.key }]"
-            @click="tab = t.key"
-          >
-            {{ t.label }}
-          </button>
-        </div>
-
-        <div class="panel">
-          <KvEditor v-if="tab === 'params'" v-model:rows="current.query" />
-          <KvEditor v-else-if="tab === 'headers'" v-model:rows="current.headers" />
-          <div v-else class="body-pane">
-            <select class="body-type" v-model="current.body_type">
-              <option value="none">none</option>
-              <option value="json">json</option>
-              <option value="text">text</option>
-            </select>
-            <textarea
-              class="body-editor"
-              :disabled="current.body_type === 'none'"
-              :placeholder="bodyPlaceholder"
-              v-model="current.body"
-            ></textarea>
-          </div>
-        </div>
-
-        <div class="resp">
-          <div v-if="error" class="resp-error">{{ error }}</div>
-          <div v-else-if="!resp" class="resp-empty">发送请求后在这里查看响应</div>
-          <template v-else>
-            <div class="resp-meta">
-              <span :class="['status', statusClass(resp.status)]">
-                {{ resp.status }} {{ resp.status_text }}
-              </span>
-              <span>{{ resp.duration_ms }} ms</span>
-              <span>{{ formatBytes(resp.size_bytes) }}</span>
-              <span v-if="resp.truncated" class="truncated">已截断，仅显示前 2MB</span>
-              <div class="spacer"></div>
-              <button
-                :class="['tab', { active: respTab === 'body' }]"
-                @click="respTab = 'body'"
+        <template v-if="store.currentView === 'workbench'">
+          <div class="tabbar">
+            <div class="tabbar-scroll">
+              <div
+                v-for="t in store.tabs"
+                :key="t.key"
+                class="ttab"
+                :class="{ active: t.key === store.activeTabKey }"
+                :title="t.name"
+                @click="store.activeTabKey = t.key"
+                @auxclick.middle.prevent="store.closeTabGuarded(t.key)"
               >
-                响应体
-              </button>
-              <button
-                :class="['tab', { active: respTab === 'headers' }]"
-                @click="respTab = 'headers'"
-              >
-                响应头 ({{ resp.headers.length }})
-              </button>
-            </div>
-            <pre v-if="respTab === 'body'" class="resp-body">{{ prettyBody }}</pre>
-            <div v-else class="resp-headers">
-              <div v-for="(h, i) in resp.headers" :key="i">
-                <span class="hk">{{ h.key }}</span>
-                <span class="hv">{{ h.value }}</span>
+                <span class="method" :class="`m-${t.spec.method}`">{{ t.spec.method }}</span>
+                <span class="ttab-name ellipsis">{{ t.name }}</span>
+                <span v-if="t.dirty" class="dot" title="未保存"></span>
+                <span class="ttab-close" title="关闭标签页" @click.stop="store.closeTabGuarded(t.key)">×</span>
               </div>
             </div>
-          </template>
-        </div>
+            <button class="btn ghost sm" title="新建请求" @click="quickStart">+ 新建请求</button>
+          </div>
+          <div class="workbench-body">
+            <RequestTab v-if="store.activeTab" :key="store.activeTab.key" :tab="store.activeTab" />
+            <div v-else class="empty welcome">
+              <h3>开始调试接口</h3>
+              <p>从左侧选择已保存的接口，或直接新建一个请求；支持环境变量、预/后执行脚本、断言、代码生成与本地 Mock。</p>
+              <div class="row">
+                <button class="btn primary" @click="quickStart">新建请求</button>
+                <button class="btn" @click="importOpen = true">导入 Postman / OpenAPI</button>
+              </div>
+            </div>
+          </div>
+        </template>
+        <TestsView v-else-if="store.currentView === 'tests'" />
+        <FlowsView v-else-if="store.currentView === 'flows'" />
+        <MockView v-else-if="store.currentView === 'mock'" />
+        <HistoryView v-else-if="store.currentView === 'history'" />
+        <AgentView v-else-if="store.currentView === 'agent'" />
+        <EnvironmentsView v-else-if="store.currentView === 'environments'" />
+        <SettingsView v-else />
       </main>
     </div>
 
-    <div v-if="envOpen" class="modal-mask" @click.self="envOpen = false">
-      <div class="modal">
-        <div class="modal-head">
-          <span>环境变量</span>
-          <span class="hint">在 URL / Header / Body 用 {{ KEY_TOKEN }} 引用</span>
+    <ImportDialog v-model:open="importOpen" @imported="onImported" />
+    <ExportDialog v-model:open="exportOpen" :project-id="store.activeProjectId" :project-name="store.activeProject?.name ?? ''" />
+
+    <transition name="toast">
+      <div v-if="store.toast" :key="store.toast.id" class="toast" :class="store.toast.kind">
+        {{ store.toast.text }}
+      </div>
+    </transition>
+
+    <div v-if="store.dialog.open" class="modal-mask" @click.self="store.resolveDialog(null)">
+      <div class="modal" style="width: 440px">
+        <div class="modal-head">{{ store.dialog.title }}</div>
+        <div class="modal-body">
+          <p style="margin: 0; line-height: 1.7; white-space: pre-wrap">{{ store.dialog.message }}</p>
+          <input
+            v-if="store.dialog.kind === 'prompt'"
+            v-model="store.dialog.value"
+            class="input"
+            autofocus
+            @keydown.enter.prevent="store.resolveDialog(store.dialog.value)"
+            @keydown.esc.prevent="store.resolveDialog(null)"
+          />
         </div>
-        <KvEditor :rows="env" @update:rows="onEnvChange" />
         <div class="modal-foot">
-          <button class="ghost" @click="envOpen = false">关闭</button>
-          <button class="primary" :disabled="!envDirty" @click="saveEnv">保存变量</button>
+          <button class="btn" @click="store.resolveDialog(null)">取消</button>
+          <button
+            class="btn"
+            :class="store.dialog.kind === 'confirm' ? 'danger' : 'primary'"
+            @click="store.resolveDialog(store.dialog.kind === 'confirm' ? 'yes' : store.dialog.value)"
+          >
+            {{ store.dialog.kind === "confirm" ? "确认" : "确定" }}
+          </button>
         </div>
       </div>
     </div>
+
+    <div v-if="!booted && !store.toast" class="boot-mask">正在加载本地数据…</div>
   </div>
 </template>
+
+<style scoped>
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+}
+.topbar {
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.logo {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  color: #fff;
+  font-weight: 700;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.brand-name {
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.01em;
+}
+.top-ctl {
+  gap: 6px;
+}
+.proj-select {
+  width: 190px;
+}
+.env-top {
+  width: 160px;
+}
+.divider {
+  width: 1px;
+  height: 20px;
+  background: var(--border);
+  margin: 0 2px;
+}
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.rail {
+  width: 76px;
+  flex: none;
+  background: #1e293b;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 4px;
+  gap: 2px;
+  overflow-y: auto;
+}
+.rail-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 0 7px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  font-size: 11.5px;
+}
+.rail-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+}
+.rail-item.active {
+  background: var(--primary);
+  color: #fff;
+}
+.rail-icon {
+  font-size: 15px;
+  line-height: 1;
+}
+.rail-label {
+  white-space: nowrap;
+}
+.sidebar {
+  width: 272px;
+  flex: none;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.side-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 8px 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.side-title {
+  flex: 1;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+.side-scroll {
+  flex: 1;
+  overflow: auto;
+  padding: 6px 4px;
+  min-height: 0;
+}
+.side-foot {
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  flex: none;
+}
+.side-empty {
+  padding: 26px 10px;
+}
+.root-api {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding: 0 6px 0 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.root-api:hover {
+  background: #edf1f7;
+}
+.root-api .method {
+  width: 42px;
+  flex: none;
+  font-size: 10.5px;
+}
+.api-name {
+  flex: 1;
+  font-size: 12.5px;
+}
+.mini-danger {
+  display: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: 3px;
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 4px;
+}
+.root-api:hover .mini-danger {
+  display: inline-block;
+}
+.mini-danger:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+}
+.tabbar {
+  height: 34px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 0;
+  background: #f5f7fa;
+  border-bottom: 1px solid var(--border);
+}
+.tabbar-scroll {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.ttab {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px 0 10px;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--text-2);
+  max-width: 200px;
+  flex: none;
+  user-select: none;
+}
+.ttab:hover {
+  background: #eef1f6;
+}
+.ttab.active {
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 2px 0 var(--primary);
+}
+.ttab .method {
+  font-size: 10px;
+}
+.ttab-name {
+  max-width: 110px;
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+  flex: none;
+}
+.ttab-close {
+  color: var(--muted);
+  padding: 0 2px;
+  border-radius: 3px;
+  font-size: 13px;
+  line-height: 1;
+}
+.ttab-close:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.workbench-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.welcome {
+  height: 100%;
+  gap: 10px;
+}
+.welcome h3 {
+  font-size: 16px;
+}
+.welcome p {
+  max-width: 520px;
+  margin: 0;
+  line-height: 1.7;
+}
+.toast {
+  position: fixed;
+  top: 54px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  padding: 8px 16px;
+  border-radius: 6px;
+  background: #1e293b;
+  color: #fff;
+  font-size: 12.5px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+  max-width: 70vw;
+}
+.toast.ok {
+  background: #166534;
+}
+.toast.err {
+  background: #b91c1c;
+}
+.toast-enter-active,
+.toast-leave-active {
+  transition: opacity 0.18s, transform 0.18s;
+}
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translate(-50%, -6px);
+}
+.boot-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: rgba(238, 241, 245, 0.86);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+}
+</style>

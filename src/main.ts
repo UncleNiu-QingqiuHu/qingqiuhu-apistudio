@@ -1,5 +1,6 @@
+import { createPinia } from "pinia";
 import { createApp } from "vue";
 import App from "./App.vue";
-import "./App.css";
+import "./styles.css";
 
-createApp(App).mount("#root");
+createApp(App).use(createPinia()).mount("#app");

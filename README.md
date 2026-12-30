@@ -1,69 +1,122 @@
-# 青丘湖 API
+# 青丘湖 API Studio（qingqiuhu-apistudio）
 
-Rust + Tauri 2 的轻量接口调试工具，对标 ApiPost / Postman 的本地版 MVP。
+基于 Rust + Tauri 2 + Vue 3 的本地 API 调试与协作工作台，按 ApiPost 的核心工作流 1:1 复刻（项目 / 目录 / 接口树、多标签请求编辑、环境变量、脚本与断言、自动化测试、流程测试、Mock、历史、导入导出与代码生成），并额外内置 **API Agent** 与 **MCP 服务（仅 stdio，不监听任何 HTTP 端口）**。
 
-## 为什么重写
+## 为什么自己写
 
-ApiPost 是 Electron 壳：内置 Chromium + Node.js，长时间运行后渲染进程只涨不跌。
-本项目的核心取舍是把请求链路全部放到 Rust 侧，WebView 只负责界面：
+ApiPost 是 Electron 壳：内置 Chromium + Node.js，长时间运行后渲染进程内存只涨不跌。本项目把请求链路、脚本沙箱、存储全部放在 Rust 侧，WebView 只负责界面：
 
-- 请求由 `reqwest`（rustls，不依赖 OpenSSL）在 Rust 侧发出，不经过 JS 堆；
-- 响应体流式读取，超过 2MB 只计数不落内存，前端拿到的是截断后的安全副本；
-- 存储走本地 SQLite（WAL），接口、环境变量落盘，重启不丢。
+- HTTP 请求由 `reqwest 0.13`（rustls + ring，不依赖 OpenSSL / cmake）+ Tokio 发出，不经过 JS 堆；
+- 响应体流式读取，超过 2 MB 只计数并截断，前端拿到的始终是安全副本；
+- 脚本沙箱用纯 Rust 的 `boa_engine 0.22`，不嵌入 V8 / Node；
+- 全部业务数据落在一个 SQLite 文件（WAL），GUI 与 MCP 共用同一个库。
 
-## 已实现（MVP）
+## 功能总览
 
-| 能力 | 说明 |
+| 模块 | 能力 |
 |---|---|
-| 接口管理 | 新建 / 编辑 / 保存 / 删除，列表按最近更新排序 |
-| 请求构造 | method、URL、query、headers（可逐行启停）、body（none / json / text） |
-| 环境变量 | `{{key}}` 占位符，作用于 URL、query、headers、body；单张 `default` 环境表 |
-| 响应查看 | 状态码 / 耗时 / 大小 / 截断标记 / 响应头 / JSON 自动格式化 |
-| 持久化 | SQLite：`apis`、`envs` 两张表 |
+| 项目与接口树 | 多项目、无限级目录、接口树拖不动的稳定排序；新建 / 重命名 / 删除，删除有二次确认 |
+| 请求编辑 | 多标签页；7 种方法；URL、Params、Headers、Cookies（逐行启停 + 描述）、Auth（none / Bearer / Basic / API Key / OAuth2）、9 种 Body（none / json / xml / text / html / form-data / urlencoded / GraphQL / binary）、预执行脚本、后执行脚本、断言 |
+| 变量系统 | 优先级：全局变量 < 环境变量 < 运行时变量；`{{key}}` 支持 URL、Params、Headers、Cookies、Auth、Body、脚本；内置 `{{$timestamp}}`、`{{$isoTimestamp}}`、`{{$randomInt}}`、`{{$uuid}}`、`{{$randomString}}` |
+| 脚本与断言 | 兼容 Postman / ApiPost 风格的 `pm.*`（`pm.variables / environment / globals`、`pm.request.*`、`pm.response.*`、`pm.test`、`pm.expect` 链式断言、`console.log`）；声明式断言支持状态码、耗时、响应体、JSONPath、响应头 |
+| 响应查看 | 状态码 / 耗时 / 大小 / 截断标记 / 实际发出的请求；Pretty、原始文本、HTML 预览（沙箱 iframe）、响应头表格、Set-Cookie 解析、测试结果、控制台日志 |
+| 自动化测试 | 测试用例（绑定接口 + 环境 + 覆盖断言，可单跑）与测试集（多用例批量跑，输出逐用例报告） |
+| 流程测试 | 多步骤串联接口，步骤级断言覆盖，从响应中提取变量（JSONPath / 响应头 / 状态码 / 响应体全文）供后续步骤 `{{变量}}` 引用 |
+| Mock 服务 | 本地 axum HTTP 服务（端口 ≥ 1024），按方法 + 路径精确匹配或 `/prefix/*` 前缀匹配，支持状态码、响应头、响应体与延迟，记录最近 200 条命中日志 |
+| 历史记录 | 自动记录每次请求（方法、URL、状态、耗时、大小），支持过滤、重放、清空，按设置条数自动裁剪 |
+| 导入导出 | 导出为自有 `apistudio` JSON 或 Postman Collection v2.1；导入自动识别 apistudio / Postman v2.1 / OpenAPI 3 / Swagger 2（含 `$ref`、`allOf`、示例 Body 生成），导入会新建项目并给出警告汇总 |
+| cURL 解析与代码生成 | 解析 `curl` 命令为请求；把当前请求生成 curl / fetch / axios / Python requests / Rust reqwest / Go 代码（按当前环境变量替换） |
+| API Agent | 兼容 OpenAI Chat Completions 协议（OpenAI、DeepSeek、通义千问兼容模式、Ollama、vLLM 等），工具调用循环 + 实时事件流（`assistant_text` / `tool_call` / `tool_result` / `assistant`） |
+| MCP 服务 | JSON-RPC 2.0 over stdio（换行分隔，支持批量请求与通知），实现 `initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`prompts/list`；与 Agent 共用同一套 20 个工具 |
 
-## 技术栈
+## MCP 服务（stdio，不监听 HTTP）
 
-- 后端：Rust（edition 2024）+ Tauri 2.13 + reqwest 0.12 + rusqlite（bundled）+ chrono
-- 前端：Vue 3.5（`<script setup lang="ts">`）+ TypeScript + Vite（无 UI 库、无状态管理库）
+MCP 提供两种等价入口，任选其一：
 
-## 运行
+1. 主程序加 `--mcp` 参数：`qingqiuhu-apistudio.exe --mcp`
+2. 独立二进制：`apistudio-mcp.exe`
+
+两者与桌面端读写同一个 SQLite 文件（Windows 默认 `%APPDATA%\com.qingqiuhu.apistudio\qingqiuhu-apistudio.db`），也可用环境变量 `APISTUDIO_DB` 指向其它库文件。协议版本协商支持 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`。诊断日志只写 stderr，stdout 只输出 JSON-RPC 帧。
+
+客户端配置示例（Claude Code / Cursor / Cline / Cherry Studio 等的 `mcpServers` 字段）：
+
+```json
+{
+  "mcpServers": {
+    "qingqiuhu-apistudio": {
+      "command": "C:\\path\\to\\qingqiuhu-apistudio.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+或使用独立程序：
+
+```json
+{
+  "mcpServers": {
+    "qingqiuhu-apistudio": {
+      "command": "C:\\path\\to\\apistudio-mcp.exe"
+    }
+  }
+}
+```
+
+应用内「设置 → MCP 服务」会按当前可执行文件路径生成可直接复制的配置 JSON。
+
+MCP 工具清单：`list_projects`、`create_project`、`list_tree`、`get_api`、`create_api`、`update_api`、`delete_api`、`send_request`、`list_environments`、`upsert_environment`、`run_test_suite`、`run_flow`、`list_history`、`search_apis`、`generate_code`、`import_openapi`、`parse_curl`、`mock_status`、`mock_start`、`mock_stop`。
+
+## 技术栈与版本
+
+- 工具链：Rust 1.95（edition 2024，MSRV 1.85）、Node 22、pnpm 10
+- 后端：`tauri 2`、`reqwest 0.13`（`rustls-no-provider` + `rustls 0.23 ring`）、`rusqlite 0.44`（bundled）、`tokio 1`、`boa_engine 0.22`、`axum 0.8`、`serde` / `serde_json`、`chrono 0.4`、`uuid 1`、`base64 0.23`、`urlencoding 2`、`regex 1`
+- 前端：`vue 3.5.48`（`<script setup lang="ts">`）、`pinia 4.1.1`、`vite 8.4.6`、`@vitejs/plugin-vue 6.1.2`、`typescript 6.0.3`、`vue-tsc 3.4.5`、`@tauri-apps/api 2.13.0`、`@tauri-apps/cli 2.13.1`
+- 版本号以 `package.json` 为唯一来源，改完执行 `pnpm version:sync` 同步到 `Cargo.toml`、`tauri.conf.json` 与 `Cargo.lock`
+
+## 目录结构
+
+```
+src/                     Vue 3 前端
+  App.vue                顶栏、导航、集合树、标签栏与全局弹窗
+  api.ts                 所有 Tauri 命令的类型化封装
+  types.ts               与 Rust 模型一一对应的类型
+  stores/app.ts          Pinia 状态（项目、环境、标签页、设置）
+  components/            KvEditor / MethodSelect / AuthEditor / AssertEditor / ResponsePane / RequestTab / FolderNode
+  dialogs/               CodeGenDialog / ImportDialog / ExportDialog
+  views/                 TestsView / FlowsView / MockView / HistoryView / AgentView / EnvironmentsView / SettingsView
+src-tauri/src/           Rust 后端
+  model.rs               领域模型与默认值
+  db.rs                  SQLite schema v2、CRUD 与旧版数据迁移
+  variables.rs           变量合并、占位符替换与动态变量
+  script.rs              boa_engine 沙箱与 pm.* 前导脚本
+  assert.rs              声明式断言、JSONPath 与提取
+  http.rs                请求构建与执行、流式读取与 2MB 截断
+  runner.rs              测试用例 / 测试集 / 流程执行器
+  mock.rs                axum 本地 Mock 服务
+  convert.rs             cURL 解析、代码生成、导入导出
+  tools.rs               Agent 与 MCP 共用的 20 个工具
+  agent.rs               OpenAI 兼容工具调用循环
+  mcp.rs                 MCP stdio JSON-RPC 服务
+  runtime.rs             Core 运行时、数据目录与设置
+  commands.rs            Tauri 命令
+  lib.rs / main.rs / bin/apistudio_mcp.rs
+```
+
+## 开发与构建
 
 ```bash
 pnpm install
-pnpm tauri dev        # 开发
-pnpm tauri build      # 打包
+pnpm tauri dev          # 开发模式
+pnpm build              # 仅校验并构建前端（vue-tsc --noEmit && vite build）
+cd src-tauri && cargo check && cargo test
+pnpm tauri build        # 打包安装包
 ```
 
 ## 测试
 
-```bash
-cd src-tauri && cargo test
-```
+- Rust 单元测试覆盖：变量替换与动态变量、断言与 JSONPath、脚本沙箱（pm.* 行为）、HTTP 执行（本地一次性 TCP 服务验证变量 / auth / cookie / query / 断言、表单 + Basic、2MB 截断、非法 URL）、Mock 匹配、cURL 解析、导入导出往返、MCP `initialize` / `tools/list` / `tools/call` / 未知方法。
 
-覆盖：变量替换只对启用的项生效；本地起 TCP 服务打真实 HTTP 请求，校验 query 拼接与 header 变量替换。
+## 许可
 
-## 目录
-
-```
-src/                    Vue 3 前端
-  main.ts               入口（createApp）
-  App.vue               主界面
-  components/KvEditor.vue  Key/Value 行编辑器（v-model:rows）
-  types.ts              与 Rust serde 结构对齐的类型
-  App.css               深色主题样式
-src-tauri/src/
-  lib.rs                状态初始化（SQLite 连接 + reqwest Client）与命令注册
-  commands.rs           #[tauri::command]：list/save/delete_api、get/save_env、send_request
-  http.rs               请求发送、变量替换、流式读响应、2MB 截断
-  db.rs                 SQLite 表结构与 CRUD
-  model.rs              前后端共享的数据结构
-```
-
-## 下一步
-
-1. 脚本引擎：`rquickjs` 嵌入 QuickJS，提供 `pm.*` 风格的预/后执行脚本与断言
-2. 请求历史：落盘 + 索引 + 条数上限
-3. Mock 服务：Rust 侧起 `axum` 本地服务
-4. 自动化测试集：批量跑接口 + 断言 + HTML 报告
-5. 多环境切换、从 OpenAPI / curl 导入
-6. WebSocket、gRPC（后续按需）
+内部项目，未声明开源许可。

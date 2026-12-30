@@ -1,19 +1,243 @@
+// 与 Rust 后端 serde 结构一一对应的类型定义（字段统一 snake_case）。
+
 export interface KV {
   key: string;
   value: string;
   enabled: boolean;
+  description?: string;
 }
 
-export interface ApiDoc {
+export interface Project {
   id: number;
+  name: string;
+  description: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Folder {
+  id: number;
+  project_id: number;
+  parent_id: number;
+  name: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AuthConfig {
+  auth_type: string;
+  bearer_token: string;
+  basic_username: string;
+  basic_password: string;
+  api_key_name: string;
+  api_key_value: string;
+  api_key_in: string;
+  oauth2_token: string;
+  oauth2_header_prefix: string;
+  oauth2_add_to: string;
+  oauth2_query_name: string;
+}
+
+export interface Assertion {
+  name: string;
+  source: string;
+  target: string;
+  operator: string;
+  value: string;
+  enabled: boolean;
+}
+
+export interface RequestSpec {
+  method: string;
+  url: string;
+  query: KV[];
+  headers: KV[];
+  cookies: KV[];
+  auth: AuthConfig;
+  body_type: string;
+  body: string;
+  form_data: KV[];
+  urlencoded: KV[];
+  pre_script: string;
+  post_script: string;
+  assertions: Assertion[];
+}
+
+export interface ApiDoc extends RequestSpec {
+  id: number;
+  project_id: number;
+  folder_id: number;
+  name: string;
+  description: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Environment {
+  id: number;
+  name: string;
+  vars: KV[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HistoryItem {
+  id: number;
+  project_id: number;
+  api_id: number | null;
   name: string;
   method: string;
   url: string;
-  headers: KV[];
-  query: KV[];
-  body: string;
-  body_type: string;
+  status: number;
+  duration_ms: number;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface TestResult {
+  name: string;
+  passed: boolean;
+  message: string;
+  expected?: string;
+  actual?: string;
+}
+
+export interface TestCase {
+  id: number;
+  project_id: number;
+  name: string;
+  api_id: number;
+  env_id: number;
+  assertions: Assertion[];
+  enabled: boolean;
+  created_at: string;
   updated_at: string;
+}
+
+export interface TestSuite {
+  id: number;
+  project_id: number;
+  name: string;
+  case_ids: number[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TestCaseResult {
+  case_id: number;
+  name: string;
+  api_id: number;
+  api_name: string;
+  method: string;
+  url: string;
+  passed: boolean;
+  status: number;
+  duration_ms: number;
+  size_bytes: number;
+  results: TestResult[];
+  error?: string;
+  body_preview: string;
+}
+
+export interface SuiteReport {
+  suite_id: number;
+  suite_name: string;
+  project_id: number;
+  env_name: string;
+  total: number;
+  passed: number;
+  failed: number;
+  duration_ms: number;
+  started_at: string;
+  cases: TestCaseResult[];
+}
+
+export interface ExtractRule {
+  var_name: string;
+  source: string;
+  expression: string;
+}
+
+export interface FlowStep {
+  id: string;
+  name: string;
+  api_id: number;
+  enabled: boolean;
+  extract: ExtractRule[];
+  assertions: Assertion[];
+}
+
+export interface Flow {
+  id: number;
+  project_id: number;
+  name: string;
+  description: string;
+  steps: FlowStep[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FlowStepResult {
+  step_id: string;
+  name: string;
+  api_id: number;
+  api_name: string;
+  method: string;
+  url: string;
+  passed: boolean;
+  status: number;
+  duration_ms: number;
+  results: TestResult[];
+  error?: string;
+  extracted: KV[];
+  body_preview: string;
+}
+
+export interface FlowReport {
+  flow_id: number;
+  flow_name: string;
+  project_id: number;
+  env_name: string;
+  total: number;
+  passed: number;
+  failed: number;
+  duration_ms: number;
+  started_at: string;
+  steps: FlowStepResult[];
+}
+
+export interface MockRule {
+  id: number;
+  project_id: number;
+  name: string;
+  method: string;
+  path: string;
+  status_code: number;
+  headers: KV[];
+  body: string;
+  delay_ms: number;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MockHit {
+  time: string;
+  method: string;
+  path: string;
+  matched: boolean;
+  rule_name: string;
+  status: number;
+}
+
+export interface MockStatus {
+  running: boolean;
+  port: number;
+  url: string;
+  rule_count: number;
+  logs: MockHit[];
 }
 
 export interface HttpResponsePayload {
@@ -24,4 +248,124 @@ export interface HttpResponsePayload {
   duration_ms: number;
   size_bytes: number;
   truncated: boolean;
+  content_kind: string;
 }
+
+export interface ExecutedRequest {
+  method: string;
+  url: string;
+  headers: KV[];
+  body_preview: string;
+}
+
+export interface ExecuteOutcome {
+  request: ExecutedRequest;
+  response: HttpResponsePayload;
+  tests: TestResult[];
+  logs: string[];
+  script_error?: string;
+  env_updates: KV[];
+  env_removals: string[];
+  variable_updates: KV[];
+  global_updates: KV[];
+  global_removals: string[];
+}
+
+export interface AgentConfig {
+  base_url: string;
+  api_key: string;
+  model: string;
+  temperature: number;
+  max_steps: number;
+}
+
+export interface AppSettings {
+  verify_tls: boolean;
+  follow_redirects: boolean;
+  timeout_ms: number;
+  history_limit: number;
+  active_env_id: number;
+  last_project_id: number;
+  global_vars: KV[];
+  agent: AgentConfig;
+  mock_port: number;
+}
+
+export interface AgentMessage {
+  role: string;
+  content: string;
+  tool_call_id?: string;
+}
+
+export interface AgentToolTrace {
+  name: string;
+  arguments: unknown;
+  result: string;
+  ok: boolean;
+}
+
+export interface AgentReply {
+  content: string;
+  steps: AgentToolTrace[];
+  model: string;
+}
+
+export interface ImportSummary {
+  format: string;
+  project_id: number;
+  api_count: number;
+  folder_count: number;
+  env_count: number;
+  warnings: string[];
+}
+
+export interface AppInfo {
+  version: string;
+  db_path: string;
+  data_dir: string;
+  transport: string;
+  mcp_example: Record<string, unknown>;
+  mcp_example_standalone: Record<string, unknown>;
+  mock_port: number;
+}
+
+export interface SendRequestPayload {
+  api_id: number | null;
+  project_id: number;
+  spec: RequestSpec;
+  env_id: number;
+  save_history: boolean;
+}
+
+// ------------------------- 前端本地类型 -------------------------
+
+export type ReqTabKey = "params" | "headers" | "cookies" | "auth" | "body" | "pre" | "post" | "assertions";
+export type RespTabKey = "body" | "headers" | "cookies" | "request" | "tests" | "console";
+export type RespView = "pretty" | "raw" | "preview";
+
+export interface RequestTabState {
+  key: string;
+  api_id: number | null;
+  project_id: number;
+  folder_id: number;
+  name: string;
+  description: string;
+  spec: RequestSpec;
+  dirty: boolean;
+  sending: boolean;
+  outcome: ExecuteOutcome | null;
+  sendError: string;
+  reqTab: ReqTabKey;
+  respTab: RespTabKey;
+  respView: RespView;
+}
+
+export type ViewKey =
+  | "workbench"
+  | "tests"
+  | "flows"
+  | "mock"
+  | "history"
+  | "agent"
+  | "environments"
+  | "settings";
