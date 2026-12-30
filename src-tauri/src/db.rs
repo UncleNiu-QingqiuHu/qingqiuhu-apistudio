@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::model::*;
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 pub fn now() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
@@ -157,9 +157,11 @@ fn create_schema(conn: &Connection) -> Result<()> {
             sort_order  INTEGER NOT NULL DEFAULT 0,
             spec        TEXT NOT NULL,
             created_at  TEXT NOT NULL,
-            updated_at  TEXT NOT NULL
+            updated_at  TEXT NOT NULL,
+            deleted_at  TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_apis_project ON apis(project_id, folder_id);
+        CREATE INDEX IF NOT EXISTS idx_apis_deleted ON apis(deleted_at);
         CREATE TABLE IF NOT EXISTS environments (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
             name        TEXT NOT NULL UNIQUE,
@@ -550,9 +552,16 @@ pub fn init(path: &Path) -> Result<Connection> {
         Some(data) => migrate_legacy(&conn, data)?,
         None => write_tx(&conn, |tx| {
             create_schema(tx)?;
+            // schema v4：旧库的 apis 表补 deleted_at 列（软删除 / 回收站）
+            if !has_column(tx, "apis", "deleted_at")? {
+                tx.execute("ALTER TABLE apis ADD COLUMN deleted_at TEXT", [])?;
+                tx.execute("CREATE INDEX IF NOT EXISTS idx_apis_deleted ON apis(deleted_at)", [])?;
+            }
             seed_defaults(tx, true)
         })?,
     }
+    // 启动时顺带清理回收站中超过保留期的接口
+    let _ = purge_expired_trash(&conn, TRASH_RETENTION_DAYS);
     Ok(conn)
 }
 
@@ -732,8 +741,13 @@ pub fn delete_folder(conn: &Connection, id: i64) -> Result<()> {
             ids.extend(children);
             idx += 1;
         }
+        let t = now();
         for fid in &ids {
-            tx.execute("DELETE FROM apis WHERE project_id = ?1 AND folder_id = ?2", params![project_id, fid])?;
+            // 目录内的接口软删除进回收站，目录本身硬删；恢复时目录不存在会挂回根目录
+            tx.execute(
+                "UPDATE apis SET deleted_at = ?1 WHERE project_id = ?2 AND folder_id = ?3 AND deleted_at IS NULL",
+                params![t, project_id, fid],
+            )?;
             tx.execute("DELETE FROM folders WHERE id = ?1", params![fid])?;
         }
         Ok(())
@@ -763,14 +777,16 @@ fn row_to_api(row: &rusqlite::Row<'_>) -> Result<ApiDoc> {
 }
 
 pub fn list_apis(conn: &Connection, project_id: i64) -> Result<Vec<ApiDoc>> {
-    let sql = format!("SELECT {API_COLS} FROM apis WHERE project_id = ?1 ORDER BY sort_order ASC, id ASC");
+    let sql = format!(
+        "SELECT {API_COLS} FROM apis WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY sort_order ASC, id ASC"
+    );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![project_id], row_to_api)?;
     rows.collect()
 }
 
 pub fn get_api(conn: &Connection, id: i64) -> Result<Option<ApiDoc>> {
-    let sql = format!("SELECT {API_COLS} FROM apis WHERE id = ?1");
+    let sql = format!("SELECT {API_COLS} FROM apis WHERE id = ?1 AND deleted_at IS NULL");
     conn.query_row(&sql, params![id], row_to_api).optional()
 }
 
@@ -830,11 +846,152 @@ pub fn save_api(conn: &Connection, a: &ApiDoc) -> Result<ApiDoc> {
     Ok(saved)
 }
 
+/// 删除接口：软删除进回收站（写入 deleted_at），不清理测试用例引用，恢复后引用仍在。
 pub fn delete_api(conn: &Connection, id: i64) -> Result<()> {
+    let t = now();
     write_tx(conn, |tx| {
-        tx.execute("DELETE FROM apis WHERE id = ?1", params![id])?;
-        tx.execute("UPDATE test_cases SET api_id = 0 WHERE api_id = ?1", params![id])?;
+        tx.execute(
+            "UPDATE apis SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            params![t, id],
+        )?;
         Ok(())
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 回收站
+// ---------------------------------------------------------------------------
+
+/// 回收站保留天数：超过该天数的已删除接口在启动与查看回收站时自动清理。
+pub const TRASH_RETENTION_DAYS: i64 = 90;
+
+fn remaining_days(deleted_at: &str, retention_days: i64) -> i64 {
+    let Ok(dt) = chrono::NaiveDateTime::parse_from_str(deleted_at, "%Y-%m-%d %H:%M:%S") else {
+        return retention_days;
+    };
+    let expire = dt + chrono::Duration::days(retention_days);
+    let left = (expire - chrono::Local::now().naive_local()).num_seconds();
+    if left <= 0 {
+        0
+    } else {
+        (left + 86_399) / 86_400
+    }
+}
+
+/// 清理回收站中超过保留期的接口：硬删除并清空测试用例对它们的引用，返回清理数量。
+pub fn purge_expired_trash(conn: &Connection, days: i64) -> Result<usize> {
+    let cutoff = (chrono::Local::now() - chrono::Duration::days(days))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    write_tx(conn, |tx| {
+        let ids: Vec<i64> = {
+            let mut stmt = tx.prepare("SELECT id FROM apis WHERE deleted_at IS NOT NULL AND deleted_at < ?1")?;
+            let rows = stmt.query_map(params![cutoff], |r| r.get(0))?;
+            rows.collect::<Result<Vec<_>>>()?
+        };
+        for id in &ids {
+            tx.execute("UPDATE test_cases SET api_id = 0 WHERE api_id = ?1", params![id])?;
+            tx.execute("DELETE FROM apis WHERE id = ?1", params![id])?;
+        }
+        Ok(ids.len())
+    })
+}
+
+/// 列出回收站中的接口（`project_id` 为 0 时返回全部项目），按删除时间倒序；查询前先清理超期项。
+pub fn list_trash(conn: &Connection, project_id: i64) -> Result<Vec<TrashItem>> {
+    let _ = purge_expired_trash(conn, TRASH_RETENTION_DAYS);
+    let raw: Vec<(i64, i64, i64, String, String, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, project_id, folder_id, name, spec, deleted_at FROM apis
+             WHERE deleted_at IS NOT NULL AND (?1 = 0 OR project_id = ?1)
+             ORDER BY deleted_at DESC, id DESC",
+        )?;
+        let rows = stmt.query_map(params![project_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })?;
+        rows.collect::<Result<Vec<_>>>()?
+    };
+    let mut items = Vec::with_capacity(raw.len());
+    for (id, pid, folder_id, name, spec_raw, deleted_at) in raw {
+        let spec: RequestSpec = from_json(&spec_raw);
+        let folder_name: String = conn
+            .query_row("SELECT name FROM folders WHERE id = ?1", params![folder_id], |r| r.get(0))
+            .optional()?
+            .unwrap_or_default();
+        let remaining = remaining_days(&deleted_at, TRASH_RETENTION_DAYS);
+        items.push(TrashItem {
+            id,
+            project_id: pid,
+            folder_id,
+            folder_name,
+            name,
+            method: spec.method,
+            url: spec.url,
+            deleted_at,
+            remaining_days: remaining,
+        });
+    }
+    Ok(items)
+}
+
+/// 从回收站恢复接口：清除 deleted_at；原目录已被删除时挂回项目根目录。返回 (项目 id, 接口名)。
+pub fn restore_api(conn: &Connection, id: i64) -> Result<Option<(i64, String)>> {
+    write_tx(conn, |tx| {
+        let row: Option<(i64, i64, String)> = tx
+            .query_row(
+                "SELECT project_id, folder_id, name FROM apis WHERE id = ?1 AND deleted_at IS NOT NULL",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((project_id, folder_id, name)) = row else {
+            return Ok(None);
+        };
+        let folder_exists: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM folders WHERE id = ?1",
+            params![folder_id],
+            |r| r.get(0),
+        )?;
+        let target_folder = if folder_exists > 0 { folder_id } else { 0 };
+        tx.execute(
+            "UPDATE apis SET deleted_at = NULL, folder_id = ?1 WHERE id = ?2",
+            params![target_folder, id],
+        )?;
+        Ok(Some((project_id, name)))
+    })
+}
+
+/// 彻底删除回收站中的某个接口（仅限已删除的），并清空测试用例引用。
+pub fn purge_api(conn: &Connection, id: i64) -> Result<()> {
+    write_tx(conn, |tx| {
+        tx.execute("UPDATE test_cases SET api_id = 0 WHERE api_id = ?1", params![id])?;
+        tx.execute("DELETE FROM apis WHERE id = ?1 AND deleted_at IS NOT NULL", params![id])?;
+        Ok(())
+    })
+}
+
+/// 清空回收站：`project_id` 为 0 时清空全部项目，否则只清该项目，返回删除数量。
+pub fn empty_trash(conn: &Connection, project_id: i64) -> Result<usize> {
+    write_tx(conn, |tx| {
+        let ids: Vec<i64> = {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM apis WHERE deleted_at IS NOT NULL AND (?1 = 0 OR project_id = ?1)",
+            )?;
+            let rows = stmt.query_map(params![project_id], |r| r.get(0))?;
+            rows.collect::<Result<Vec<_>>>()?
+        };
+        for id in &ids {
+            tx.execute("UPDATE test_cases SET api_id = 0 WHERE api_id = ?1", params![id])?;
+            tx.execute("DELETE FROM apis WHERE id = ?1", params![id])?;
+        }
+        Ok(ids.len())
     })
 }
 
@@ -1594,4 +1751,103 @@ mod tests {
         assert!(list_mock_rules(&conn, project_id).unwrap().is_empty());
         assert!(list_environments(&conn).unwrap()[0].vars.is_empty());
     }
+    #[test]
+    fn deleted_api_goes_to_trash_and_can_be_restored() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = init(&dir.path().join("trash.db")).unwrap();
+        let project_id = list_projects(&conn).unwrap()[0].id;
+        let apis = list_apis(&conn, project_id).unwrap();
+        assert_eq!(apis.len(), 6);
+        let target = apis[0].clone();
+        let folder_id = target.folder_id;
+
+        delete_api(&conn, target.id).unwrap();
+        assert_eq!(list_apis(&conn, project_id).unwrap().len(), 5);
+        assert!(get_api(&conn, target.id).unwrap().is_none());
+
+        let trash = list_trash(&conn, project_id).unwrap();
+        assert_eq!(trash.len(), 1);
+        assert_eq!(trash[0].id, target.id);
+        assert_eq!(trash[0].name, target.name);
+        assert_eq!(trash[0].folder_name, "示例接口");
+        assert!(trash[0].remaining_days >= 89 && trash[0].remaining_days <= 90, "remaining={}", trash[0].remaining_days);
+
+        let (pid, name) = restore_api(&conn, target.id).unwrap().unwrap();
+        assert_eq!(pid, project_id);
+        assert_eq!(name, target.name);
+        assert!(list_trash(&conn, project_id).unwrap().is_empty());
+        let back = get_api(&conn, target.id).unwrap().unwrap();
+        assert_eq!(back.folder_id, folder_id);
+        assert_eq!(list_apis(&conn, project_id).unwrap().len(), 6);
+    }
+
+    #[test]
+    fn folder_deletion_moves_apis_to_trash_and_restore_falls_back_to_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = init(&dir.path().join("trash2.db")).unwrap();
+        let project_id = list_projects(&conn).unwrap()[0].id;
+        let folder = list_folders(&conn, project_id).unwrap().remove(0);
+        let before = list_apis(&conn, project_id).unwrap().len();
+        delete_folder(&conn, folder.id).unwrap();
+        assert!(list_apis(&conn, project_id).unwrap().is_empty());
+        let trash = list_trash(&conn, project_id).unwrap();
+        assert_eq!(trash.len(), before);
+        assert!(trash.iter().all(|t| t.folder_name.is_empty()));
+
+        let id = trash[0].id;
+        restore_api(&conn, id).unwrap();
+        let back = get_api(&conn, id).unwrap().unwrap();
+        assert_eq!(back.folder_id, 0, "原目录已删除时应挂回项目根目录");
+        assert_eq!(list_apis(&conn, project_id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn purge_empty_and_expired_trash() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = init(&dir.path().join("trash3.db")).unwrap();
+        let project_id = list_projects(&conn).unwrap()[0].id;
+        let apis = list_apis(&conn, project_id).unwrap();
+        let (a, b, c) = (apis[0].id, apis[1].id, apis[2].id);
+        delete_api(&conn, a).unwrap();
+        delete_api(&conn, b).unwrap();
+        // 把 a 的删除时间改成 91 天前，查看回收站时自动清理
+        let old = (chrono::Local::now() - chrono::Duration::days(91)).format("%Y-%m-%d %H:%M:%S").to_string();
+        conn.execute("UPDATE apis SET deleted_at = ?1 WHERE id = ?2", params![old, a]).unwrap();
+        let trash = list_trash(&conn, project_id).unwrap();
+        assert_eq!(trash.len(), 1);
+        assert_eq!(trash[0].id, b);
+        assert!(get_api(&conn, a).unwrap().is_none());
+
+        purge_api(&conn, b).unwrap();
+        assert!(list_trash(&conn, project_id).unwrap().is_empty());
+
+        delete_api(&conn, c).unwrap();
+        assert_eq!(empty_trash(&conn, project_id).unwrap(), 1);
+        assert!(list_trash(&conn, project_id).unwrap().is_empty());
+        // 未删除的接口不受清空回收站影响
+        assert_eq!(list_apis(&conn, project_id).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn purge_expired_trash_clears_test_case_references() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = init(&dir.path().join("trash4.db")).unwrap();
+        let project_id = list_projects(&conn).unwrap()[0].id;
+        let api = list_apis(&conn, project_id).unwrap().remove(0);
+        let case = save_test_case(
+            &conn,
+            &TestCase { project_id, name: "引用用例".into(), api_id: api.id, ..Default::default() },
+        )
+        .unwrap();
+        delete_api(&conn, api.id).unwrap();
+        // 软删除期间引用保留，恢复后仍可用
+        let after_del = list_test_cases(&conn, project_id).unwrap();
+        assert_eq!(after_del.iter().find(|c| c.id == case.id).unwrap().api_id, api.id);
+        let old = (chrono::Local::now() - chrono::Duration::days(120)).format("%Y-%m-%d %H:%M:%S").to_string();
+        conn.execute("UPDATE apis SET deleted_at = ?1 WHERE id = ?2", params![old, api.id]).unwrap();
+        assert_eq!(purge_expired_trash(&conn, TRASH_RETENTION_DAYS).unwrap(), 1);
+        let after_purge = list_test_cases(&conn, project_id).unwrap();
+        assert_eq!(after_purge.iter().find(|c| c.id == case.id).unwrap().api_id, 0);
+    }
+
 }

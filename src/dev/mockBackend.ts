@@ -33,6 +33,7 @@ import type {
   TestCaseResult,
   TestResult,
   TestSuite,
+  TrashItem,
   UpdateConfig,
   UpdateStatus,
 } from "../types";
@@ -161,7 +162,32 @@ function seed() {
     },
   ];
   const settings = defaultSettings();
-  const history: HistoryItem[] = [];
+  const history: HistoryItem[] = [
+    {
+      id: nextId(),
+      project_id: 1,
+      api_id: apis[2].id,
+      name: "健康检查",
+      method: "GET",
+      url: "{{baseUrl}}/health",
+      status: 200,
+      duration_ms: 18,
+      size_bytes: 96,
+      created_at: "2026-12-30 23:52:10",
+    },
+    {
+      id: nextId(),
+      project_id: 1,
+      api_id: apis[0].id,
+      name: "获取用户信息",
+      method: "GET",
+      url: "{{baseUrl}}/users/1",
+      status: 200,
+      duration_ms: 42,
+      size_bytes: 512,
+      created_at: "2026-12-30 23:48:31",
+    },
+  ];
   const cases: TestCase[] = [
     {
       id: nextId(),
@@ -482,10 +508,24 @@ interface MockState {
   mockStatus: MockStatus;
 }
 
-let state: MockState = { ...seed(), history: [] as HistoryItem[] };
+let state: MockState = { ...seed() };
 let handlers = new Map<string, (event: { event: string; id: number; payload: unknown }) => void>();
 let updateConfig: UpdateConfig = { auto_check: true, auto_download: true };
 let closeAction: CloseAction = "ask";
+const MOCK_TRASH_SEED: TrashItem[] = [
+  {
+    id: 9001,
+    project_id: 1,
+    folder_id: 12,
+    folder_name: "认证",
+    name: "旧版登录接口",
+    method: "POST",
+    url: "{{baseUrl}}/auth/legacy-login",
+    deleted_at: "2026-12-20 10:12:00",
+    remaining_days: 80,
+  },
+];
+let mockTrash: TrashItem[] = MOCK_TRASH_SEED.map((x) => ({ ...x }));
 let mockChangelog: ChangeLogEntry[] = [
   { id: 3, project_id: 1, actor: "mock-user", action: "create", target_type: "api", target_name: "创建用户", detail: "POST {{baseUrl}}/api/users", created_at: "2026-12-30 23:05:12" },
   { id: 2, project_id: 1, actor: "mock-user", action: "update", target_type: "api", target_name: "获取用户信息", detail: "GET {{baseUrl}}/api/users/1", created_at: "2026-12-30 22:58:40" },
@@ -505,7 +545,8 @@ const mockUpdateStatus = (): UpdateStatus => ({
 });
 
 function resetState() {
-  state = { ...seed(), history: [] as HistoryItem[] };
+  state = { ...seed() };
+  mockTrash = MOCK_TRASH_SEED.map((x) => ({ ...x }));
   handlers = new Map();
 }
 
@@ -617,6 +658,19 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       const root = Number(args.id);
       const ids = [root];
       for (let i = 0; i < ids.length; i++) for (const f of s.folders) if (f.parent_id === ids[i]) ids.push(f.id);
+      for (const a of s.apis.filter((x) => ids.includes(x.folder_id))) {
+        mockTrash.unshift({
+          id: a.id,
+          project_id: a.project_id,
+          folder_id: a.folder_id,
+          folder_name: "",
+          name: a.name,
+          method: a.method,
+          url: a.url,
+          deleted_at: nowIso().replace("T", " ").slice(0, 19),
+          remaining_days: 90,
+        });
+      }
       s.folders = s.folders.filter((f) => !ids.includes(f.id));
       s.apis = s.apis.filter((a) => !ids.includes(a.folder_id));
       return null;
@@ -640,8 +694,57 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return JSON.parse(JSON.stringify(created));
     }
     case "delete_api": {
-      s.apis = s.apis.filter((a) => a.id !== Number(args.id));
+      const id = Number(args.id);
+      const idx = s.apis.findIndex((a) => a.id === id);
+      if (idx >= 0) {
+        const [a] = s.apis.splice(idx, 1);
+        mockTrash.unshift({
+          id: a.id,
+          project_id: a.project_id,
+          folder_id: a.folder_id,
+          folder_name: s.folders.find((f) => f.id === a.folder_id)?.name ?? "",
+          name: a.name,
+          method: a.method,
+          url: a.url,
+          deleted_at: nowIso().replace("T", " ").slice(0, 19),
+          remaining_days: 90,
+        });
+      }
       return null;
+    }
+    case "list_trash": {
+      const pid = Number(args.project_id);
+      return JSON.parse(JSON.stringify(mockTrash.filter((t) => !pid || t.project_id === pid)));
+    }
+    case "restore_api": {
+      const id = Number(args.id);
+      const idx = mockTrash.findIndex((t) => t.id === id);
+      if (idx >= 0) {
+        const [t] = mockTrash.splice(idx, 1);
+        const folderOk = s.folders.some((f) => f.id === t.folder_id);
+        s.apis.push({
+          ...emptySpec(),
+          id: t.id,
+          project_id: t.project_id,
+          folder_id: folderOk ? t.folder_id : 0,
+          name: t.name,
+          method: t.method,
+          url: t.url,
+          created_at: nowIso(),
+          updated_at: nowIso(),
+        } as ApiDoc);
+      }
+      return null;
+    }
+    case "purge_api": {
+      mockTrash = mockTrash.filter((t) => t.id !== Number(args.id));
+      return null;
+    }
+    case "empty_trash": {
+      const pid = Number(args.project_id);
+      const before = mockTrash.length;
+      mockTrash = mockTrash.filter((t) => pid !== 0 && t.project_id !== pid);
+      return before - mockTrash.length;
     }
 
     // ---- 环境

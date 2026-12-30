@@ -32,6 +32,10 @@ const zh = {
 
   // ---------- 顶栏与导航 ----------
   "nav.title": "主导航",
+  "recent.title": "最近",
+  "recent.menuTitle": "最近使用的请求",
+  "recent.empty": "暂无最近使用记录",
+  "recent.all": "查看全部历史",
   "nav.workbench": "接口调试",
   "nav.docs": "文档",
   "nav.collab": "协作",
@@ -43,6 +47,7 @@ const zh = {
   "nav.settings": "设置",
   "nav.about": "关于",
   "nav.license": "许可",
+  "nav.trash": "回收站",
   "top.noProject": "暂无项目",
   "top.projectPrefix": "项目：{name}",
   "top.newProject": "新建项目",
@@ -794,6 +799,31 @@ const zh = {
   "collab.actionDelete": "删除",
   "collab.actionMerge": "合并",
   "collab.actionImport": "导入",
+
+  // ---------- 回收站 ----------
+  "trash.title": "回收站",
+  "trash.subtitle": "已删除的接口暂存于此，默认保留 {days} 天，超过后自动清理",
+  "trash.needProject": "请先在顶栏新建或选择一个项目",
+  "trash.empty": "回收站为空",
+  "trash.clear": "清空回收站",
+  "trash.cleared": "回收站已清空（{n} 个接口）",
+  "trash.col.name": "名称",
+  "trash.col.method": "方法",
+  "trash.col.url": "URL",
+  "trash.col.folder": "原目录",
+  "trash.col.deletedAt": "删除时间",
+  "trash.col.remaining": "剩余",
+  "trash.col.action": "操作",
+  "trash.remainingDays": "{n} 天",
+  "trash.expiring": "即将清理",
+  "trash.rootFolder": "项目根目录",
+  "trash.restore": "恢复",
+  "trash.restoring": "恢复中…",
+  "trash.purge": "彻底删除",
+  "trash.restored": "已恢复「{name}」",
+  "trash.purged": "已彻底删除「{name}」",
+  "trash.confirmEmpty": "确定清空回收站中的 {n} 个接口吗？此操作不可恢复。",
+  "trash.confirmPurge": "彻底删除「{name}」？此操作不可恢复。",
 } as const;
 
 export type MessageKey = keyof typeof zh;
@@ -816,6 +846,10 @@ const en: Record<MessageKey, string> = {
 
   // ---------- Top bar & navigation ----------
   "nav.title": "Main navigation",
+  "recent.title": "Recent",
+  "recent.menuTitle": "Recently used requests",
+  "recent.empty": "No recent requests yet",
+  "recent.all": "View all history",
   "nav.workbench": "Requests",
   "nav.docs": "Docs",
   "nav.collab": "Collab",
@@ -827,6 +861,7 @@ const en: Record<MessageKey, string> = {
   "nav.settings": "Settings",
   "nav.about": "About",
   "nav.license": "License",
+  "nav.trash": "Trash",
   "top.noProject": "No project",
   "top.projectPrefix": "Project: {name}",
   "top.newProject": "New project",
@@ -1578,6 +1613,31 @@ const en: Record<MessageKey, string> = {
   "collab.actionDelete": "Delete",
   "collab.actionMerge": "Merge",
   "collab.actionImport": "Import",
+
+  // ---------- Trash ----------
+  "trash.title": "Trash",
+  "trash.subtitle": "Deleted requests are kept here for {days} days by default and cleaned up automatically after that",
+  "trash.needProject": "Create or select a project in the top bar first",
+  "trash.empty": "Trash is empty",
+  "trash.clear": "Empty trash",
+  "trash.cleared": "Trash emptied ({n} requests)",
+  "trash.col.name": "Name",
+  "trash.col.method": "Method",
+  "trash.col.url": "URL",
+  "trash.col.folder": "Folder",
+  "trash.col.deletedAt": "Deleted at",
+  "trash.col.remaining": "Left",
+  "trash.col.action": "Actions",
+  "trash.remainingDays": "{n} days",
+  "trash.expiring": "Expiring soon",
+  "trash.rootFolder": "Project root",
+  "trash.restore": "Restore",
+  "trash.restoring": "Restoring…",
+  "trash.purge": "Delete permanently",
+  "trash.restored": "Restored \"{name}\"",
+  "trash.purged": "Permanently deleted \"{name}\"",
+  "trash.confirmEmpty": "Empty the trash ({n} requests)? This cannot be undone.",
+  "trash.confirmPurge": "Permanently delete \"{name}\"? This cannot be undone.",
 };
 
 export function t(key: MessageKey, params?: Record<string, string | number>): string {

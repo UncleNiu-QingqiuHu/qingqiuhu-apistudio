@@ -371,7 +371,8 @@ export type ViewKey =
   | "environments"
   | "settings"
   | "about"
-  | "license";
+  | "license"
+  | "trash";
 
 // ------------------------- 文档导出 / 协作 -------------------------
 
@@ -471,3 +472,15 @@ export interface UpdateConfig {
 }
 
 export type CloseAction = "ask" | "tray" | "exit";
+
+export interface TrashItem {
+  id: number;
+  project_id: number;
+  folder_id: number;
+  folder_name: string;
+  name: string;
+  method: string;
+  url: string;
+  deleted_at: string;
+  remaining_days: number;
+}

@@ -29,6 +29,7 @@ import type {
   TestCase,
   TestCaseResult,
   TestSuite,
+  TrashItem,
   UpdateConfig,
   UpdateStatus,
   KV,
@@ -131,6 +132,12 @@ export const api = {
   updateCheck: () => invoke<UpdateStatus>("update_check"),
   updateDownload: () => invoke<UpdateStatus>("update_download"),
   updateInstall: () => invoke<void>("update_install"),
+
+  // 回收站
+  listTrash: (project_id: number) => invoke<TrashItem[]>("list_trash", { project_id }),
+  restoreApi: (id: number) => invoke<void>("restore_api", { id }),
+  purgeApi: (id: number) => invoke<void>("purge_api", { id }),
+  emptyTrash: (project_id: number) => invoke<number>("empty_trash", { project_id }),
 
   // 窗口关闭行为与系统托盘
   closeActionGet: () => invoke<CloseAction>("close_action_get"),

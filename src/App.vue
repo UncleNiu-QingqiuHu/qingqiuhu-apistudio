@@ -6,7 +6,7 @@ import { t, toggleLocale, locale } from "./i18n";
 import { errText, useAppStore } from "./stores/app";
 import { theme, toggleTheme } from "./theme";
 import { downloadPercent, initUpdater, updateStatus } from "./updater";
-import type { ApiDoc, ViewKey } from "./types";
+import type { ApiDoc, HistoryItem, ViewKey } from "./types";
 import FolderNode from "./components/FolderNode.vue";
 import RequestTab from "./components/RequestTab.vue";
 import ExportDialog from "./dialogs/ExportDialog.vue";
@@ -22,6 +22,7 @@ import LicenseView from "./views/LicenseView.vue";
 import MockView from "./views/MockView.vue";
 import SettingsView from "./views/SettingsView.vue";
 import TestsView from "./views/TestsView.vue";
+import TrashView from "./views/TrashView.vue";
 
 const store = useAppStore();
 const importOpen = ref(false);
@@ -41,6 +42,9 @@ let unlistenClose: UnlistenFn | null = null;
 // 接口树头部「新建」下拉菜单（新建接口 / 新建目录）
 const newMenuOpen = ref(false);
 const sideNewRef = ref<HTMLElement | null>(null);
+// 导航栏顶部「最近」浮层菜单（最近使用的请求）
+const recentOpen = ref(false);
+const recentItems = computed(() => store.history.slice(0, 12));
 
 const NAV: { key: ViewKey; labelKey: Parameters<typeof t>[0]; icon: string }[] = [
   { key: "workbench", labelKey: "nav.workbench", icon: "⚡" },
@@ -53,8 +57,9 @@ const NAV: { key: ViewKey; labelKey: Parameters<typeof t>[0]; icon: string }[] =
   { key: "environments", labelKey: "nav.environments", icon: "{}" },
 ];
 
-// 设置 / 关于 / 许可放在主区域底部状态栏右侧
+// 回收站 / 设置 / 关于 / 许可放在主区域底部状态栏右侧
 const FOOT_NAV: { key: ViewKey; labelKey: Parameters<typeof t>[0]; icon: string }[] = [
+  { key: "trash", labelKey: "nav.trash", icon: "" },
   { key: "settings", labelKey: "nav.settings", icon: "⚙" },
   { key: "about", labelKey: "nav.about", icon: "ⓘ" },
   { key: "license", labelKey: "nav.license", icon: "§" },
@@ -153,9 +158,33 @@ function toggleNewMenu() {
 
 /** 菜单打开时，点击菜单区域外的任意位置关闭（捕获阶段判断，避免与冒泡顺序耦合）。 */
 function onDocPointerDown(e: PointerEvent) {
-  if (!newMenuOpen.value) return;
-  const el = sideNewRef.value;
-  if (el && !el.contains(e.target as Node)) newMenuOpen.value = false;
+  const target = e.target as Element | null;
+  if (newMenuOpen.value) {
+    const el = sideNewRef.value;
+    if (el && !el.contains(e.target as Node)) newMenuOpen.value = false;
+  }
+  if (recentOpen.value) {
+    const inside = !!target && typeof target.closest === "function" && target.closest("[data-recent]");
+    if (!inside) recentOpen.value = false;
+  }
+}
+
+function toggleRecent() {
+  recentOpen.value = !recentOpen.value;
+}
+
+async function openRecent(item: HistoryItem) {
+  recentOpen.value = false;
+  try {
+    await store.openHistoryItem(item);
+  } catch (err) {
+    store.notify(errText(err), "err");
+  }
+}
+
+function goHistory() {
+  recentOpen.value = false;
+  switchView("history");
 }
 
 function pickNew(kind: "api" | "folder") {
@@ -298,6 +327,20 @@ function quickStart() {
     <nav class="rail" :class="{ collapsed: railCollapsed }" :aria-label="t('nav.title')">
       <div class="rail-scroll">
         <button
+          class="rail-item rail-recent"
+          :class="{ active: recentOpen }"
+          type="button"
+          data-recent
+          :title="t('recent.menuTitle')"
+          :aria-label="t('recent.menuTitle')"
+          :aria-expanded="recentOpen"
+          @click="toggleRecent"
+        >
+          <span class="rail-icon" aria-hidden="true">↺</span>
+          <span class="rail-label">{{ t("recent.title") }}</span>
+        </button>
+        <div class="rail-sep" aria-hidden="true"></div>
+        <button
           v-for="n in NAV"
           :key="n.key"
           class="rail-item"
@@ -323,6 +366,38 @@ function quickStart() {
         <span class="rail-label">{{ railCollapsed ? t("rail.expand") : t("rail.collapse") }}</span>
       </button>
     </nav>
+
+    <div
+      v-if="recentOpen"
+      class="recent-pop"
+      data-recent
+      :style="{ left: railCollapsed ? '56px' : '92px' }"
+      role="menu"
+      :aria-label="t('recent.menuTitle')"
+    >
+      <div class="recent-head">
+        <span>{{ t("recent.menuTitle") }}</span>
+        <button class="btn xs" type="button" @click="goHistory">{{ t("recent.all") }}</button>
+      </div>
+      <div v-if="!recentItems.length" class="recent-empty">{{ t("recent.empty") }}</div>
+      <div v-else class="recent-list">
+        <button
+          v-for="h in recentItems"
+          :key="h.id"
+          class="recent-item"
+          type="button"
+          role="menuitem"
+          :title="`${h.method} ${h.url}`"
+          @click="openRecent(h)"
+        >
+          <span class="recent-top">
+            <span class="method" :class="`m-${h.method}`">{{ h.method }}</span>
+            <span class="recent-name ellipsis">{{ h.name || h.url }}</span>
+          </span>
+          <span class="recent-url ellipsis">{{ h.url }}</span>
+        </button>
+      </div>
+    </div>
 
     <aside class="sidebar">
       <div class="side-head">
@@ -439,6 +514,7 @@ function quickStart() {
           <MockView v-else-if="store.currentView === 'mock'" />
           <HistoryView v-else-if="store.currentView === 'history'" />
           <EnvironmentsView v-else-if="store.currentView === 'environments'" />
+          <TrashView v-else-if="store.currentView === 'trash'" />
           <AboutView v-else-if="store.currentView === 'about'" />
           <LicenseView v-else-if="store.currentView === 'license'" />
           <SettingsView v-else />
@@ -460,7 +536,27 @@ function quickStart() {
               :aria-current="store.currentView === n.key ? 'page' : undefined"
               @click="switchView(n.key)"
             >
-              <span class="status-ico" aria-hidden="true">{{ n.icon }}</span>
+              <span class="status-ico" aria-hidden="true">
+                <svg
+                  v-if="n.key === 'trash'"
+                  class="status-ico-svg"
+                  viewBox="0 0 24 24"
+                  width="14"
+                  height="14"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M3 6h18" />
+                  <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                  <path d="M10 11v6" />
+                  <path d="M14 11v6" />
+                </svg>
+                <template v-else>{{ n.icon }}</template>
+              </span>
               <span>{{ t(n.labelKey) }}</span>
             </button>
           </footer>
@@ -806,6 +902,88 @@ function quickStart() {
 .rail-label {
   white-space: nowrap;
 }
+.rail-recent.active {
+  background: var(--rail-active-bg);
+  color: var(--rail-active-text);
+}
+.rail-sep {
+  flex: none;
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--rail-border);
+}
+.recent-pop {
+  position: fixed;
+  top: 8px;
+  z-index: 80;
+  width: 360px;
+  max-height: 480px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px var(--modal-shadow);
+  overflow: hidden;
+}
+.recent-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+}
+.recent-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.recent-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.recent-item:hover {
+  background: var(--row-hover);
+}
+.recent-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.recent-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+.recent-url {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  padding-left: 2px;
+}
+.recent-empty {
+  padding: 20px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
 .sidebar {
   width: 304px;
   flex: none;
@@ -938,8 +1116,16 @@ function quickStart() {
   font-weight: 600;
 }
 .status-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 15px;
   line-height: 1;
+}
+.status-ico-svg {
+  width: 14px;
+  height: 14px;
+  display: block;
 }
 .side-empty {
   padding: 30px 12px;

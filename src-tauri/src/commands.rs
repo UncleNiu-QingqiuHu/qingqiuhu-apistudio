@@ -160,6 +160,37 @@ pub fn delete_api(state: State<'_, AppState>, id: i64) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
+// 回收站（删除的接口保留 90 天，超期自动清理）
+// ---------------------------------------------------------------------------
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_trash(state: State<'_, AppState>, project_id: i64) -> Result<Vec<TrashItem>, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    db::list_trash(&conn, project_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn restore_api(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    if let Some((project_id, name)) = db::restore_api(&conn, id).map_err(|e| e.to_string())? {
+        let _ = db::add_changelog(&conn, project_id, "restore", "api", &name, "从回收站恢复");
+    }
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn purge_api(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    db::purge_api(&conn, id).map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn empty_trash(state: State<'_, AppState>, project_id: i64) -> Result<usize, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    db::empty_trash(&conn, project_id).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
 // 环境
 // ---------------------------------------------------------------------------
 

@@ -538,6 +538,26 @@ pub struct MergeResult {
 }
 
 // ---------------------------------------------------------------------------
+// 回收站
+// ---------------------------------------------------------------------------
+
+/// 回收站中的已删除接口（默认保留 90 天，超期自动清理）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TrashItem {
+    pub id: i64,
+    pub project_id: i64,
+    pub folder_id: i64,
+    /// 原目录名；目录已删除时为空串。
+    pub folder_name: String,
+    pub name: String,
+    pub method: String,
+    pub url: String,
+    pub deleted_at: String,
+    /// 距离自动清理的剩余天数（向上取整，已到期为 0）。
+    pub remaining_days: i64,
+}
+
+// ---------------------------------------------------------------------------
 // Mock
 // ---------------------------------------------------------------------------
 
