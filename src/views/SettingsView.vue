@@ -244,37 +244,18 @@ async function copy(text: string, label: string) {
 </template>
 
 <style scoped>
-.view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 12px 14px;
-  gap: 10px;
-  overflow: hidden;
-  background: var(--bg);
-}
-.view-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-.view-head h3 {
-  font-size: 15px;
-}
 .scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding-right: 2px;
+  padding-right: 4px;
 }
 .cols {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  gap: 14px;
   align-items: start;
-  padding-bottom: 12px;
+  padding-bottom: 14px;
 }
 .card {
   background: var(--panel);
@@ -284,29 +265,17 @@ async function copy(text: string, label: string) {
 .card-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 9px 12px;
+  gap: 8px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--border);
   font-weight: 600;
-  font-size: 12.5px;
+  font-size: 14px;
 }
 .card-body {
-  padding: 12px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-}
-.check-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
-  cursor: pointer;
-}
-.form-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: 14px;
 }
 .seg-picker {
   display: inline-flex;
@@ -319,9 +288,9 @@ async function copy(text: string, label: string) {
   border: none;
   background: var(--seg-bg);
   color: var(--text);
-  padding: 5px 12px;
+  padding: 7px 14px;
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: 13.5px;
 }
 .seg-picker button + button {
   border-left: 1px solid var(--border-strong);
@@ -331,32 +300,30 @@ async function copy(text: string, label: string) {
   color: var(--primary);
   font-weight: 600;
 }
-.hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted);
-  line-height: 1.65;
-}
-.hint code,
-.code-box {
+.hint code {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12.5px;
   background: var(--panel-2);
   border: 1px solid var(--border);
   border-radius: 4px;
-  padding: 1px 4px;
+  padding: 1px 5px;
 }
 .code-box {
   margin: 0;
-  padding: 10px;
+  padding: 12px 14px;
   overflow: auto;
   white-space: pre;
-  max-height: 200px;
+  max-height: 220px;
   background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 .test-result {
-  font-size: 12.5px;
-  padding: 7px 10px;
+  font-size: 13.5px;
+  padding: 9px 12px;
   border-radius: var(--radius);
   word-break: break-word;
 }
@@ -371,11 +338,11 @@ async function copy(text: string, label: string) {
 .kv-line {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
+  gap: 10px;
+  font-size: 13.5px;
 }
 .kv-line .muted {
-  width: 96px;
+  width: 110px;
   flex: none;
 }
 .selectable {

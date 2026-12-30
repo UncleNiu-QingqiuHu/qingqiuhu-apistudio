@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { api } from "../api";
 import KvEditor from "../components/KvEditor.vue";
 import { t } from "../i18n";
@@ -149,8 +149,10 @@ async function stop() {
   }
 }
 
+const mockUrl = computed(() => `http://127.0.0.1:${store.mockStatus.port}${current.value?.path || "/api/hello"}`);
+
 async function copyUrl() {
-  const ok = await copyText(store.mockStatus.url);
+  const ok = await copyText(mockUrl.value);
   store.notify(ok ? t("mock.copiedUrl") : t("common.copyFailed"), ok ? "ok" : "err");
 }
 
@@ -179,7 +181,7 @@ function formatTime(iso: string): string {
       <button v-if="!store.mockStatus.running" class="btn sm primary" :disabled="busy" @click="start">{{ t("mock.start") }}</button>
       <button v-else class="btn sm danger" :disabled="busy" @click="stop">{{ t("mock.stop") }}</button>
       <template v-if="store.mockStatus.running">
-        <code class="mock-url">http://127.0.0.1:{{ store.mockStatus.port }}{{ current?.path || "/api/hello" }}</code>
+        <code class="mock-url">{{ mockUrl }}</code>
         <button class="btn sm" @click="copyUrl">{{ t("mock.copyUrl") }}</button>
       </template>
       <span class="spacer"></span>
@@ -234,7 +236,7 @@ function formatTime(iso: string): string {
               </div>
               <div class="field">
                 <label>{{ t("mock.enabled") }}</label>
-                <label class="row" style="height: 28px">
+                <label class="row" style="height: 34px">
                   <input v-model="current.enabled" type="checkbox" />
                   <span class="small">{{ t("mock.enabledLabel") }}</span>
                 </label>
@@ -274,9 +276,9 @@ function formatTime(iso: string): string {
               <tr v-for="(h, i) in store.mockStatus.logs" :key="i">
                 <td class="mono small">{{ formatTime(h.time) }}</td>
                 <td class="method">{{ h.method }}</td>
-                <td class="mono small ellipsis" style="max-width: 240px" :title="h.path">{{ h.path }}</td>
+                <td class="mono small ellipsis" style="max-width: 260px" :title="h.path">{{ h.path }}</td>
                 <td>
-                  <span v-if="h.matched" class="pill ok ellipsis" style="max-width: 120px">{{ h.rule_name }}</span>
+                  <span v-if="h.matched" class="pill ok ellipsis" style="max-width: 130px">{{ h.rule_name }}</span>
                   <span v-else class="pill err">{{ t("mock.miss") }}</span>
                 </td>
                 <td class="mono">{{ h.status }}</td>
@@ -290,86 +292,37 @@ function formatTime(iso: string): string {
 </template>
 
 <style scoped>
-.view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 12px 14px;
-  gap: 10px;
-  overflow: hidden;
-  background: var(--bg);
-}
-.view-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-.view-head h3 {
-  font-size: 15px;
-}
 .status-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
+  gap: 12px;
+  padding: 12px 16px;
   flex-wrap: wrap;
   flex: none;
 }
 .port-input {
-  width: 90px;
+  width: 104px;
 }
 .mock-url {
   background: var(--panel-2);
   border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 3px 8px;
-  font-size: 12px;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 13px;
 }
 .grid {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 300px 1fr 360px;
-  gap: 10px;
-}
-.pane {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.pane-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  font-weight: 600;
-  font-size: 12.5px;
-  flex: none;
-}
-.pane-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 6px;
-}
-.pane-body.pad {
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  grid-template-columns: minmax(232px, 0.9fr) minmax(320px, 1.5fr) minmax(252px, 1fr);
+  gap: 14px;
 }
 .rule-item {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 5px;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 7px;
   cursor: pointer;
   border: 1px solid transparent;
 }
@@ -381,21 +334,16 @@ function formatTime(iso: string): string {
   border-color: var(--primary-border);
 }
 .rule-item .method {
-  width: 44px;
+  width: 50px;
   flex: none;
-  font-size: 10.5px;
+  font-size: 12px;
 }
 .rule-path {
   flex: 1;
-  font-size: 12px;
-}
-.form-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  font-size: 13.5px;
 }
 .logs .tbl td,
 .logs .tbl th {
-  padding: 5px 6px;
+  padding: 8px 10px;
 }
 </style>

@@ -78,20 +78,20 @@ async function copyTextValue(text: string) {
       </div>
 
       <div class="tabs resp-tabs">
-        <span class="tab" :class="{ active: tab.respTab === 'body' }" @click="tab.respTab = 'body'">{{ t("resp.tab.body") }}</span>
-        <span class="tab" :class="{ active: tab.respTab === 'headers' }" @click="tab.respTab = 'headers'">
+        <button type="button" class="tab" :class="{ active: tab.respTab === 'body' }" @click="tab.respTab = 'body'">{{ t("resp.tab.body") }}</button>
+        <button type="button" class="tab" :class="{ active: tab.respTab === 'headers' }" @click="tab.respTab = 'headers'">
           {{ t("resp.tab.headers") }} <em>{{ resp.headers.length }}</em>
-        </span>
-        <span class="tab" :class="{ active: tab.respTab === 'cookies' }" @click="tab.respTab = 'cookies'">
+        </button>
+        <button type="button" class="tab" :class="{ active: tab.respTab === 'cookies' }" @click="tab.respTab = 'cookies'">
           {{ t("resp.tab.cookies") }} <em>{{ setCookies.length }}</em>
-        </span>
-        <span class="tab" :class="{ active: tab.respTab === 'request' }" @click="tab.respTab = 'request'">{{ t("resp.tab.request") }}</span>
-        <span class="tab" :class="{ active: tab.respTab === 'tests' }" @click="tab.respTab = 'tests'">
+        </button>
+        <button type="button" class="tab" :class="{ active: tab.respTab === 'request' }" @click="tab.respTab = 'request'">{{ t("resp.tab.request") }}</button>
+        <button type="button" class="tab" :class="{ active: tab.respTab === 'tests' }" @click="tab.respTab = 'tests'">
           {{ t("resp.tab.tests") }} <em>{{ tests.length }}</em>
-        </span>
-        <span class="tab" :class="{ active: tab.respTab === 'console' }" @click="tab.respTab = 'console'">
+        </button>
+        <button type="button" class="tab" :class="{ active: tab.respTab === 'console' }" @click="tab.respTab = 'console'">
           {{ t("resp.tab.console") }} <em>{{ logs.length }}</em>
-        </span>
+        </button>
       </div>
 
       <div class="resp-body">
@@ -123,7 +123,7 @@ async function copyTextValue(text: string) {
           <div class="scroll">
             <table v-if="resp.headers.length" class="tbl">
               <thead>
-                <tr><th style="width: 240px">{{ t("resp.colHeader") }}</th><th>{{ t("resp.colValue") }}</th></tr>
+                <tr><th style="width: 260px">{{ t("resp.colHeader") }}</th><th>{{ t("resp.colValue") }}</th></tr>
               </thead>
               <tbody>
                 <tr v-for="(h, i) in resp.headers" :key="i">
@@ -141,7 +141,7 @@ async function copyTextValue(text: string) {
           <div class="scroll">
             <table v-if="setCookies.length" class="tbl">
               <thead>
-                <tr><th style="width: 180px">{{ t("resp.colName") }}</th><th>{{ t("resp.colValue") }}</th><th>{{ t("resp.colAttributes") }}</th></tr>
+                <tr><th style="width: 200px">{{ t("resp.colName") }}</th><th>{{ t("resp.colValue") }}</th><th>{{ t("resp.colAttributes") }}</th></tr>
               </thead>
               <tbody>
                 <tr v-for="(c, i) in setCookies" :key="i">
@@ -164,7 +164,7 @@ async function copyTextValue(text: string) {
             </div>
             <table class="tbl" style="margin-top: 8px">
               <thead>
-                <tr><th style="width: 240px">{{ t("resp.colHeader") }}</th><th>{{ t("resp.colValue") }}</th></tr>
+                <tr><th style="width: 260px">{{ t("resp.colHeader") }}</th><th>{{ t("resp.colValue") }}</th></tr>
               </thead>
               <tbody>
                 <tr v-for="(h, i) in tab.outcome.request.headers" :key="i">
@@ -231,31 +231,32 @@ async function copyTextValue(text: string) {
   flex: 1;
 }
 .err-box {
-  margin: 10px;
-  padding: 10px 12px;
+  margin: 12px 16px;
+  padding: 12px 14px;
   border: 1px solid var(--danger-border);
   background: var(--danger-soft);
   color: var(--danger-text);
   border-radius: var(--radius);
-  font-size: 12.5px;
+  font-size: 13.5px;
+  line-height: 1.6;
   word-break: break-word;
 }
 .resp-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
 .resp-tabs {
-  padding: 0 8px;
-  flex: none;
+  padding: 0 10px 0 12px;
 }
 .resp-tabs em {
   font-style: normal;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
+  margin-left: 2px;
 }
 .resp-body {
   flex: 1;
@@ -270,7 +271,7 @@ async function copyTextValue(text: string) {
   flex-direction: column;
 }
 .toolbar {
-  padding: 6px 12px;
+  padding: 8px 16px;
   border-bottom: 1px solid var(--table-row-border);
   flex: none;
 }
@@ -283,9 +284,9 @@ async function copyTextValue(text: string) {
 .seg button {
   border: none;
   background: var(--seg-bg);
-  padding: 3px 10px;
+  padding: 5px 12px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
 }
 .seg button + button {
@@ -300,34 +301,36 @@ async function copyTextValue(text: string) {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 8px 12px;
+  padding: 10px 16px;
 }
 .code-view {
   white-space: pre-wrap;
   word-break: break-word;
+  font-size: 13px;
+  line-height: 1.6;
 }
 .preview-frame {
   width: 100%;
   height: 100%;
-  min-height: 260px;
+  min-height: 300px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: #fff;
 }
 .req-line {
-  padding: 8px 10px;
+  padding: 10px 12px;
   background: var(--panel-2);
   border-radius: var(--radius);
   word-break: break-all;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .test-item {
   display: flex;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 10px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  margin-bottom: 6px;
+  margin-bottom: 8px;
   background: var(--panel);
 }
 .test-item.pass {
@@ -339,9 +342,9 @@ async function copyTextValue(text: string) {
 }
 .test-icon {
   font-weight: 700;
-  font-size: 14px;
-  line-height: 1.3;
-  width: 16px;
+  font-size: 15px;
+  line-height: 1.4;
+  width: 18px;
   flex: none;
 }
 .test-item.pass .test-icon {
@@ -352,6 +355,7 @@ async function copyTextValue(text: string) {
 }
 .test-name {
   font-weight: 600;
+  font-size: 14px;
 }
 .test-msg {
   margin-top: 2px;
@@ -362,11 +366,12 @@ async function copyTextValue(text: string) {
 }
 .console {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.6;
   background: var(--code-bg);
 }
 .log-line {
-  padding: 2px 0;
+  padding: 3px 0;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -376,7 +381,7 @@ async function copyTextValue(text: string) {
 .resp-foot {
   display: flex;
   gap: 8px;
-  padding: 6px 12px;
+  padding: 8px 16px;
   border-top: 1px solid var(--border);
   flex: none;
 }

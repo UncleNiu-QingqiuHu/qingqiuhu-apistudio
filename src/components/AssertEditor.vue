@@ -82,27 +82,27 @@ function onCheck(i: number, e: Event) {
     </div>
     <div v-for="(a, i) in props.modelValue" :key="i" class="assert-row">
       <input type="checkbox" :checked="a.enabled" :title="t('assert.enableTitle')" @change="onCheck(i, $event)" />
-      <select class="select" :value="a.source" :title="t('assert.sourceTitle')" @change="onSelect(i, 'source', $event)">
+      <select class="select c-src" :value="a.source" :title="t('assert.sourceTitle')" @change="onSelect(i, 'source', $event)">
         <option v-for="s in sources" :key="s.value" :value="s.value">{{ s.label }}</option>
       </select>
       <input
-        class="input"
+        class="input c-target"
         :value="a.target"
         :disabled="!needsTarget(a.source)"
         :placeholder="placeholderFor(a)"
         @input="onText(i, 'target', $event)"
       />
-      <select class="select" :value="a.operator" :title="t('assert.operatorTitle')" @change="onSelect(i, 'operator', $event)">
+      <select class="select c-op" :value="a.operator" :title="t('assert.operatorTitle')" @change="onSelect(i, 'operator', $event)">
         <option v-for="o in operators" :key="o.value" :value="o.value">{{ o.label }}</option>
       </select>
       <input
-        class="input"
+        class="input c-val"
         :value="a.value"
         :disabled="!needsValue(a.operator)"
         :placeholder="needsValue(a.operator) ? t('assert.valuePh') : t('assert.targetPhNone')"
         @input="onText(i, 'value', $event)"
       />
-      <input class="input" :value="a.name" :placeholder="t('assert.namePh')" @input="onText(i, 'name', $event)" />
+      <input class="input c-name" :value="a.name" :placeholder="t('assert.namePh')" @input="onText(i, 'name', $event)" />
       <button class="btn xs danger" :title="t('assert.deleteTitle')" @click="removeRow(i)">{{ t("assert.deleteBtn") }}</button>
     </div>
     <div>
@@ -115,12 +115,44 @@ function onCheck(i: number, e: Event) {
 .assert-editor {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 .assert-row {
-  display: grid;
-  grid-template-columns: 20px 130px 1.1fr 150px 1fr 1fr 46px;
-  gap: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   align-items: center;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.assert-row > input[type="checkbox"] {
+  flex: none;
+  margin-right: 2px;
+}
+.assert-row .select,
+.assert-row .input {
+  width: auto;
+}
+.assert-row .c-src {
+  flex: 0 1 136px;
+  min-width: 104px;
+}
+.assert-row .c-target {
+  flex: 1.2 1 150px;
+  min-width: 120px;
+}
+.assert-row .c-op {
+  flex: 0 1 150px;
+  min-width: 104px;
+}
+.assert-row .c-val {
+  flex: 1 1 120px;
+  min-width: 100px;
+}
+.assert-row .c-name {
+  flex: 1 1 110px;
+  min-width: 100px;
 }
 </style>

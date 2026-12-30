@@ -18,10 +18,10 @@ function onChange(e: Event) {
 
 <style scoped>
 .method-select {
-  width: 96px;
+  width: 108px;
   font-family: var(--mono);
   font-weight: 700;
-  font-size: 12.5px;
+  font-size: 14px;
   flex: none;
 }
 </style>

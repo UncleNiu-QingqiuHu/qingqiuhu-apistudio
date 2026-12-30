@@ -165,15 +165,16 @@ function exportVars() {
               <span v-if="store.activeEnvId === e.id" class="pill ok">{{ t("env.current") }}</span>
             </div>
             <div class="muted small">{{ t("env.varCount", { n: e.vars.filter((v) => v.enabled && v.key.trim()).length }) }}</div>
-            <div class="row" style="margin-top: 4px" @click.stop>
-              <button class="btn xs" :disabled="store.activeEnvId === e.id" @click="activate(e)">{{ t("env.setCurrent") }}</button>
-              <button class="btn xs danger" @click="removeEnv(e)">{{ t("common.delete") }}</button>
+            <div class="row" style="margin-top: 4px">
+              <button class="btn xs" :disabled="store.activeEnvId === e.id" @click.stop="activate(e)">{{ t("env.setCurrent") }}</button>
+              <button class="btn xs danger" @click.stop="removeEnv(e)">{{ t("common.delete") }}</button>
             </div>
           </div>
           <div v-if="!store.environments.length" class="empty">{{ t("env.empty") }}</div>
         </div>
       </section>
 
+      <div class="right-col">
       <section class="pane">
         <div class="pane-head">
           {{ t("env.editor") }}
@@ -188,7 +189,7 @@ function exportVars() {
           <template v-else>
             <div class="field">
               <label>{{ t("env.name") }}</label>
-              <input v-model="current.name" class="input" style="width: 320px" :placeholder="t('env.namePh')" />
+              <input v-model="current.name" class="input" style="width: 360px" :placeholder="t('env.namePh')" />
             </div>
             <div class="field">
               <label>{{ t("env.varsLabel") }}</label>
@@ -204,75 +205,42 @@ function exportVars() {
           <span class="spacer"></span>
           <button class="btn sm primary" :disabled="!globalDirty || savingGlobal" @click="saveGlobal">{{ savingGlobal ? t("env.saving") : t("env.saveGlobals") }}</button>
         </div>
-        <div class="pane-body pad" @input="globalDirty = true" @change="globalDirty = true">
+        <div class="pane-body pad" @input="globalDirty = true" @change="globalDirty = true" @click="globalDirty = true">
           <p class="hint">{{ t("env.globalsHint") }}</p>
           <KvEditor v-model:rows="globalDraft" :key-placeholder="t('kv.varName')" :value-placeholder="t('kv.varValue')" show-description />
         </div>
       </section>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 12px 14px;
-  gap: 10px;
-  overflow: hidden;
-  background: var(--bg);
-}
-.view-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-.view-head h3 {
-  font-size: 15px;
-}
 .grid {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 260px 1fr 1fr;
-  gap: 10px;
+  display: flex;
+  gap: 14px;
 }
-.pane {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+.left {
+  flex: 0 0 clamp(232px, 24%, 300px);
+  min-width: 0;
+}
+.right-col {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  gap: 14px;
 }
-.pane-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  font-weight: 600;
-  font-size: 12.5px;
-  flex: none;
-}
-.pane-body {
+.right-col > .pane {
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  padding: 6px;
-}
-.pane-body.pad {
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 .env-item {
-  padding: 7px 8px;
-  border-radius: 5px;
+  padding: 10px 12px;
+  border-radius: 7px;
   cursor: pointer;
   border: 1px solid transparent;
 }
@@ -285,11 +253,5 @@ function exportVars() {
 }
 .env-item.current .ellipsis {
   color: var(--primary);
-}
-.hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted);
-  line-height: 1.6;
 }
 </style>

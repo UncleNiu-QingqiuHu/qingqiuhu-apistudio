@@ -221,34 +221,15 @@ function gotoSettings() {
 </template>
 
 <style scoped>
-.view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 12px 14px;
-  gap: 10px;
-  overflow: hidden;
-  background: var(--bg);
-}
-.view-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-.view-head h3 {
-  font-size: 15px;
-}
 .banner {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
+  gap: 12px;
+  padding: 10px 14px;
   border-radius: var(--radius);
   background: var(--warn-soft);
   color: var(--warn-text);
-  font-size: 12.5px;
+  font-size: 13.5px;
   flex: none;
 }
 .banner .spacer {
@@ -258,28 +239,29 @@ function gotoSettings() {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 14px 16px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   background: var(--panel);
 }
 .examples {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 6px;
-  max-width: 640px;
+  gap: 8px;
+  margin-top: 8px;
+  max-width: 680px;
 }
 .example {
   text-align: left;
   border: 1px solid var(--border);
   background: var(--panel-2);
-  border-radius: 6px;
-  padding: 7px 10px;
-  font-size: 12.5px;
+  border-radius: 8px;
+  padding: 10px 13px;
+  font-size: 13.5px;
   cursor: pointer;
   color: var(--text-2);
+  line-height: 1.6;
 }
 .example:hover {
   border-color: var(--primary);
@@ -288,21 +270,21 @@ function gotoSettings() {
 }
 .turn {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   align-items: flex-start;
 }
 .turn.user {
   flex-direction: row-reverse;
 }
 .avatar {
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #fff;
   background: var(--avatar-bg);
@@ -311,28 +293,29 @@ function gotoSettings() {
   background: linear-gradient(135deg, #2da4a8, #2563eb 60%, #7c3aed);
 }
 .bubble {
-  max-width: min(820px, 82%);
+  max-width: min(860px, 82%);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  min-width: 0;
 }
 .turn.user .bubble {
   background: var(--primary);
   color: #fff;
-  border-radius: 10px 2px 10px 10px;
-  padding: 8px 12px;
+  border-radius: 12px 3px 12px 12px;
+  padding: 10px 14px;
 }
 .turn.assistant .bubble {
   background: var(--panel-2);
   border: 1px solid var(--border);
-  border-radius: 2px 10px 10px 10px;
-  padding: 10px 12px;
+  border-radius: 3px 12px 12px 12px;
+  padding: 12px 14px;
 }
 .text {
   white-space: pre-wrap;
   word-break: break-word;
-  font-size: 13px;
-  line-height: 1.7;
+  font-size: 14px;
+  line-height: 1.75;
 }
 .live-text {
   color: var(--text-2);
@@ -340,40 +323,40 @@ function gotoSettings() {
 .pending {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 .live-events {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 .live-tool {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: 13px;
 }
 .live-tool pre {
   flex-basis: 100%;
-  max-height: 120px;
+  max-height: 140px;
   overflow: auto;
   background: var(--code-bg);
   border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 6px;
-  font-size: 11.5px;
+  border-radius: 6px;
+  padding: 8px;
+  font-size: 12.5px;
 }
 .thinking {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13.5px;
 }
 .spinner {
-  width: 11px;
-  height: 11px;
+  width: 14px;
+  height: 14px;
   border: 2px solid var(--spinner-track);
   border-top-color: var(--primary);
   border-radius: 50%;
@@ -387,60 +370,60 @@ function gotoSettings() {
 .steps {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   border-top: 1px dashed var(--border);
-  padding-top: 6px;
+  padding-top: 8px;
 }
 .step summary {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 13.5px;
   list-style: none;
 }
 .step summary::-webkit-details-marker {
   display: none;
 }
 .step-detail {
-  margin-top: 6px;
+  margin-top: 8px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 .step-detail pre {
-  max-height: 200px;
+  max-height: 220px;
   overflow: auto;
   background: var(--code-bg);
   border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 6px;
-  font-size: 11.5px;
+  border-radius: 6px;
+  padding: 8px;
+  font-size: 12.5px;
 }
 .err-box {
   background: var(--danger-soft);
   color: var(--danger);
-  padding: 7px 10px;
-  border-radius: 5px;
-  font-size: 12.5px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: 13.5px;
   white-space: pre-wrap;
   word-break: break-word;
 }
 .composer {
   flex: none;
   background: var(--panel);
-  padding: 8px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 .composer-input {
   width: 100%;
   border: none;
   outline: none;
   resize: none;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.65;
   font-family: inherit;
   background: transparent;
   color: var(--text);
@@ -448,6 +431,6 @@ function gotoSettings() {
 .composer-foot {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 </style>

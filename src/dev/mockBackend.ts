@@ -1,0 +1,904 @@
+// 仅开发期使用的 Tauri 后端 Mock（不是生产代码）。
+//
+// 用途：在浏览器里通过 `pnpm dev:mock` 打开 /mock.html 时，先注入 window.__TAURI_INTERNALS__，
+// 用有状态的内存数据模拟 src-tauri 注册的全部 43 个命令，从而在不启动 Rust 壳的情况下
+// 逐页、逐个按钮验证界面行为。生产构建只以 index.html 为入口，不会打包本文件。
+
+import type {
+  AgentMessage,
+  AgentReply,
+  AgentToolTrace,
+  ApiDoc,
+  AppInfo,
+  AppSettings,
+  Assertion,
+  Environment,
+  ExecuteOutcome,
+  Flow,
+  FlowReport,
+  FlowStepResult,
+  Folder,
+  HistoryItem,
+  ImportSummary,
+  KV,
+  MockRule,
+  MockStatus,
+  Project,
+  RequestSpec,
+  SuiteReport,
+  TestCase,
+  TestCaseResult,
+  TestResult,
+  TestSuite,
+} from "../types";
+
+type Args = Record<string, any>;
+
+let seq = 1000;
+const nextId = () => ++seq;
+const nowIso = () => new Date().toISOString().slice(0, 19);
+
+function isoAt(minutesAgo: number): string {
+  return new Date(Date.now() - minutesAgo * 60_000).toISOString().slice(0, 19);
+}
+
+function kv(key: string, value: string, enabled = true, description = ""): KV {
+  return { key, value, enabled, description };
+}
+
+// ---------------------------------------------------------------- 初始数据
+
+function defaultSettings(): AppSettings {
+  return {
+    verify_tls: true,
+    follow_redirects: true,
+    timeout_ms: 60000,
+    history_limit: 500,
+    active_env_id: 1,
+    last_project_id: 1,
+    global_vars: [kv("baseUrl", "https://api.example.com", true), kv("token", "demo-token", true)],
+    agent: {
+      base_url: "https://api.openai.com/v1",
+      api_key: "",
+      model: "gpt-4o-mini",
+      temperature: 0.2,
+      max_steps: 8,
+    },
+    mock_port: 3658,
+  };
+}
+
+function emptySpec(): RequestSpec {
+  return {
+    method: "GET",
+    url: "",
+    query: [],
+    headers: [],
+    cookies: [],
+    auth: {
+      auth_type: "none",
+      bearer_token: "",
+      basic_username: "",
+      basic_password: "",
+      api_key_name: "",
+      api_key_value: "",
+      api_key_in: "header",
+      oauth2_token: "",
+      oauth2_header_prefix: "Bearer",
+      oauth2_add_to: "header",
+      oauth2_query_name: "",
+    },
+    body_type: "none",
+    body: "",
+    form_data: [],
+    urlencoded: [],
+    pre_script: "",
+    post_script: "",
+    assertions: [],
+  };
+}
+
+function seed() {
+  const t0 = isoAt(300);
+  const projects: Project[] = [{ id: 1, name: "示例项目", description: "用于自测的演示项目", created_at: t0, updated_at: t0 }];
+  const folders: Folder[] = [
+    { id: 11, project_id: 1, parent_id: 0, name: "用户中心", sort_order: 0, created_at: t0, updated_at: t0 },
+    { id: 12, project_id: 1, parent_id: 11, name: "认证", sort_order: 0, created_at: t0, updated_at: t0 },
+  ];
+  const api = (over: Partial<ApiDoc>): ApiDoc => ({
+    ...emptySpec(),
+    id: nextId(),
+    project_id: 1,
+    folder_id: 0,
+    name: "未命名接口",
+    description: "",
+    sort_order: 0,
+    created_at: t0,
+    updated_at: t0,
+    ...over,
+  });
+  const apis: ApiDoc[] = [
+    api({
+      id: nextId(),
+      folder_id: 12,
+      name: "获取用户信息",
+      method: "GET",
+      url: "{{baseUrl}}/users/1",
+      headers: [kv("Accept", "application/json", true)],
+      assertions: [{ name: "状态码 200", source: "status_code", target: "", operator: "eq", value: "200", enabled: true }],
+    }),
+    api({
+      id: nextId(),
+      folder_id: 11,
+      name: "创建用户",
+      method: "POST",
+      url: "{{baseUrl}}/users",
+      body_type: "json",
+      body: '{\n  "name": "张三",\n  "role": "admin"\n}',
+      headers: [kv("Content-Type", "application/json", true)],
+    }),
+    api({ id: nextId(), name: "健康检查", method: "GET", url: "{{baseUrl}}/health" }),
+  ];
+  const environments: Environment[] = [
+    {
+      id: 1,
+      name: "开发环境",
+      vars: [kv("baseUrl", "https://dev.api.example.com", true), kv("userId", "1", true)],
+      created_at: t0,
+      updated_at: t0,
+    },
+    {
+      id: 2,
+      name: "生产环境",
+      vars: [kv("baseUrl", "https://api.example.com", true), kv("userId", "1001", true)],
+      created_at: t0,
+      updated_at: t0,
+    },
+  ];
+  const settings = defaultSettings();
+  const history: HistoryItem[] = [];
+  const cases: TestCase[] = [
+    {
+      id: nextId(),
+      project_id: 1,
+      name: "获取用户信息返回 200",
+      api_id: apis[0].id,
+      env_id: 1,
+      assertions: [{ name: "状态码 200", source: "status_code", target: "", operator: "eq", value: "200", enabled: true }],
+      enabled: true,
+      created_at: t0,
+      updated_at: t0,
+    },
+  ];
+  const suites: TestSuite[] = [{ id: nextId(), project_id: 1, name: "冒烟测试集", case_ids: [cases[0].id], created_at: t0, updated_at: t0 }];
+  const flows: Flow[] = [
+    {
+      id: nextId(),
+      project_id: 1,
+      name: "登录后查用户",
+      description: "两步串联示例",
+      steps: [
+        {
+          id: "s1",
+          name: "登录",
+          api_id: apis[1].id,
+          enabled: true,
+          extract: [],
+          assertions: [{ name: "状态码 200", source: "status_code", target: "", operator: "eq", value: "200", enabled: true }],
+        },
+        {
+          id: "s2",
+          name: "查询",
+          api_id: apis[0].id,
+          enabled: true,
+          extract: [{ var_name: "uid", source: "jsonpath", expression: "$.id" }],
+          assertions: [],
+        },
+      ],
+      created_at: t0,
+      updated_at: t0,
+    },
+  ];
+  const mockRules: MockRule[] = [
+    {
+      id: nextId(),
+      project_id: 1,
+      name: "hello",
+      method: "GET",
+      path: "/api/hello",
+      status_code: 200,
+      headers: [kv("Content-Type", "application/json", true)],
+      body: '{\n  "code": 0,\n  "message": "ok"\n}',
+      delay_ms: 0,
+      enabled: true,
+      created_at: t0,
+      updated_at: t0,
+    },
+  ];
+  const mockStatus: MockStatus = { running: false, port: 3658, url: "", rule_count: mockRules.length, logs: [] };
+  return { projects, folders, apis, environments, settings, history, cases, suites, flows, mockRules, mockStatus };
+}
+
+// ---------------------------------------------------------------- 假请求执行
+
+function evalAssertion(a: Assertion, status: number, body: string, headers: KV[]): TestResult {
+  if (!a.enabled) return { name: a.name || "未命名断言", passed: true, message: "已跳过（未启用）" };
+  const name = a.name || `${a.source} ${a.operator} ${a.value}`;
+  let actual = "";
+  let pass = false;
+  if (a.source === "status_code") {
+    actual = String(status);
+    pass = a.operator === "eq" ? actual === a.value.trim() : a.operator === "neq" ? actual !== a.value.trim() : actual.includes(a.value.trim());
+  } else if (a.source === "body") {
+    actual = body;
+    pass = a.operator === "contains" ? body.includes(a.value) : a.operator === "not_contains" ? !body.includes(a.value) : body === a.value;
+  } else if (a.source === "header") {
+    const h = headers.find((x) => x.key.toLowerCase() === (a.target || "").toLowerCase());
+    actual = h?.value ?? "";
+    pass = a.operator === "exists" ? !!h : actual === a.value;
+  } else if (a.source === "jsonpath") {
+    const key = (a.target || "").replace(/^\$\./, "");
+    try {
+      const obj = JSON.parse(body) as Record<string, unknown>;
+      actual = String(obj[key] ?? "");
+    } catch {
+      actual = "";
+    }
+    pass = actual === a.value;
+  } else {
+    pass = true;
+    actual = "n/a";
+  }
+  return { name, passed: pass, message: pass ? `断言通过（实际值 ${actual.slice(0, 60)}）` : `期望 ${a.value}，实际 ${actual.slice(0, 60)}`, expected: a.value, actual };
+}
+
+function fakeOutcome(spec: RequestSpec, projectId: number, host: MockState): ExecuteOutcome {
+  if (!spec.url.trim()) throw "请求 URL 不能为空";
+  if (spec.url.includes("{{") && spec.url.includes("missing_var")) throw "存在未解析的变量：{{missing_var}}";
+  const method = spec.method.toUpperCase();
+  const id = nextId();
+  const bodyObj = { code: 0, message: "ok", id, method, echo: spec.body.slice(0, 200) };
+  const body = JSON.stringify(bodyObj, null, 2);
+  const status = 200;
+  const headers: KV[] = [
+    kv("content-type", "application/json; charset=utf-8"),
+    kv("x-mock-server", "apistudio-dev-mock"),
+    kv("set-cookie", "sid=abc123; Path=/; HttpOnly"),
+  ];
+  const tests = spec.assertions.map((a) => evalAssertion(a, status, body, headers));
+  const logs = ["[pre] 请求准备完成", `[post] 响应状态 ${status}`];
+  if (spec.post_script.includes("throw")) {
+    return {
+      request: { method, url: spec.url, headers: spec.headers, body_preview: spec.body.slice(0, 500) },
+      response: { status, status_text: "OK", headers, body, duration_ms: 12, size_bytes: body.length, truncated: false, content_kind: "json" },
+      tests,
+      logs,
+      script_error: "Error: 后执行脚本抛出异常（mock）",
+      env_updates: [],
+      env_removals: [],
+      variable_updates: [],
+      global_updates: [],
+      global_removals: [],
+    };
+  }
+  const url = spec.url.replace(/\{\{\s*baseUrl\s*\}\}/g, "https://dev.api.example.com");
+  host.history.unshift({
+    id: nextId(),
+    project_id: projectId,
+    api_id: null,
+    name: `${method} 请求`,
+    method,
+    url,
+    status,
+    duration_ms: 12 + (id % 20),
+    size_bytes: body.length,
+    created_at: nowIso(),
+  });
+  host.history = host.history.slice(0, host.settings.history_limit);
+  return {
+    request: { method, url, headers: spec.headers, body_preview: spec.body.slice(0, 500) },
+    response: { status, status_text: "OK", headers, body, duration_ms: 12 + (id % 20), size_bytes: body.length, truncated: false, content_kind: "json" },
+    tests,
+    logs,
+    env_updates: [],
+    env_removals: [],
+    variable_updates: [],
+    global_updates: [],
+    global_removals: [],
+  };
+}
+
+function fakeCaseResult(c: TestCase, state: MockState): TestCaseResult {
+  const api = state.apis.find((a) => a.id === c.api_id);
+  if (!api) {
+    return {
+      case_id: c.id,
+      name: c.name,
+      api_id: c.api_id,
+      api_name: "",
+      method: "",
+      url: "",
+      passed: false,
+      status: 0,
+      duration_ms: 0,
+      size_bytes: 0,
+      results: [],
+      error: "用例未绑定有效接口",
+      body_preview: "",
+    };
+  }
+  let outcome: ExecuteOutcome;
+  try {
+    outcome = fakeOutcome(api, api.project_id, state);
+  } catch (e) {
+    return {
+      case_id: c.id,
+      name: c.name,
+      api_id: api.id,
+      api_name: api.name,
+      method: api.method,
+      url: api.url,
+      passed: false,
+      status: 0,
+      duration_ms: 0,
+      size_bytes: 0,
+      results: [],
+      error: String(e),
+      body_preview: "",
+    };
+  }
+  const results = [...outcome.tests, ...c.assertions.map((a) => evalAssertion(a, outcome.response.status, outcome.response.body, outcome.response.headers))];
+  const passed = results.every((r) => r.passed);
+  return {
+    case_id: c.id,
+    name: c.name,
+    api_id: api.id,
+    api_name: api.name,
+    method: api.method,
+    url: api.url,
+    passed,
+    status: outcome.response.status,
+    duration_ms: outcome.response.duration_ms,
+    size_bytes: outcome.response.size_bytes,
+    results,
+    body_preview: outcome.response.body,
+  };
+}
+
+function fakeFlowReport(f: Flow, state: MockState): FlowReport {
+  const env = state.environments.find((e) => e.id === state.settings.active_env_id);
+  const steps: FlowStepResult[] = [];
+  let passed = 0;
+  let failed = 0;
+  for (const s of f.steps) {
+    if (!s.enabled) continue;
+    const api = state.apis.find((a) => a.id === s.api_id);
+    if (!api) {
+      failed++;
+      steps.push({ step_id: s.id, name: s.name, api_id: s.api_id, api_name: "", method: "", url: "", passed: false, status: 0, duration_ms: 0, results: [], error: "步骤未绑定有效接口", extracted: [], body_preview: "" });
+      continue;
+    }
+    const outcome = fakeOutcome(api, api.project_id, state);
+    const results: TestResult[] = s.assertions.map((a) => evalAssertion(a, outcome.response.status, outcome.response.body, outcome.response.headers));
+    const ok = results.every((r) => r.passed);
+    if (ok) passed++;
+    else failed++;
+    const extracted: KV[] = s.extract
+      .filter((r) => r.var_name.trim())
+      .map((r) => ({ key: r.var_name, value: r.source === "jsonpath" ? "1000" : r.source === "status" ? String(outcome.response.status) : "extracted", enabled: true }));
+    steps.push({
+      step_id: s.id,
+      name: s.name || api.name,
+      api_id: api.id,
+      api_name: api.name,
+      method: api.method,
+      url: api.url,
+      passed: ok,
+      status: outcome.response.status,
+      duration_ms: outcome.response.duration_ms,
+      results,
+      extracted,
+      body_preview: outcome.response.body,
+    });
+  }
+  return {
+    flow_id: f.id,
+    flow_name: f.name,
+    project_id: f.project_id,
+    env_name: env?.name ?? "",
+    total: passed + failed,
+    passed,
+    failed,
+    duration_ms: 40,
+    started_at: nowIso(),
+    steps,
+  };
+}
+
+// ---------------------------------------------------------------- 代码生成与 cURL
+
+function generateFakeCode(spec: RequestSpec, language: string): string {
+  const method = spec.method.toUpperCase();
+  const url = spec.url || "https://api.example.com/";
+  const headers = spec.headers.filter((h) => h.enabled && h.key.trim());
+  const body = spec.body;
+  switch (language) {
+    case "curl":
+      return [
+        `curl -X ${method} '${url}' \\`,
+        ...headers.map((h) => `  -H '${h.key}: ${h.value}' \\`),
+        ...(body ? [`  -d '${body.replace(/'/g, "'\\''")}'`] : []),
+      ].join("\n");
+    case "fetch":
+      return `const res = await fetch(${JSON.stringify(url)}, {\n  method: ${JSON.stringify(method)},\n  headers: ${JSON.stringify(Object.fromEntries(headers.map((h) => [h.key, h.value])))},${body ? `\n  body: ${JSON.stringify(body)},` : ""}\n});\nconst data = await res.json();`;
+    case "axios":
+      return `import axios from "axios";\n\nconst { data } = await axios.${method.toLowerCase()}(${JSON.stringify(url)}, ${body ? JSON.stringify(body) : "undefined"}, {\n  headers: ${JSON.stringify(Object.fromEntries(headers.map((h) => [h.key, h.value])))}\n});`;
+    case "python":
+      return `import requests\n\nresp = requests.${method.toLowerCase()}(${JSON.stringify(url)}, headers=${JSON.stringify(Object.fromEntries(headers.map((h) => [h.key, h.value])))})${body ? `\n# body: ${body.slice(0, 80)}` : ""}\nprint(resp.status_code, resp.text)`;
+    case "rust":
+      return `let client = reqwest::Client::new();\nlet resp = client.${method.toLowerCase()}(${JSON.stringify(url)})${body ? `.body(r#"${body}"#)` : ""}\n    .send()\n    .await?;`;
+    default:
+      return `req, _ := http.NewRequest("${method}", ${JSON.stringify(url)}, nil)\n// headers: ${headers.length}`;
+  }
+}
+
+function parseFakeCurl(command: string): RequestSpec {
+  const spec = emptySpec();
+  const text = command.trim();
+  if (!text.toLowerCase().startsWith("curl")) throw "命令必须以 curl 开头";
+  const urlMatch = text.match(/curl\s+(?:-X\s+\w+\s+)?['"]?(https?:\/\/[^\s'"]+)['"]?/);
+  spec.url = urlMatch?.[1] ?? "";
+  const methodMatch = text.match(/-X\s+([A-Z]+)/);
+  spec.method = methodMatch?.[1] ?? (/--data|-d\s/.test(text) ? "POST" : "GET");
+  for (const m of text.matchAll(/-H\s+['"]([^:'"]+):\s*([^'"]*)['"]/g)) {
+    spec.headers.push(kv(m[1].trim(), m[2].trim(), true));
+  }
+  const dataMatch = text.match(/(?:-d|--data)\s+['"]([^'"]+)['"]/);
+  if (dataMatch) {
+    spec.body = dataMatch[1];
+    spec.body_type = "json";
+  }
+  return spec;
+}
+
+// ---------------------------------------------------------------- 状态容器
+
+interface MockState {
+  projects: Project[];
+  folders: Folder[];
+  apis: ApiDoc[];
+  environments: Environment[];
+  settings: AppSettings;
+  history: HistoryItem[];
+  cases: TestCase[];
+  suites: TestSuite[];
+  flows: Flow[];
+  mockRules: MockRule[];
+  mockStatus: MockStatus;
+}
+
+let state: MockState = { ...seed(), history: [] as HistoryItem[] };
+let handlers = new Map<string, (event: { event: string; id: number; payload: unknown }) => void>();
+
+function resetState() {
+  state = { ...seed(), history: [] as HistoryItem[] };
+  handlers = new Map();
+}
+
+function eventOf(args: Args): string | null {
+  const eventName = String(args.event ?? "");
+  const handlerId = args.handler;
+  if (!eventName || handlerId === undefined) return null;
+  return `${eventName}:${handlerId}`;
+}
+
+function emit(eventName: string, payload: unknown) {
+  for (const [key, fn] of handlers) {
+    if (key.startsWith(`${eventName}:`)) fn({ event: eventName, id: 1, payload });
+  }
+}
+
+// ---------------------------------------------------------------- 命令分发
+
+async function handle(cmd: string, args: Args): Promise<unknown> {
+  const s = state;
+  switch (cmd) {
+    // ---- 事件插件
+    case "plugin:event|listen": {
+      const key = eventOf(args);
+      if (key) handlers.set(key, callbackMap.get(args.handler as number) ?? (() => {}));
+      return 1;
+    }
+    case "plugin:event|unlisten":
+      // 应用里同一时刻只监听 agent:event，退订时直接清空即可
+      handlers.clear();
+      return null;
+
+    // ---- 信息与设置
+    case "get_app_info": {
+      const info: AppInfo = {
+        version: "0.4.0-dev",
+        db_path: "C:\\Users\\mock\\AppData\\Roaming\\com.qingqiuhu.apistudio\\qingqiuhu-apistudio.db",
+        data_dir: "C:\\Users\\mock\\AppData\\Roaming\\com.qingqiuhu.apistudio",
+        transport: "stdio",
+        mock_port: 3658,
+        mcp_example: { mcpServers: { "qingqiuhu-apistudio": { command: "qingqiuhu-apistudio.exe", args: ["--mcp"] } } },
+        mcp_example_standalone: { mcpServers: { "qingqiuhu-apistudio": { command: "apistudio-mcp.exe" } } },
+      };
+      return info;
+    }
+    case "get_settings":
+      return JSON.parse(JSON.stringify(s.settings));
+    case "save_settings": {
+      const next = args.settings as AppSettings;
+      s.settings = { ...s.settings, ...next };
+      return JSON.parse(JSON.stringify(s.settings));
+    }
+    case "test_agent_connection": {
+      const cfg = args.cfg as AppSettings["agent"];
+      if (!cfg.base_url.trim()) throw "Base URL 不能为空";
+      if (cfg.base_url.includes("invalid")) throw "连接失败：无法解析域名（mock）";
+      return `连接成功（mock）：${cfg.base_url}，模型 ${cfg.model}`;
+    }
+
+    // ---- 项目 / 目录 / 接口
+    case "list_projects":
+      return JSON.parse(JSON.stringify(s.projects));
+    case "save_project": {
+      const p = args.project as Project;
+      if (!p.name?.trim()) throw "项目名称不能为空";
+      if (p.id) {
+        const idx = s.projects.findIndex((x) => x.id === p.id);
+        if (idx < 0) throw "项目不存在";
+        s.projects[idx] = { ...s.projects[idx], ...p, updated_at: nowIso() };
+        return JSON.parse(JSON.stringify(s.projects[idx]));
+      }
+      const created: Project = { ...p, id: nextId(), created_at: nowIso(), updated_at: nowIso() };
+      s.projects.push(created);
+      return JSON.parse(JSON.stringify(created));
+    }
+    case "delete_project": {
+      const id = Number(args.id);
+      s.projects = s.projects.filter((p) => p.id !== id);
+      const folderIds = s.folders.filter((f) => f.project_id === id).map((f) => f.id);
+      s.folders = s.folders.filter((f) => f.project_id !== id);
+      s.apis = s.apis.filter((a) => a.project_id !== id);
+      s.mockRules = s.mockRules.filter((r) => r.project_id !== id);
+      s.cases = s.cases.filter((c) => c.project_id !== id);
+      s.suites = s.suites.filter((c) => c.project_id !== id);
+      s.flows = s.flows.filter((c) => c.project_id !== id);
+      void folderIds;
+      return null;
+    }
+    case "list_folders":
+      return JSON.parse(JSON.stringify(s.folders.filter((f) => f.project_id === Number(args.project_id))));
+    case "save_folder": {
+      const f = args.folder as Folder;
+      if (!f.name?.trim()) throw "目录名称不能为空";
+      if (f.id) {
+        const idx = s.folders.findIndex((x) => x.id === f.id);
+        if (idx < 0) throw "目录不存在";
+        s.folders[idx] = { ...s.folders[idx], ...f, updated_at: nowIso() };
+        return JSON.parse(JSON.stringify(s.folders[idx]));
+      }
+      const created: Folder = { ...f, id: nextId(), created_at: nowIso(), updated_at: nowIso() };
+      s.folders.push(created);
+      return JSON.parse(JSON.stringify(created));
+    }
+    case "delete_folder": {
+      const root = Number(args.id);
+      const ids = [root];
+      for (let i = 0; i < ids.length; i++) for (const f of s.folders) if (f.parent_id === ids[i]) ids.push(f.id);
+      s.folders = s.folders.filter((f) => !ids.includes(f.id));
+      s.apis = s.apis.filter((a) => !ids.includes(a.folder_id));
+      return null;
+    }
+    case "list_apis":
+      return JSON.parse(JSON.stringify(s.apis.filter((a) => a.project_id === Number(args.project_id))));
+    case "get_api":
+      return JSON.parse(JSON.stringify(s.apis.find((a) => a.id === Number(args.id)) ?? null));
+    case "save_api": {
+      const a = args.api as ApiDoc;
+      if (!a.url?.trim()) throw "接口 URL 不能为空";
+      const clean: ApiDoc = { ...a, name: a.name?.trim() || "未命名接口" };
+      if (clean.id) {
+        const idx = s.apis.findIndex((x) => x.id === clean.id);
+        if (idx < 0) throw "接口不存在";
+        s.apis[idx] = { ...s.apis[idx], ...clean, updated_at: nowIso() };
+        return JSON.parse(JSON.stringify(s.apis[idx]));
+      }
+      const created: ApiDoc = { ...clean, id: nextId(), created_at: nowIso(), updated_at: nowIso() };
+      s.apis.push(created);
+      return JSON.parse(JSON.stringify(created));
+    }
+    case "delete_api": {
+      s.apis = s.apis.filter((a) => a.id !== Number(args.id));
+      return null;
+    }
+
+    // ---- 环境
+    case "list_environments":
+      return JSON.parse(JSON.stringify(s.environments));
+    case "save_environment": {
+      const e = args.env as Environment;
+      if (!e.name?.trim()) throw "环境名称不能为空";
+      if (e.id) {
+        const idx = s.environments.findIndex((x) => x.id === e.id);
+        if (idx < 0) throw "环境不存在";
+        s.environments[idx] = { ...s.environments[idx], ...e, updated_at: nowIso() };
+        return JSON.parse(JSON.stringify(s.environments[idx]));
+      }
+      const created: Environment = { ...e, id: nextId(), created_at: nowIso(), updated_at: nowIso() };
+      s.environments.push(created);
+      return JSON.parse(JSON.stringify(created));
+    }
+    case "delete_environment": {
+      if (s.environments.length <= 1) throw "至少保留一个环境";
+      s.environments = s.environments.filter((e) => e.id !== Number(args.id));
+      return null;
+    }
+
+    // ---- 请求与历史
+    case "send_request": {
+      const payload = args.payload as { api_id: number | null; project_id: number; spec: RequestSpec; env_id: number; save_history?: boolean };
+      void payload.save_history;
+      return fakeOutcome(payload.spec, payload.project_id, s);
+    }
+    case "list_history": {
+      const limit = args.limit ? Number(args.limit) : 200;
+      return JSON.parse(JSON.stringify(s.history.slice(0, limit)));
+    }
+    case "clear_history":
+      s.history = [];
+      return null;
+
+    // ---- 自动化测试
+    case "list_test_cases":
+      return JSON.parse(JSON.stringify(s.cases.filter((c) => c.project_id === Number(args.project_id))));
+    case "save_test_case": {
+      const c = args.case as TestCase;
+      if (!c.name?.trim()) throw "用例名称不能为空";
+      if (c.id) {
+        const idx = s.cases.findIndex((x) => x.id === c.id);
+        if (idx < 0) throw "用例不存在";
+        s.cases[idx] = { ...s.cases[idx], ...c, updated_at: nowIso() };
+        return JSON.parse(JSON.stringify(s.cases[idx]));
+      }
+      const created: TestCase = { ...c, id: nextId(), created_at: nowIso(), updated_at: nowIso() };
+      s.cases.push(created);
+      return JSON.parse(JSON.stringify(created));
+    }
+    case "delete_test_case": {
+      s.cases = s.cases.filter((c) => c.id !== Number(args.id));
+      s.suites.forEach((x) => (x.case_ids = x.case_ids.filter((id) => id !== Number(args.id))));
+      return null;
+    }
+    case "list_test_suites":
+      return JSON.parse(JSON.stringify(s.suites.filter((c) => c.project_id === Number(args.project_id))));
+    case "save_test_suite": {
+      const c = args.suite as TestSuite;
+      if (!c.name?.trim()) throw "测试集名称不能为空";
+      if (c.id) {
+        const idx = s.suites.findIndex((x) => x.id === c.id);
+        if (idx < 0) throw "测试集不存在";
+        s.suites[idx] = { ...s.suites[idx], ...c, updated_at: nowIso() };
+        return JSON.parse(JSON.stringify(s.suites[idx]));
+      }
+      const created: TestSuite = { ...c, id: nextId(), created_at: nowIso(), updated_at: nowIso() };
+      s.suites.push(created);
+      return JSON.parse(JSON.stringify(created));
+    }
+    case "delete_test_suite":
+      s.suites = s.suites.filter((c) => c.id !== Number(args.id));
+      return null;
+    case "run_test_case": {
+      const c = s.cases.find((x) => x.id === Number(args.case_id));
+      if (!c) throw "测试用例不存在";
+      return fakeCaseResult(c, s);
+    }
+    case "run_test_suite": {
+      const suite = s.suites.find((x) => x.id === Number(args.suite_id));
+      if (!suite) throw "测试集不存在";
+      const env = s.environments.find((e) => e.id === s.settings.active_env_id);
+      const results = suite.case_ids
+        .map((id) => s.cases.find((c) => c.id === id))
+        .filter((c): c is TestCase => !!c && c.enabled)
+        .map((c) => fakeCaseResult(c, s));
+      const passed = results.filter((r) => r.passed).length;
+      const report: SuiteReport = {
+        suite_id: suite.id,
+        suite_name: suite.name,
+        project_id: suite.project_id,
+        env_name: env?.name ?? "",
+        total: results.length,
+        passed,
+        failed: results.length - passed,
+        duration_ms: results.reduce((a, b) => a + b.duration_ms, 0),
+        started_at: nowIso(),
+        cases: results,
+      };
+      return report;
+    }
+
+    // ---- 流程测试
+    case "list_flows":
+      return JSON.parse(JSON.stringify(s.flows.filter((c) => c.project_id === Number(args.project_id))));
+    case "save_flow": {
+      const f = args.flow as Flow;
+      if (!f.name?.trim()) throw "流程名称不能为空";
+      if (f.id) {
+        const idx = s.flows.findIndex((x) => x.id === f.id);
+        if (idx < 0) throw "流程不存在";
+        s.flows[idx] = { ...s.flows[idx], ...f, updated_at: nowIso() };
+        return JSON.parse(JSON.stringify(s.flows[idx]));
+      }
+      const created: Flow = { ...f, id: nextId(), created_at: nowIso(), updated_at: nowIso() };
+      s.flows.push(created);
+      return JSON.parse(JSON.stringify(created));
+    }
+    case "delete_flow":
+      s.flows = s.flows.filter((c) => c.id !== Number(args.id));
+      return null;
+    case "run_flow": {
+      const f = s.flows.find((x) => x.id === Number(args.flow_id));
+      if (!f) throw "流程不存在";
+      return fakeFlowReport(f, s);
+    }
+
+    // ---- Mock
+    case "list_mock_rules":
+      return JSON.parse(JSON.stringify(s.mockRules.filter((r) => r.project_id === Number(args.project_id))));
+    case "save_mock_rule": {
+      const r = args.rule as MockRule;
+      if (!r.path?.trim()) throw "路径不能为空";
+      if (r.id) {
+        const idx = s.mockRules.findIndex((x) => x.id === r.id);
+        if (idx < 0) throw "规则不存在";
+        s.mockRules[idx] = { ...s.mockRules[idx], ...r, updated_at: nowIso() };
+        s.mockStatus.rule_count = s.mockRules.length;
+        return JSON.parse(JSON.stringify(s.mockRules[idx]));
+      }
+      const created: MockRule = { ...r, id: nextId(), created_at: nowIso(), updated_at: nowIso() };
+      s.mockRules.push(created);
+      s.mockStatus.rule_count = s.mockRules.length;
+      return JSON.parse(JSON.stringify(created));
+    }
+    case "delete_mock_rule": {
+      s.mockRules = s.mockRules.filter((r) => r.id !== Number(args.id));
+      s.mockStatus.rule_count = s.mockRules.filter((r) => r.enabled).length;
+      return null;
+    }
+    case "mock_status":
+      return JSON.parse(JSON.stringify(s.mockStatus));
+    case "mock_start": {
+      const port = Number(args.port ?? s.settings.mock_port ?? 3658);
+      if (!(port >= 1024 && port <= 65535)) throw "端口必须在 1024-65535 之间";
+      s.mockStatus = {
+        running: true,
+        port,
+        url: `http://127.0.0.1:${port}`,
+        rule_count: s.mockRules.filter((r) => r.enabled).length,
+        logs: s.mockStatus.logs,
+      };
+      return JSON.parse(JSON.stringify(s.mockStatus));
+    }
+    case "mock_stop": {
+      s.mockStatus = { ...s.mockStatus, running: false, url: "" };
+      return JSON.parse(JSON.stringify(s.mockStatus));
+    }
+
+    // ---- 导入导出 / 代码生成
+    case "import_collection": {
+      const content = String(args.content ?? "");
+      const format = String(args.format ?? "auto");
+      let parsed: Args;
+      try {
+        parsed = JSON.parse(content) as Args;
+      } catch {
+        throw "内容不是合法 JSON";
+      }
+      if (format === "auto" && !parsed.openapi && !parsed.swagger && parsed.format !== "qingqiuhu-apistudio" && !parsed.item) {
+        throw "无法识别导入格式，请确认是 Apistudio 导出、Postman Collection v2.1 或 OpenAPI/Swagger JSON";
+      }
+      const pid = nextId();
+      const project: Project = { id: pid, name: parsed.info?.name || `导入项目 ${pid}`, description: "", created_at: nowIso(), updated_at: nowIso() };
+      s.projects.push(project);
+      let apiCount = 0;
+      let folderCount = 0;
+      const pushDoc = (over: Partial<ApiDoc>) => {
+        s.apis.push({ ...emptySpec(), id: nextId(), project_id: pid, folder_id: 0, name: "未命名接口", description: "", sort_order: 0, created_at: nowIso(), updated_at: nowIso(), ...over });
+        apiCount++;
+      };
+      if (parsed.format === "qingqiuhu-apistudio" && Array.isArray(parsed.apis)) {
+        for (const a of parsed.apis as ApiDoc[]) {
+          pushDoc({ ...a, id: nextId(), project_id: pid, folder_id: 0 });
+        }
+        folderCount = Array.isArray(parsed.folders) ? parsed.folders.length : 0;
+      } else if (Array.isArray(parsed.item)) {
+        for (const item of parsed.item as Args[]) {
+          pushDoc({ ...(item.request ? { method: String(item.request.method ?? "GET").toUpperCase(), url: String(item.request.url?.raw ?? item.request.url ?? "") } : {}), name: String(item.name ?? "未命名接口") });
+        }
+      } else {
+        const paths = (parsed.paths ?? {}) as Args;
+        for (const p of Object.keys(paths)) {
+          for (const m of Object.keys(paths[p] as Args)) {
+            pushDoc({ name: `${m.toUpperCase()} ${p}`, method: m.toUpperCase(), url: p });
+          }
+        }
+      }
+      const summary: ImportSummary = { format: format === "auto" ? "apistudio" : format, project_id: pid, api_count: apiCount, folder_count: folderCount, env_count: 0, warnings: [] };
+      return summary;
+    }
+    case "export_project": {
+      const id = Number(args.project_id);
+      const project = s.projects.find((p) => p.id === id);
+      if (!project) throw "项目不存在";
+      const apis = s.apis.filter((a) => a.project_id === id);
+      if (args.format === "postman") {
+        return JSON.stringify(
+          {
+            info: { name: project.name, schema: "https://schema.getpostman.com/json/collection/v2.1.0/collection.json" },
+            item: apis.map((a) => ({ name: a.name, request: { method: a.method, url: { raw: a.url }, body: a.body ? { mode: "raw", raw: a.body } : undefined } })),
+          },
+          null,
+          2,
+        );
+      }
+      return JSON.stringify({ format: "qingqiuhu-apistudio", version: "0.4.0-dev", project, folders: s.folders.filter((f) => f.project_id === id), apis }, null, 2);
+    }
+    case "generate_code": {
+      return generateFakeCode(args.spec as RequestSpec, String(args.language));
+    }
+    case "parse_curl": {
+      return parseFakeCurl(String(args.command ?? ""));
+    }
+
+    // ---- API Agent
+    case "agent_chat": {
+      const messages = (args.messages ?? []) as AgentMessage[];
+      const last = messages[messages.length - 1]?.content ?? "";
+      if (!s.settings.agent.api_key) throw "尚未配置 Agent API Key，请先在设置页填写";
+      const steps: AgentToolTrace[] = [];
+      emit("agent:event", { type: "tool_call", name: "list_projects", arguments: { keyword: "" } });
+      await new Promise((r) => setTimeout(r, 150));
+      steps.push({ name: "list_projects", arguments: {}, result: JSON.stringify(s.projects.map((p) => p.name)), ok: true });
+      emit("agent:event", { type: "tool_result", name: "list_projects", ok: true, result: "ok" });
+      emit("agent:event", { type: "assistant_text", content: "已查询项目列表（mock 回复）。" });
+      const reply: AgentReply = {
+        content: `已收到你的请求：「${last.slice(0, 60)}」。当前为 dev mock 回复，共 ${s.projects.length} 个项目、${s.apis.length} 个接口。`,
+        steps,
+        model: s.settings.agent.model,
+      };
+      return reply;
+    }
+    default:
+      throw `未实现的 mock 命令：${cmd}`;
+  }
+}
+
+// ---------------------------------------------------------------- 注册到 window
+
+const callbackMap = new Map<number, (event: { event: string; id: number; payload: unknown }) => void>();
+let callbackSeq = 1;
+
+export function installMockBackend(): void {
+  const w = window as unknown as { __TAURI_INTERNALS__?: Record<string, unknown> };
+  w.__TAURI_INTERNALS__ = {
+    invoke: (cmd: string, args: Args = {}) => handle(cmd, args ?? {}),
+    transformCallback: (callback: (event: { event: string; id: number; payload: unknown }) => void) => {
+      const id = callbackSeq++;
+      callbackMap.set(id, callback);
+      return id;
+    },
+    unregisterCallback: (id: number) => {
+      callbackMap.delete(id);
+    },
+    convertFileSrc: (path: string) => path,
+    metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
+  };
+  // @tauri-apps/api 的 unlisten 会先调用该内部钩子，mock 中无需额外清理
+  (window as unknown as { __TAURI_EVENT_PLUGIN_INTERNALS__?: Record<string, unknown> }).__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: () => {},
+  };
+  resetState();
+}

@@ -199,9 +199,9 @@ function formatTime(iso: string): string {
               <span class="ellipsis" :title="f.name">{{ f.name }}</span>
               <span class="muted small">{{ t("flows.stepCount", { n: f.steps.length }) }}</span>
             </div>
-            <div class="item-actions" @click.stop>
-              <button class="btn xs" @click="selectFlow(f); runFlow(f)">{{ t("flows.run") }}</button>
-              <button class="btn xs danger" @click="removeFlow(f)">{{ t("flows.delete") }}</button>
+            <div class="item-actions">
+              <button class="btn xs" @click.stop="selectFlow(f); runFlow(f)">{{ t("flows.run") }}</button>
+              <button class="btn xs danger" @click.stop="removeFlow(f)">{{ t("flows.delete") }}</button>
             </div>
           </div>
         </div>
@@ -243,7 +243,7 @@ function formatTime(iso: string): string {
               <div class="row">
                 <input v-model="step.enabled" type="checkbox" :title="t('flows.stepEnabled')" />
                 <span class="step-no">{{ i + 1 }}</span>
-                <input v-model="step.name" class="input" style="width: 180px" :placeholder="t('flows.stepNamePh')" />
+                <input v-model="step.name" class="input" style="width: 210px" :placeholder="t('flows.stepNamePh')" />
                 <select v-model.number="step.api_id" class="select" style="flex: 1">
                   <option :value="0">{{ t("tests.pickApi") }}</option>
                   <option v-for="a in store.apis" :key="a.id" :value="a.id">{{ a.method }} {{ a.name }} — {{ a.url }}</option>
@@ -302,7 +302,7 @@ function formatTime(iso: string): string {
             <span class="pill" :class="s.passed ? 'ok' : 'err'">{{ s.passed ? t("flows.pass") : t("flows.fail") }}</span>
             <strong class="small">{{ s.name }}</strong>
             <span v-if="s.method" class="method" :class="`m-${s.method}`">{{ s.method }}</span>
-            <span class="mono small ellipsis" style="max-width: 380px">{{ s.url }}</span>
+            <span class="mono small ellipsis" style="max-width: 440px">{{ s.url }}</span>
             <span class="muted small">{{ t("flows.statusLine", { status: s.status, ms: s.duration_ms }) }}</span>
           </div>
           <div v-if="s.error" class="err-line">{{ t("flows.error", { error: s.error }) }}</div>
@@ -327,107 +327,29 @@ function formatTime(iso: string): string {
 </template>
 
 <style scoped>
-.view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 12px 14px;
-  gap: 10px;
-  overflow: hidden;
-  background: var(--bg);
-}
-.view-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-.view-head h3 {
-  font-size: 15px;
-}
 .grid {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 270px 1fr;
-  gap: 10px;
-}
-.pane {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.pane-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  font-weight: 600;
-  font-size: 12.5px;
-  flex: none;
-}
-.pane-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 6px;
-}
-.pane-body.pad {
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.item {
-  padding: 6px 8px;
-  border-radius: 5px;
-  cursor: pointer;
-  border: 1px solid transparent;
-}
-.item:hover {
-  background: var(--item-hover);
-}
-.item.active {
-  background: var(--primary-soft);
-  border-color: var(--primary-border);
-}
-.item-main {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-}
-.item-actions {
-  display: flex;
-  gap: 4px;
-  margin-top: 4px;
-}
-.form-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: minmax(232px, 0.85fr) minmax(380px, 2.2fr);
+  gap: 14px;
 }
 .step-card {
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 8px;
   background: var(--panel-2);
-  padding: 8px 10px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 .step-no {
-  width: 20px;
-  height: 20px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   background: var(--primary-soft);
   color: var(--primary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -437,86 +359,42 @@ function formatTime(iso: string): string {
 .sub-block {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 8px;
   border-top: 1px dashed var(--border);
-  padding-top: 6px;
+  padding-top: 10px;
 }
 .sub-title {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-2);
 }
 .extract-row {
   display: grid;
-  grid-template-columns: 160px 190px 1fr 34px;
-  gap: 5px;
+  grid-template-columns: minmax(110px, 150px) minmax(100px, 160px) minmax(120px, 1fr) auto;
+  gap: 6px;
   align-items: center;
-}
-.result-panel {
-  flex: none;
-  max-height: 300px;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.result-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  flex: none;
-}
-.result-body {
-  overflow: auto;
-  padding: 8px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 0;
 }
 .step-result {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding-bottom: 8px;
+  gap: 6px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--table-row-border);
 }
 .test-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  flex-wrap: wrap;
-  padding-left: 26px;
+  padding-left: 36px;
 }
 .extracted {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex-wrap: wrap;
-  padding-left: 26px;
+  padding-left: 36px;
 }
 .err-line {
-  margin: 0;
-  color: var(--danger);
-  font-size: 12.5px;
-  padding-left: 26px;
+  padding-left: 36px;
 }
 .body-preview {
-  padding-left: 26px;
-}
-.body-preview summary {
-  cursor: pointer;
-  color: var(--text-2);
-}
-.body-preview pre {
-  margin-top: 6px;
-  max-height: 140px;
-  overflow: auto;
-  background: var(--panel-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 8px;
+  padding-left: 36px;
 }
 </style>

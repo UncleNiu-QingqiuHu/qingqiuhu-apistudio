@@ -28,7 +28,8 @@ ApiPost 是 Electron 壳：内置 Chromium + Node.js，长时间运行后渲染�
 | cURL 解析与代码生成 | 解析 `curl` 命令为请求；把当前请求生成 curl / fetch / axios / Python requests / Rust reqwest / Go 代码（按当前环境变量替换） |
 | API Agent | 兼容 OpenAI Chat Completions 协议（OpenAI、DeepSeek、通义千问兼容模式、Ollama、vLLM 等），工具调用循环 + 实时事件流（`assistant_text` / `tool_call` / `tool_result` / `assistant`） |
 | MCP 服务 | JSON-RPC 2.0 over stdio（换行分隔，支持批量请求与通知），实现 `initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`prompts/list`；与 Agent 共用同一套 20 个工具 |
-| 外观与语言 | 浅色 / 深色两套主题由 CSS 变量全量驱动，支持顶栏一键切换与设置页「外观」卡片选择，初次启动跟随系统 `prefers-color-scheme`，选择写入 `localStorage` 持久化；中英文界面由 `src/i18n.ts` 约 550 条词条覆盖全部视图、组件、对话框与 store 提示，顶栏 EN / 中 按钮与设置页卡片均可切换，并同步 `<html lang>` 且持久化 |
+| 外观与语言 | 浅色 / 深色两套主题由 CSS 变量全量驱动，顶部工作区、标签栏、左侧导航 rail 与侧栏均随主题切换（浅色下 rail 为 `#f4f6fa`、侧栏为白色，深色下为 `#0b0f15` 与 `#131820`），支持顶栏一键切换与设置页「外观」卡片选择，初次启动跟随系统 `prefers-color-scheme`，选择写入 `localStorage` 持久化；中英文界面由 `src/i18n.ts` 约 550 条词条覆盖全部视图、组件、对话框与 store 提示，顶栏 EN / 中 按钮与设置页卡片均可切换，并同步 `<html lang>` 且持久化 |
+| 界面布局 | 根字号 14px，按钮 / 输入控件统一 34px 高、13.5px 字，页签 14px；左侧导航 rail 92px、侧栏 304px、顶栏 54px、标签栏 42px，各视图栅格使用 `minmax()` 弹性列并支持窄宽度换行；环境变量视图为左侧环境列表 + 右侧环境编辑 / 全局变量上下两栏；主窗口默认 1600×1000、最小 1360×760、启动居中 |
 | 品牌图标 | `public/logo.svg` 采用 512×512 圆角 112 渐变底板、左上高光、右下辉光与主体投影的统一图标语言，保留双弧合围与中心四角星标识，深蓝渐变底板配青蓝 / 粉紫双色弧线，既作为页面 favicon 与顶栏 Logo，也经由 `pnpm tauri icon` 派生 `src-tauri/icons` 下的 Windows / macOS 全套图标 |
 
 ## MCP 服务（stdio，不监听 HTTP）
@@ -90,6 +91,8 @@ src/                     Vue 3 前端
   components/            KvEditor / MethodSelect / AuthEditor / AssertEditor / ResponsePane / RequestTab / FolderNode
   dialogs/               CodeGenDialog / ImportDialog / ExportDialog
   views/                 TestsView / FlowsView / MockView / HistoryView / AgentView / EnvironmentsView / SettingsView
+  dev/                   dev-only Mock 后端（mockBackend.ts / mockBoot.ts），仅 mock.html 入口加载
+mock.html                配合 pnpm dev:mock 在普通浏览器中运行前端的 dev 入口
 src-tauri/src/           Rust 后端
   model.rs               领域模型与默认值
   db.rs                  SQLite schema v2、CRUD 与旧版数据迁移
@@ -112,14 +115,16 @@ src-tauri/src/           Rust 后端
 
 ```bash
 pnpm install
-pnpm tauri dev          # 开发模式
-pnpm build              # 仅校验并构建前端（vue-tsc --noEmit && vite build）
+pnpm tauri dev          # 开发模式（真实 Tauri 运行时）
+pnpm dev:mock           # 浏览器内开发验证：打开 http://localhost:1420/mock.html，使用 dev-only Mock 后端
+pnpm build              # 仅校验并构建前端（vue-tsc --noEmit && vite build），产物不含 mock 代码
 cd src-tauri && cargo check && cargo test
 pnpm tauri build        # 打包安装包
 ```
 
 ## 测试
 
+- 前端自动化走查：基于 `pnpm dev:mock` 提供的 dev Mock 后端，用 Playwright（Chromium）逐页验证 8 个视图的全部按钮、页签、对话框、错误分支与主题 / 语言切换，并检测 1360×760 与 1600×1000 下的横向溢出。
 - Rust 单元测试覆盖：变量替换与动态变量、断言与 JSONPath、脚本沙箱（pm.* 行为）、HTTP 执行（本地一次性 TCP 服务验证变量 / auth / cookie / query / 断言、表单 + Basic、2MB 截断、非法 URL）、Mock 匹配、cURL 解析、导入导出往返、MCP `initialize` / `tools/list` / `tools/call` / 未知方法。
 
 ## 许可

@@ -77,7 +77,7 @@ function formatTime(iso: string): string {
             <td class="mono small muted">{{ formatTime(h.created_at) }}</td>
             <td><span class="method" :class="`m-${h.method}`">{{ h.method }}</span></td>
             <td class="ellipsis" style="max-width: 180px" :title="h.name">{{ h.name || "—" }}</td>
-            <td class="mono ellipsis small" style="max-width: 420px" :title="h.url">{{ h.url }}</td>
+            <td class="mono ellipsis small" style="max-width: 480px" :title="h.url">{{ h.url }}</td>
             <td><span class="pill" :class="statusClass(h.status)">{{ h.status || "ERR" }}</span></td>
             <td class="small">{{ h.duration_ms }} ms</td>
             <td class="small">{{ h.size_bytes }} B</td>
@@ -92,27 +92,8 @@ function formatTime(iso: string): string {
 </template>
 
 <style scoped>
-.view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 12px 14px;
-  gap: 10px;
-  overflow: hidden;
-  background: var(--bg);
-}
-.view-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-.view-head h3 {
-  font-size: 15px;
-}
 .search {
-  width: 260px;
+  width: 300px;
 }
 .body {
   flex: 1;
@@ -122,6 +103,6 @@ function formatTime(iso: string): string {
 }
 .body .tbl td,
 .body .tbl th {
-  padding: 7px 10px;
+  padding: 9px 12px;
 }
 </style>

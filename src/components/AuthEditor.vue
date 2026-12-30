@@ -25,8 +25,8 @@ function onInput(field: keyof AuthConfig, e: Event) {
 <template>
   <div class="auth">
     <div class="row">
-      <label class="muted" style="width: 110px">{{ t("auth.method") }}</label>
-      <select class="select" style="width: 240px" :value="props.modelValue.auth_type" @change="onSelect('auth_type', $event)">
+      <label class="muted" style="width: 120px">{{ t("auth.method") }}</label>
+      <select class="select" style="width: 280px" :value="props.modelValue.auth_type" @change="onSelect('auth_type', $event)">
         <option value="none">{{ t("auth.optNone") }}</option>
         <option value="bearer">{{ t("auth.optBearer") }}</option>
         <option value="basic">{{ t("auth.optBasic") }}</option>
@@ -37,7 +37,7 @@ function onInput(field: keyof AuthConfig, e: Event) {
 
     <template v-if="props.modelValue.auth_type === 'bearer'">
       <div class="row">
-        <label class="muted" style="width: 110px">{{ t("auth.token") }}</label>
+        <label class="muted" style="width: 120px">{{ t("auth.token") }}</label>
         <input class="input" :value="props.modelValue.bearer_token" :placeholder="t('auth.varSupport')" @input="onInput('bearer_token', $event)" />
       </div>
       <p class="hint">{{ t("auth.bearerHint") }}</p>
@@ -45,11 +45,11 @@ function onInput(field: keyof AuthConfig, e: Event) {
 
     <template v-else-if="props.modelValue.auth_type === 'basic'">
       <div class="row">
-        <label class="muted" style="width: 110px">{{ t("auth.username") }}</label>
+        <label class="muted" style="width: 120px">{{ t("auth.username") }}</label>
         <input class="input" :value="props.modelValue.basic_username" @input="onInput('basic_username', $event)" />
       </div>
       <div class="row">
-        <label class="muted" style="width: 110px">{{ t("auth.password") }}</label>
+        <label class="muted" style="width: 120px">{{ t("auth.password") }}</label>
         <input class="input" type="password" :value="props.modelValue.basic_password" @input="onInput('basic_password', $event)" />
       </div>
       <p class="hint">{{ t("auth.basicHint") }}</p>
@@ -57,16 +57,16 @@ function onInput(field: keyof AuthConfig, e: Event) {
 
     <template v-else-if="props.modelValue.auth_type === 'apikey'">
       <div class="row">
-        <label class="muted" style="width: 110px">{{ t("auth.keyName") }}</label>
+        <label class="muted" style="width: 120px">{{ t("auth.keyName") }}</label>
         <input class="input" :value="props.modelValue.api_key_name" :placeholder="t('auth.keyNamePh')" @input="onInput('api_key_name', $event)" />
       </div>
       <div class="row">
-        <label class="muted" style="width: 110px">{{ t("auth.keyValue") }}</label>
+        <label class="muted" style="width: 120px">{{ t("auth.keyValue") }}</label>
         <input class="input" :value="props.modelValue.api_key_value" :placeholder="t('auth.varSupport')" @input="onInput('api_key_value', $event)" />
       </div>
       <div class="row">
-        <label class="muted" style="width: 110px">{{ t("auth.addTo") }}</label>
-        <select class="select" style="width: 240px" :value="props.modelValue.api_key_in" @change="onSelect('api_key_in', $event)">
+        <label class="muted" style="width: 120px">{{ t("auth.addTo") }}</label>
+        <select class="select" style="width: 280px" :value="props.modelValue.api_key_in" @change="onSelect('api_key_in', $event)">
           <option value="header">{{ t("auth.addToHeader") }}</option>
           <option value="query">{{ t("auth.addToQuery") }}</option>
         </select>
@@ -75,26 +75,26 @@ function onInput(field: keyof AuthConfig, e: Event) {
 
     <template v-else-if="props.modelValue.auth_type === 'oauth2'">
       <div class="row">
-        <label class="muted" style="width: 110px">{{ t("auth.accessToken") }}</label>
+        <label class="muted" style="width: 120px">{{ t("auth.accessToken") }}</label>
         <input class="input" :value="props.modelValue.oauth2_token" :placeholder="t('auth.varSupport')" @input="onInput('oauth2_token', $event)" />
       </div>
       <div class="row">
-        <label class="muted" style="width: 110px">{{ t("auth.addTo") }}</label>
-        <select class="select" style="width: 240px" :value="props.modelValue.oauth2_add_to" @change="onSelect('oauth2_add_to', $event)">
+        <label class="muted" style="width: 120px">{{ t("auth.addTo") }}</label>
+        <select class="select" style="width: 280px" :value="props.modelValue.oauth2_add_to" @change="onSelect('oauth2_add_to', $event)">
           <option value="header">{{ t("auth.addToHeader") }}</option>
           <option value="query">{{ t("auth.addToQuery") }}</option>
         </select>
       </div>
       <template v-if="props.modelValue.oauth2_add_to === 'header'">
         <div class="row">
-          <label class="muted" style="width: 110px">{{ t("auth.headerPrefix") }}</label>
-          <input class="input" style="width: 240px" :value="props.modelValue.oauth2_header_prefix" placeholder="Bearer" @input="onInput('oauth2_header_prefix', $event)" />
+          <label class="muted" style="width: 120px">{{ t("auth.headerPrefix") }}</label>
+          <input class="input" style="width: 280px" :value="props.modelValue.oauth2_header_prefix" placeholder="Bearer" @input="onInput('oauth2_header_prefix', $event)" />
         </div>
       </template>
       <template v-else>
         <div class="row">
-          <label class="muted" style="width: 110px">{{ t("auth.paramName") }}</label>
-          <input class="input" style="width: 240px" :value="props.modelValue.oauth2_query_name" placeholder="access_token" @input="onInput('oauth2_query_name', $event)" />
+          <label class="muted" style="width: 120px">{{ t("auth.paramName") }}</label>
+          <input class="input" style="width: 280px" :value="props.modelValue.oauth2_query_name" placeholder="access_token" @input="onInput('oauth2_query_name', $event)" />
         </div>
       </template>
       <p class="hint">{{ t("auth.oauthHint") }}</p>
@@ -108,12 +108,13 @@ function onInput(field: keyof AuthConfig, e: Event) {
 .auth {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 4px 0;
+  gap: 12px;
+  padding: 6px 0;
 }
 .hint {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.7;
 }
 </style>

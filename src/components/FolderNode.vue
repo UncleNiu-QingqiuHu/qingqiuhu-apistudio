@@ -47,7 +47,7 @@ function newApi() {
 
 <template>
   <div class="folder-node">
-    <div class="tree-row" :style="{ paddingLeft: `${props.depth * 12}px` }" @click="collapsed = !collapsed">
+    <div class="tree-row" :style="{ paddingLeft: `${props.depth * 14}px` }" @click="collapsed = !collapsed">
       <span class="caret">{{ collapsed ? "▸" : "▾" }}</span>
       <span class="tree-name ellipsis" :title="folder.name">{{ folder.name }}</span>
       <span class="tree-actions" @click.stop>
@@ -66,7 +66,7 @@ function newApi() {
           <button class="mini danger" :title="t('node.deleteApiTitle')" @click="store.deleteApi(api)">{{ t("node.btnDelete") }}</button>
         </span>
       </div>
-      <div v-if="!childFolders.length && !folderApis.length" class="tree-empty" :style="{ paddingLeft: `${props.depth * 12 + 18}px` }">
+      <div v-if="!childFolders.length && !folderApis.length" class="tree-empty" :style="{ paddingLeft: `${props.depth * 14 + 20}px` }">
         {{ t("node.empty") }}
       </div>
     </div>
@@ -77,10 +77,10 @@ function newApi() {
 .tree-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  height: 27px;
-  padding: 0 6px 0 4px;
-  border-radius: 4px;
+  gap: 7px;
+  height: 34px;
+  padding: 0 6px 0 6px;
+  border-radius: 6px;
   cursor: pointer;
   user-select: none;
 }
@@ -88,18 +88,18 @@ function newApi() {
   background: var(--row-hover);
 }
 .caret {
-  width: 12px;
+  width: 14px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
   flex: none;
 }
 .tree-name {
   flex: 1;
-  font-size: 12.5px;
+  font-size: 14px;
 }
 .tree-actions {
   display: none;
-  gap: 2px;
+  gap: 4px;
   flex: none;
 }
 .tree-row:hover .tree-actions {
@@ -108,9 +108,9 @@ function newApi() {
 .mini {
   border: none;
   background: var(--btn-bg);
-  border-radius: 3px;
-  font-size: 10.5px;
-  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  padding: 2px 6px;
   cursor: pointer;
   color: var(--text-2);
   box-shadow: 0 0 0 1px var(--border);
@@ -122,16 +122,16 @@ function newApi() {
   color: var(--danger);
 }
 .api-row {
-  padding-left: 20px;
+  padding-left: 24px;
 }
 .api-row .method {
-  width: 42px;
+  width: 46px;
   flex: none;
-  font-size: 10.5px;
+  font-size: 12px;
 }
 .tree-empty {
   color: var(--muted);
-  font-size: 11.5px;
-  padding: 3px 0;
+  font-size: 12.5px;
+  padding: 4px 0;
 }
 </style>

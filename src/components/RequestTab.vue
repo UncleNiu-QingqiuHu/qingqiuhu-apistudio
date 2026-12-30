@@ -89,30 +89,30 @@ function onKeydown(e: KeyboardEvent) {
     </div>
 
     <div class="tabs rt-tabs">
-      <span class="tab" :class="{ active: tab.reqTab === 'params' }" @click="tab.reqTab = 'params'">
+      <button type="button" class="tab" :class="{ active: tab.reqTab === 'params' }" @click="tab.reqTab = 'params'">
         {{ t("req.tab.params") }} <em v-if="paramCount">{{ paramCount }}</em>
-      </span>
-      <span class="tab" :class="{ active: tab.reqTab === 'headers' }" @click="tab.reqTab = 'headers'">
+      </button>
+      <button type="button" class="tab" :class="{ active: tab.reqTab === 'headers' }" @click="tab.reqTab = 'headers'">
         {{ t("req.tab.headers") }} <em v-if="headerCount">{{ headerCount }}</em>
-      </span>
-      <span class="tab" :class="{ active: tab.reqTab === 'cookies' }" @click="tab.reqTab = 'cookies'">
+      </button>
+      <button type="button" class="tab" :class="{ active: tab.reqTab === 'cookies' }" @click="tab.reqTab = 'cookies'">
         {{ t("req.tab.cookies") }} <em v-if="cookieCount">{{ cookieCount }}</em>
-      </span>
-      <span class="tab" :class="{ active: tab.reqTab === 'auth' }" @click="tab.reqTab = 'auth'">
+      </button>
+      <button type="button" class="tab" :class="{ active: tab.reqTab === 'auth' }" @click="tab.reqTab = 'auth'">
         {{ t("req.tab.auth") }} <em v-if="tab.spec.auth.auth_type !== 'none'">●</em>
-      </span>
-      <span class="tab" :class="{ active: tab.reqTab === 'body' }" @click="tab.reqTab = 'body'">
+      </button>
+      <button type="button" class="tab" :class="{ active: tab.reqTab === 'body' }" @click="tab.reqTab = 'body'">
         {{ t("req.tab.body") }} <em v-if="tab.spec.body_type !== 'none'">●</em>
-      </span>
-      <span class="tab" :class="{ active: tab.reqTab === 'pre' }" @click="tab.reqTab = 'pre'">
+      </button>
+      <button type="button" class="tab" :class="{ active: tab.reqTab === 'pre' }" @click="tab.reqTab = 'pre'">
         {{ t("req.tab.pre") }} <em v-if="tab.spec.pre_script.trim()">●</em>
-      </span>
-      <span class="tab" :class="{ active: tab.reqTab === 'post' }" @click="tab.reqTab = 'post'">
+      </button>
+      <button type="button" class="tab" :class="{ active: tab.reqTab === 'post' }" @click="tab.reqTab = 'post'">
         {{ t("req.tab.post") }} <em v-if="tab.spec.post_script.trim()">●</em>
-      </span>
-      <span class="tab" :class="{ active: tab.reqTab === 'assertions' }" @click="tab.reqTab = 'assertions'">
+      </button>
+      <button type="button" class="tab" :class="{ active: tab.reqTab === 'assertions' }" @click="tab.reqTab = 'assertions'">
         {{ t("req.tab.assertions") }} <em v-if="assertionCount">{{ assertionCount }}</em>
-      </span>
+      </button>
     </div>
 
     <div class="rt-req" @input="mark" @change="mark">
@@ -136,9 +136,9 @@ function onKeydown(e: KeyboardEvent) {
       </div>
 
       <div v-else-if="tab.reqTab === 'body'">
-        <div class="row" style="margin-bottom: 8px">
+        <div class="row" style="margin-bottom: 10px">
           <label class="muted small">{{ t("req.bodyType") }}</label>
-          <select v-model="tab.spec.body_type" class="select" style="width: 250px">
+          <select v-model="tab.spec.body_type" class="select" style="width: 280px">
             <option value="none">{{ t("req.body.none") }}</option>
             <option value="json">application/json</option>
             <option value="xml">application/xml</option>
@@ -198,48 +198,56 @@ function onKeydown(e: KeyboardEvent) {
   background: var(--panel);
 }
 .rt-head {
-  padding: 8px 12px;
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   border-bottom: 1px solid var(--border);
   flex: none;
 }
+.rt-head .row {
+  gap: 10px;
+  flex-wrap: wrap;
+}
 .name-input {
-  width: 220px;
+  flex: 1 1 180px;
+  width: auto;
+  max-width: 280px;
   font-weight: 600;
 }
 .env-select {
-  width: 170px;
+  width: 180px;
+  flex: none;
 }
 .url-row {
-  gap: 6px;
+  gap: 8px;
+  flex-wrap: nowrap !important;
 }
 .url-input {
   flex: 1;
-  height: 32px;
-  font-size: 13px;
+  height: 38px;
+  font-size: 14px;
+  min-width: 0;
 }
 .rt-tabs {
-  padding: 0 8px;
-  flex: none;
+  padding: 0 10px 0 12px;
 }
 .rt-tabs em {
   font-style: normal;
   color: var(--primary);
-  font-size: 11px;
-  margin-left: 2px;
+  font-size: 12.5px;
+  margin-left: 3px;
 }
 .rt-req {
-  margin: 10px 12px;
-  padding: 10px 12px;
+  margin: 12px 16px;
+  padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 8px;
   background: var(--panel-2);
   flex: 0 1 auto;
   max-height: 40%;
   overflow: auto;
-  min-height: 120px;
+  min-height: 140px;
 }
 .rt-resp {
   flex: 1;
@@ -249,15 +257,16 @@ function onKeydown(e: KeyboardEvent) {
   flex-direction: column;
 }
 .hint {
-  margin: 0 0 8px;
-  font-size: 12px;
+  margin: 0 0 10px;
+  font-size: 13px;
   color: var(--muted);
-  line-height: 1.6;
+  line-height: 1.7;
 }
 .hint code {
   background: var(--inline-code-bg);
-  padding: 1px 4px;
-  border-radius: 3px;
+  padding: 1px 5px;
+  border-radius: 4px;
   color: var(--inline-code-text);
+  font-size: 12.5px;
 }
 </style>

@@ -114,6 +114,10 @@ function onImported(projectId: number) {
 }
 
 function quickStart() {
+  if (!store.activeProject) {
+    store.notify(t("store.needProject"), "err");
+    return;
+  }
   store.createTab({ name: t("app.newRequest") });
 }
 </script>
@@ -126,8 +130,8 @@ function quickStart() {
         <span class="brand-name">青丘湖 API Studio</span>
         <span class="pill info">v{{ version }}</span>
       </div>
-      <div class="spacer"></div>
-      <div class="row top-ctl">
+      <div class="top-ctl">
+        <div class="top-ctl-inner">
         <select class="select proj-select" :value="store.activeProjectId" :title="t('top.projectPrefix', { name: store.activeProject?.name ?? '' })" @change="onProjectChange">
           <option v-if="!store.projects.length" :value="0">{{ t("top.noProject") }}</option>
           <option v-for="p in store.projects" :key="p.id" :value="p.id">{{ t("top.projectPrefix", { name: p.name }) }}</option>
@@ -146,7 +150,9 @@ function quickStart() {
         <span class="divider"></span>
         <button class="btn sm" @click="importOpen = true">{{ t("top.import") }}</button>
         <button class="btn sm" :disabled="!store.activeProject" @click="exportOpen = true">{{ t("top.export") }}</button>
-        <span class="divider"></span>
+        </div>
+      </div>
+      <div class="row top-end">
         <button class="btn sm icon-toggle" :title="themeTitle" :aria-label="themeTitle" @click="toggleTheme">
           <span>{{ theme === "dark" ? "☀" : "☾" }}</span>
         </button>
@@ -293,12 +299,12 @@ function quickStart() {
   background: var(--bg);
 }
 .topbar {
-  height: 44px;
+  height: 54px;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 12px;
+  gap: 12px;
+  padding: 0 16px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   overflow: hidden;
@@ -306,24 +312,25 @@ function quickStart() {
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   flex: none;
 }
 .logo {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
   display: block;
   flex: none;
 }
 .brand-name {
   font-weight: 700;
-  font-size: 14px;
+  font-size: 16px;
   letter-spacing: 0.01em;
   white-space: nowrap;
 }
 .top-ctl {
-  gap: 6px;
+  flex: 1;
+  display: flex;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -332,31 +339,47 @@ function quickStart() {
 .top-ctl::-webkit-scrollbar {
   display: none;
 }
-.top-ctl > * {
+.top-ctl-inner {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+}
+.top-ctl-inner > * {
   flex: none;
 }
+.top-end {
+  flex: none;
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+.top-ctl .pill {
+  height: 26px;
+}
 .proj-select {
-  width: 180px;
+  width: 200px;
 }
 .env-top {
-  width: 150px;
+  width: 160px;
 }
-@media (max-width: 1260px) {
+@media (max-width: 1380px) {
   .brand-name {
     display: none;
   }
 }
 .divider {
   width: 1px;
-  height: 20px;
+  height: 24px;
   background: var(--border);
-  margin: 0 2px;
+  margin: 0 4px;
 }
 .icon-toggle,
 .lang-toggle {
-  min-width: 28px;
-  padding: 0 6px;
-  font-size: 12px;
+  min-width: 34px;
+  padding: 0 8px;
+  font-size: 14px;
 }
 .lang-toggle {
   font-weight: 700;
@@ -368,98 +391,104 @@ function quickStart() {
   display: flex;
 }
 .rail {
-  width: 76px;
+  width: 92px;
   flex: none;
   background: var(--rail-bg);
+  border-right: 1px solid var(--rail-border);
   display: flex;
   flex-direction: column;
-  padding: 8px 4px;
-  gap: 2px;
+  padding: 10px 6px;
+  gap: 4px;
   overflow-y: auto;
+  transition: background 0.15s, border-color 0.15s;
 }
 .rail-item {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 8px 0 7px;
+  gap: 4px;
+  padding: 10px 0 9px;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   color: var(--rail-text);
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: 12.5px;
+  transition: background 0.12s, color 0.12s;
 }
 .rail-item:hover {
   background: var(--rail-hover-bg);
   color: var(--rail-hover-text);
 }
 .rail-item.active {
-  background: var(--primary);
-  color: #fff;
+  background: var(--rail-active-bg);
+  color: var(--rail-active-text);
 }
 .rail-icon {
-  font-size: 15px;
+  font-size: 19px;
   line-height: 1;
 }
 .rail-label {
   white-space: nowrap;
 }
 .sidebar {
-  width: 272px;
+  width: 304px;
   flex: none;
-  background: var(--panel);
-  border-right: 1px solid var(--border);
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--sidebar-border);
   display: flex;
   flex-direction: column;
   min-height: 0;
+  transition: background 0.15s, border-color 0.15s;
 }
 .side-head {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 8px 8px 6px 10px;
-  border-bottom: 1px solid var(--border);
+  gap: 6px;
+  height: 52px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--sidebar-border);
+  flex: none;
 }
 .side-title {
   flex: 1;
-  font-weight: 600;
-  font-size: 12.5px;
+  font-weight: 650;
+  font-size: 14px;
 }
 .side-scroll {
   flex: 1;
   overflow: auto;
-  padding: 6px 4px;
+  padding: 8px 6px;
   min-height: 0;
 }
 .side-foot {
-  padding: 6px 10px;
-  border-top: 1px solid var(--border);
+  padding: 8px 14px;
+  border-top: 1px solid var(--sidebar-border);
   flex: none;
 }
 .side-empty {
-  padding: 26px 10px;
+  padding: 30px 12px;
 }
 .root-api {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 27px;
-  padding: 0 6px 0 8px;
-  border-radius: 4px;
+  gap: 8px;
+  height: 34px;
+  padding: 0 8px 0 10px;
+  border-radius: 6px;
   cursor: pointer;
 }
 .root-api:hover {
   background: var(--row-hover);
 }
 .root-api .method {
-  width: 42px;
+  width: 48px;
   flex: none;
-  font-size: 10.5px;
+  font-size: 12px;
 }
 .api-name {
   flex: 1;
-  font-size: 12.5px;
+  font-size: 13.5px;
 }
 .mini-danger {
   display: none;
@@ -467,10 +496,10 @@ function quickStart() {
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  border-radius: 3px;
-  font-size: 13px;
+  border-radius: 4px;
+  font-size: 15px;
   line-height: 1;
-  padding: 2px 4px;
+  padding: 2px 6px;
 }
 .root-api:hover .mini-danger {
   display: inline-block;
@@ -488,12 +517,12 @@ function quickStart() {
   background: var(--panel);
 }
 .tabbar {
-  height: 34px;
+  height: 42px;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 6px 0 0;
+  gap: 6px;
+  padding: 0 8px 0 0;
   background: var(--tabbar-bg);
   border-bottom: 1px solid var(--border);
 }
@@ -508,14 +537,14 @@ function quickStart() {
 .ttab {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 8px 0 10px;
+  gap: 6px;
+  padding: 0 10px 0 12px;
   border-right: 1px solid var(--border);
   background: transparent;
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: 13.5px;
   color: var(--text-2);
-  max-width: 200px;
+  max-width: 240px;
   flex: none;
   user-select: none;
 }
@@ -529,23 +558,23 @@ function quickStart() {
   box-shadow: inset 0 2px 0 var(--primary);
 }
 .ttab .method {
-  font-size: 10px;
+  font-size: 11.5px;
 }
 .ttab-name {
-  max-width: 110px;
+  max-width: 150px;
 }
 .dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--warn);
   flex: none;
 }
 .ttab-close {
   color: var(--muted);
-  padding: 0 2px;
-  border-radius: 3px;
-  font-size: 13px;
+  padding: 0 3px;
+  border-radius: 4px;
+  font-size: 15px;
   line-height: 1;
 }
 .ttab-close:hover {
@@ -559,27 +588,28 @@ function quickStart() {
 }
 .welcome {
   height: 100%;
-  gap: 10px;
+  gap: 12px;
 }
 .welcome h3 {
-  font-size: 16px;
+  font-size: 19px;
 }
 .welcome p {
-  max-width: 520px;
+  max-width: 580px;
   margin: 0;
-  line-height: 1.7;
+  font-size: 14px;
+  line-height: 1.75;
 }
 .toast {
   position: fixed;
-  top: 54px;
+  top: 66px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 200;
-  padding: 8px 16px;
-  border-radius: 6px;
+  padding: 10px 18px;
+  border-radius: 8px;
   background: var(--toast-bg);
   color: #fff;
-  font-size: 12.5px;
+  font-size: 13.5px;
   box-shadow: 0 8px 24px var(--modal-shadow);
   max-width: 70vw;
 }
@@ -607,5 +637,6 @@ function quickStart() {
   align-items: center;
   justify-content: center;
   color: var(--text-2);
+  font-size: 15px;
 }
 </style>

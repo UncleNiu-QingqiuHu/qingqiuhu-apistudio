@@ -607,6 +607,7 @@ const zh = {
   "store.clearHistoryConfirm": "确认清空所有请求历史？",
   "store.historyCleared": "历史已清空",
   "store.confirmTitle": "请确认",
+  "store.needProject": "请先在顶栏新建或选择一个项目",
 } as const;
 
 export type MessageKey = keyof typeof zh;
@@ -1204,6 +1205,7 @@ const en: Record<MessageKey, string> = {
   "store.clearHistoryConfirm": "Clear all request history?",
   "store.historyCleared": "History cleared",
   "store.confirmTitle": "Confirm",
+  "store.needProject": "Create or select a project first",
 };
 
 export function t(key: MessageKey, params?: Record<string, string | number>): string {

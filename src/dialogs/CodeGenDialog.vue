@@ -89,11 +89,11 @@ function close() {
   background: #0f172a;
   color: #e2e8f0;
   border-radius: var(--radius);
-  padding: 12px 14px;
-  max-height: 52vh;
+  padding: 14px 18px;
+  max-height: 56vh;
   overflow: auto;
   white-space: pre;
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.65;
 }
 </style>

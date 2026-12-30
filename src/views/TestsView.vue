@@ -276,9 +276,9 @@ function formatTime(iso: string): string {
               <span v-if="apiMethod(c.api_id)" class="method" :class="`m-${apiMethod(c.api_id)}`">{{ apiMethod(c.api_id) }}</span>
               {{ apiName(c.api_id) }}
             </div>
-            <div class="item-actions" @click.stop>
-              <button class="btn xs" @click="selectCase(c); runCase(c)">{{ t("tests.run") }}</button>
-              <button class="btn xs danger" @click="removeCase(c)">{{ t("tests.delete") }}</button>
+            <div class="item-actions">
+              <button class="btn xs" @click.stop="selectCase(c); runCase(c)">{{ t("tests.run") }}</button>
+              <button class="btn xs danger" @click.stop="removeCase(c)">{{ t("tests.delete") }}</button>
             </div>
           </div>
         </div>
@@ -318,7 +318,7 @@ function formatTime(iso: string): string {
               </div>
               <div class="field">
                 <label>{{ t("tests.enabledLabel") }}</label>
-                <label class="row" style="height: 28px">
+                <label class="row" style="height: 34px">
                   <input v-model="currentCase.enabled" type="checkbox" />
                   <span class="small">{{ t("tests.includeInSuite") }}</span>
                 </label>
@@ -355,9 +355,9 @@ function formatTime(iso: string): string {
                 <span class="ellipsis" :title="s.name">{{ s.name }}</span>
                 <span class="muted small">{{ t("tests.caseCount", { n: s.case_ids.length }) }}</span>
               </div>
-              <div class="item-actions" @click.stop>
-                <button class="btn xs" @click="selectSuite(s); runSuite(s)">{{ t("tests.run") }}</button>
-                <button class="btn xs danger" @click="removeSuite(s)">{{ t("tests.delete") }}</button>
+              <div class="item-actions">
+                <button class="btn xs" @click.stop="selectSuite(s); runSuite(s)">{{ t("tests.run") }}</button>
+                <button class="btn xs danger" @click.stop="removeSuite(s)">{{ t("tests.delete") }}</button>
               </div>
             </div>
             <div v-if="!suites.length" class="empty">{{ t("tests.noSuites") }}</div>
@@ -388,7 +388,7 @@ function formatTime(iso: string): string {
         <span class="pill" :class="caseResult.passed ? 'ok' : 'err'">{{ caseResult.passed ? t("tests.pass") : t("tests.fail") }}</span>
         <strong>{{ caseResult.name }}</strong>
         <span class="method" :class="`m-${caseResult.method}`">{{ caseResult.method }}</span>
-        <span class="mono small ellipsis" style="max-width: 420px">{{ caseResult.url }}</span>
+        <span class="mono small ellipsis" style="max-width: 480px">{{ caseResult.url }}</span>
         <span class="muted small">{{ t("tests.statusPrefix") }} {{ caseResult.status }} · {{ caseResult.duration_ms }}ms · {{ caseResult.size_bytes }}B</span>
         <span class="spacer"></span>
         <button class="btn xs" @click="caseResult = null">{{ t("tests.close") }}</button>
@@ -459,170 +459,37 @@ function formatTime(iso: string): string {
 </template>
 
 <style scoped>
-.view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 12px 14px;
-  gap: 10px;
-  overflow: hidden;
-  background: var(--bg);
-}
-.view-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-.view-head h3 {
-  font-size: 15px;
-}
 .grid {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 270px 1fr 300px;
-  gap: 10px;
-}
-.pane {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.pane-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  font-weight: 600;
-  font-size: 12.5px;
-  flex: none;
-}
-.pane-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 6px;
-}
-.pane-body.pad {
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.item {
-  padding: 6px 8px;
-  border-radius: 5px;
-  cursor: pointer;
-  border: 1px solid transparent;
-}
-.item:hover {
-  background: var(--item-hover);
-}
-.item.active {
-  background: var(--primary-soft);
-  border-color: var(--primary-border);
-}
-.item-main {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
+  grid-template-columns: minmax(232px, 0.9fr) minmax(320px, 1.6fr) minmax(244px, 1fr);
+  gap: 14px;
 }
 .item-sub {
-  margin-top: 2px;
+  margin-top: 3px;
   padding-left: 2px;
-}
-.item-actions {
-  display: flex;
-  gap: 4px;
-  margin-top: 4px;
-}
-.form-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
 }
 .suite-list {
   border-bottom: 1px solid var(--border);
-  padding-bottom: 6px;
-  margin-bottom: 6px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
 }
 .suite-edit {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 4px 4px 8px;
+  gap: 12px;
+  padding: 6px 4px 10px;
 }
 .check-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  max-height: 220px;
+  gap: 6px;
+  max-height: 260px;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 6px 8px;
+  padding: 8px 10px;
   background: var(--panel-2);
-}
-.check-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  cursor: pointer;
-}
-.result-panel {
-  flex: none;
-  max-height: 300px;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.result-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  flex: none;
-}
-.result-body {
-  overflow: auto;
-  padding: 8px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-height: 0;
-}
-.test-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  flex-wrap: wrap;
-}
-.err-line {
-  margin: 0;
-  color: var(--danger);
-  font-size: 12.5px;
-}
-.body-preview summary {
-  cursor: pointer;
-  color: var(--text-2);
-}
-.body-preview pre {
-  margin-top: 6px;
-  max-height: 160px;
-  overflow: auto;
-  background: var(--panel-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 8px;
 }
 </style>
