@@ -3,9 +3,11 @@
 pub mod about;
 pub mod agent;
 pub mod assert;
+pub mod collab;
 pub mod commands;
 pub mod convert;
 pub mod db;
+pub mod docs;
 pub mod http;
 pub mod mcp;
 pub mod mock;
@@ -99,6 +101,14 @@ pub fn run() {
             commands::mock_stop,
             commands::import_collection,
             commands::export_project,
+            commands::generate_docs,
+            commands::export_docs_file,
+            commands::export_share,
+            commands::export_share_file,
+            commands::preview_merge,
+            commands::apply_merge,
+            commands::list_changelog,
+            commands::clear_changelog,
             commands::generate_code,
             commands::parse_curl,
             commands::agent_chat,

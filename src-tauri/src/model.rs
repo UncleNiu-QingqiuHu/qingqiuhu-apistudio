@@ -477,6 +477,67 @@ pub struct FlowReport {
 }
 
 // ---------------------------------------------------------------------------
+// 协作（本地文件级）：变更记录与合并
+// ---------------------------------------------------------------------------
+
+/// 项目内的一次变更记录（谁、什么时候、对什么做了什么）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ChangeLogEntry {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub project_id: i64,
+    #[serde(default)]
+    pub actor: String,
+    /// create | update | delete | merge
+    #[serde(default)]
+    pub action: String,
+    /// api | folder | environment | mock_rule | test_case | test_suite | flow | project
+    #[serde(default)]
+    pub target_type: String,
+    #[serde(default)]
+    pub target_name: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub created_at: String,
+}
+
+/// 合并预览 / 结果中的单项。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MergeItem {
+    pub kind: String,
+    pub name: String,
+    pub detail: String,
+    /// 预览：new | conflict | same；结果：added | updated | skipped | renamed
+    pub status: String,
+}
+
+/// 合并预览：不修改数据库，仅列出每项将如何处理。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MergePlan {
+    pub format: String,
+    pub project_name: String,
+    pub exported_at: String,
+    pub exported_by: String,
+    pub checksum_ok: bool,
+    pub items: Vec<MergeItem>,
+    pub new_count: usize,
+    pub conflict_count: usize,
+    pub same_count: usize,
+}
+
+/// 合并执行结果。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MergeResult {
+    pub added: usize,
+    pub updated: usize,
+    pub skipped: usize,
+    pub renamed: usize,
+    pub items: Vec<MergeItem>,
+}
+
+// ---------------------------------------------------------------------------
 // Mock
 // ---------------------------------------------------------------------------
 

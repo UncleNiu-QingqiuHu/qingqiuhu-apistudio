@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::model::*;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 pub fn now() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
@@ -35,7 +35,7 @@ fn is_busy(e: &rusqlite::Error) -> bool {
 ///
 /// 开始即取写锁，避免 GUI 与 MCP 两个进程各自持读锁后升级写锁的死锁（此类死锁不受 busy_timeout 保护）；
 /// 遇到锁竞争时指数退避重试最多 6 次，任一步失败整个事务自动回滚，不会留下半删状态。
-fn write_tx<T>(conn: &Connection, mut f: impl FnMut(&Connection) -> Result<T>) -> Result<T> {
+pub(crate) fn write_tx<T>(conn: &Connection, mut f: impl FnMut(&Connection) -> Result<T>) -> Result<T> {
     let mut delay_ms = 25u64;
     for attempt in 0..6 {
         let attempt_result = (|| -> Result<T> {
@@ -208,6 +208,17 @@ fn create_schema(conn: &Connection) -> Result<()> {
             created_at  TEXT NOT NULL,
             updated_at  TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS changelog (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id  INTEGER NOT NULL DEFAULT 0,
+            actor       TEXT NOT NULL DEFAULT '',
+            action      TEXT NOT NULL,
+            target_type TEXT NOT NULL,
+            target_name TEXT NOT NULL DEFAULT '',
+            detail      TEXT NOT NULL DEFAULT '',
+            created_at  TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_changelog_project ON changelog(project_id, id DESC);
         CREATE TABLE IF NOT EXISTS mock_rules (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
             project_id  INTEGER NOT NULL DEFAULT 0,
@@ -661,6 +672,25 @@ pub fn list_folders(conn: &Connection, project_id: i64) -> Result<Vec<Folder>> {
         })
     })?;
     rows.collect()
+}
+
+pub fn get_folder(conn: &Connection, id: i64) -> Result<Option<Folder>> {
+    conn.query_row(
+        "SELECT id, project_id, parent_id, name, sort_order, created_at, updated_at FROM folders WHERE id = ?1",
+        params![id],
+        |row| {
+            Ok(Folder {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                parent_id: row.get(2)?,
+                name: row.get(3)?,
+                sort_order: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+            })
+        },
+    )
+    .optional()
 }
 
 pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
@@ -1335,6 +1365,73 @@ pub fn save_mock_rule(conn: &Connection, r: &MockRule) -> Result<MockRule> {
 
 pub fn delete_mock_rule(conn: &Connection, id: i64) -> Result<()> {
     conn.execute("DELETE FROM mock_rules WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 变更记录（协作）
+// ---------------------------------------------------------------------------
+
+/// 当前操作者名称：优先 `APISTUDIO_ACTOR`，其次系统用户名 / 计算机名，最后回退「本机」。
+pub fn actor_name() -> String {
+    for key in ["APISTUDIO_ACTOR", "USERNAME", "USER", "COMPUTERNAME", "HOSTNAME"] {
+        if let Ok(v) = std::env::var(key) {
+            let t = v.trim();
+            if !t.is_empty() {
+                return t.to_string();
+            }
+        }
+    }
+    "本机".into()
+}
+
+/// 写入一条变更记录。
+pub fn add_changelog(
+    conn: &Connection,
+    project_id: i64,
+    action: &str,
+    target_type: &str,
+    target_name: &str,
+    detail: &str,
+) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO changelog (project_id, actor, action, target_type, target_name, detail, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![project_id, actor_name(), action, target_type, target_name, detail, now()],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// 列出变更记录：`project_id` 为 0 时返回全部；大于 0 时返回该项目记录与全局记录（project_id = 0）。
+pub fn list_changelog(conn: &Connection, project_id: i64, limit: i64) -> Result<Vec<ChangeLogEntry>> {
+    let keep = limit.clamp(1, 2000);
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, actor, action, target_type, target_name, detail, created_at
+         FROM changelog WHERE (?1 = 0 OR project_id = ?1 OR project_id = 0)
+         ORDER BY id DESC LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![project_id, keep], |row| {
+        Ok(ChangeLogEntry {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            actor: row.get(2)?,
+            action: row.get(3)?,
+            target_type: row.get(4)?,
+            target_name: row.get(5)?,
+            detail: row.get(6)?,
+            created_at: row.get(7)?,
+        })
+    })?;
+    rows.collect()
+}
+
+/// 清空变更记录：`project_id` 为 0 时清空全部，否则只清该项目记录。
+pub fn clear_changelog(conn: &Connection, project_id: i64) -> Result<()> {
+    if project_id == 0 {
+        conn.execute("DELETE FROM changelog", [])?;
+    } else {
+        conn.execute("DELETE FROM changelog WHERE project_id = ?1", params![project_id])?;
+    }
     Ok(())
 }
 

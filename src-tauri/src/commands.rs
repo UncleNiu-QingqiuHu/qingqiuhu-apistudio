@@ -6,8 +6,10 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::agent;
+use crate::collab;
 use crate::convert;
 use crate::db;
+use crate::docs;
 use crate::http::{self, EngineVars};
 use crate::model::*;
 use crate::runner;
@@ -106,13 +108,21 @@ pub fn list_folders(state: State<'_, AppState>, project_id: i64) -> Result<Vec<F
 #[tauri::command(rename_all = "snake_case")]
 pub fn save_folder(state: State<'_, AppState>, folder: Folder) -> Result<Folder, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    db::save_folder(&conn, &folder).map_err(|e| e.to_string())
+    let action = if folder.id == 0 { "create" } else { "update" };
+    let saved = db::save_folder(&conn, &folder).map_err(|e| e.to_string())?;
+    let _ = db::add_changelog(&conn, saved.project_id, action, "folder", &saved.name, "目录");
+    Ok(saved)
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn delete_folder(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    db::delete_folder(&conn, id).map_err(|e| e.to_string())
+    let before = db::get_folder(&conn, id).ok().flatten();
+    db::delete_folder(&conn, id).map_err(|e| e.to_string())?;
+    if let Some(f) = before {
+        let _ = db::add_changelog(&conn, f.project_id, "delete", "folder", &f.name, "目录及其子目录与接口");
+    }
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -130,13 +140,23 @@ pub fn get_api(state: State<'_, AppState>, id: i64) -> Result<Option<ApiDoc>, St
 #[tauri::command(rename_all = "snake_case")]
 pub fn save_api(state: State<'_, AppState>, api: ApiDoc) -> Result<ApiDoc, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    db::save_api(&conn, &api).map_err(|e| e.to_string())
+    let action = if api.id == 0 { "create" } else { "update" };
+    let saved = db::save_api(&conn, &api).map_err(|e| e.to_string())?;
+    let detail = format!("{} {}", saved.spec.method, saved.spec.url);
+    let _ = db::add_changelog(&conn, saved.project_id, action, "api", &saved.name, &detail);
+    Ok(saved)
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn delete_api(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    db::delete_api(&conn, id).map_err(|e| e.to_string())
+    let before = db::get_api(&conn, id).ok().flatten();
+    db::delete_api(&conn, id).map_err(|e| e.to_string())?;
+    if let Some(a) = before {
+        let detail = format!("{} {}", a.spec.method, a.spec.url);
+        let _ = db::add_changelog(&conn, a.project_id, "delete", "api", &a.name, &detail);
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -152,13 +172,21 @@ pub fn list_environments(state: State<'_, AppState>) -> Result<Vec<Environment>,
 #[tauri::command(rename_all = "snake_case")]
 pub fn save_environment(state: State<'_, AppState>, env: Environment) -> Result<Environment, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    db::save_environment(&conn, &env).map_err(|e| e.to_string())
+    let action = if env.id == 0 { "create" } else { "update" };
+    let saved = db::save_environment(&conn, &env).map_err(|e| e.to_string())?;
+    let detail = format!("{} 个变量", saved.vars.len());
+    let _ = db::add_changelog(&conn, 0, action, "environment", &saved.name, &detail);
+    Ok(saved)
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn delete_environment(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    let before = db::list_environments(&conn).ok().and_then(|list| list.into_iter().find(|e| e.id == id));
     db::delete_environment(&conn, id).map_err(|e| e.to_string())?;
+    if let Some(e) = before {
+        let _ = db::add_changelog(&conn, 0, "delete", "environment", &e.name, "环境变量");
+    }
     drop(conn);
     state.core.update_settings(|s| if s.active_env_id == id { s.active_env_id = 0 }).ok();
     Ok(())
@@ -233,13 +261,22 @@ pub fn list_test_cases(state: State<'_, AppState>, project_id: i64) -> Result<Ve
 #[tauri::command(rename_all = "snake_case")]
 pub fn save_test_case(state: State<'_, AppState>, case: TestCase) -> Result<TestCase, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    db::save_test_case(&conn, &case).map_err(|e| e.to_string())
+    let action = if case.id == 0 { "create" } else { "update" };
+    let saved = db::save_test_case(&conn, &case).map_err(|e| e.to_string())?;
+    let detail = format!("{} 条断言", saved.assertions.len());
+    let _ = db::add_changelog(&conn, saved.project_id, action, "test_case", &saved.name, &detail);
+    Ok(saved)
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn delete_test_case(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    db::delete_test_case(&conn, id).map_err(|e| e.to_string())
+    let before = db::get_test_case(&conn, id).ok().flatten();
+    db::delete_test_case(&conn, id).map_err(|e| e.to_string())?;
+    if let Some(c) = before {
+        let _ = db::add_changelog(&conn, c.project_id, "delete", "test_case", &c.name, "测试用例");
+    }
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -251,13 +288,22 @@ pub fn list_test_suites(state: State<'_, AppState>, project_id: i64) -> Result<V
 #[tauri::command(rename_all = "snake_case")]
 pub fn save_test_suite(state: State<'_, AppState>, suite: TestSuite) -> Result<TestSuite, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    db::save_test_suite(&conn, &suite).map_err(|e| e.to_string())
+    let action = if suite.id == 0 { "create" } else { "update" };
+    let saved = db::save_test_suite(&conn, &suite).map_err(|e| e.to_string())?;
+    let detail = format!("{} 个用例", saved.case_ids.len());
+    let _ = db::add_changelog(&conn, saved.project_id, action, "test_suite", &saved.name, &detail);
+    Ok(saved)
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn delete_test_suite(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    db::delete_test_suite(&conn, id).map_err(|e| e.to_string())
+    let before = db::get_test_suite(&conn, id).ok().flatten();
+    db::delete_test_suite(&conn, id).map_err(|e| e.to_string())?;
+    if let Some(s) = before {
+        let _ = db::add_changelog(&conn, s.project_id, "delete", "test_suite", &s.name, "测试用例集");
+    }
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -293,13 +339,22 @@ pub fn list_flows(state: State<'_, AppState>, project_id: i64) -> Result<Vec<Flo
 #[tauri::command(rename_all = "snake_case")]
 pub fn save_flow(state: State<'_, AppState>, flow: Flow) -> Result<Flow, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    db::save_flow(&conn, &flow).map_err(|e| e.to_string())
+    let action = if flow.id == 0 { "create" } else { "update" };
+    let saved = db::save_flow(&conn, &flow).map_err(|e| e.to_string())?;
+    let detail = format!("{} 个步骤", saved.steps.len());
+    let _ = db::add_changelog(&conn, saved.project_id, action, "flow", &saved.name, &detail);
+    Ok(saved)
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn delete_flow(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    db::delete_flow(&conn, id).map_err(|e| e.to_string())
+    let before = db::get_flow(&conn, id).ok().flatten();
+    db::delete_flow(&conn, id).map_err(|e| e.to_string())?;
+    if let Some(f) = before {
+        let _ = db::add_changelog(&conn, f.project_id, "delete", "flow", &f.name, "流程测试");
+    }
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -323,13 +378,23 @@ pub fn list_mock_rules(state: State<'_, AppState>, project_id: i64) -> Result<Ve
 #[tauri::command(rename_all = "snake_case")]
 pub fn save_mock_rule(state: State<'_, AppState>, rule: MockRule) -> Result<MockRule, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    db::save_mock_rule(&conn, &rule).map_err(|e| e.to_string())
+    let action = if rule.id == 0 { "create" } else { "update" };
+    let saved = db::save_mock_rule(&conn, &rule).map_err(|e| e.to_string())?;
+    let detail = format!("{} {}", saved.method, saved.path);
+    let _ = db::add_changelog(&conn, saved.project_id, action, "mock_rule", &saved.name, &detail);
+    Ok(saved)
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn delete_mock_rule(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    db::delete_mock_rule(&conn, id).map_err(|e| e.to_string())
+    let before = db::list_mock_rules(&conn, 0).ok().and_then(|list| list.into_iter().find(|r| r.id == id));
+    db::delete_mock_rule(&conn, id).map_err(|e| e.to_string())?;
+    if let Some(r) = before {
+        let detail = format!("{} {}", r.method, r.path);
+        let _ = db::add_changelog(&conn, r.project_id, "delete", "mock_rule", &r.name, &detail);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -368,6 +433,107 @@ pub fn import_collection(state: State<'_, AppState>, project_id: i64, format: St
 pub fn export_project(state: State<'_, AppState>, project_id: i64, format: String) -> Result<String, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     convert::export_project(&conn, project_id, &format)
+}
+
+// ---------------------------------------------------------------------------
+// 接口文档
+// ---------------------------------------------------------------------------
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn generate_docs(state: State<'_, AppState>, project_id: i64, format: String) -> Result<String, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    docs::generate_docs(&conn, project_id, &format)
+}
+
+/// 把导出内容写入数据目录下的 `exports/`，返回完整路径、目录与文件名。
+fn write_export_file(project_name: &str, slug: &str, ext: &str, content: &str) -> Result<docs::DocExport, String> {
+    let base_dir = default_db_path()
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let dir = base_dir.join("exports");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建导出目录失败 {}: {e}", dir.display()))?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let file_name = format!("{}-{}-{}.{}", docs::safe_file_stem(project_name), slug, stamp, ext);
+    let path = dir.join(&file_name);
+    std::fs::write(&path, content).map_err(|e| format!("写入文件失败 {}: {e}", path.display()))?;
+    Ok(docs::DocExport {
+        path: path.display().to_string(),
+        dir: dir.display().to_string(),
+        file_name,
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn export_docs_file(state: State<'_, AppState>, project_id: i64, format: String) -> Result<docs::DocExport, String> {
+    let (content, project_name) = {
+        let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+        let content = docs::generate_docs(&conn, project_id, &format)?;
+        let project = db::get_project(&conn, project_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "项目不存在".to_string())?;
+        (content, project.name)
+    };
+    let slug = match format.as_str() {
+        "markdown" | "md" => "markdown",
+        "openapi" => "openapi",
+        "html" => "html",
+        other => return Err(format!("不支持的文档格式: {other}（可选 markdown/openapi/html）")),
+    };
+    write_export_file(&project_name, slug, docs::doc_extension(&format), &content)
+}
+
+// ---------------------------------------------------------------------------
+// 协作（本地文件级）：分享包、合并与变更记录
+// ---------------------------------------------------------------------------
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn export_share(state: State<'_, AppState>, project_id: i64) -> Result<String, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    collab::export_share(&conn, project_id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn export_share_file(state: State<'_, AppState>, project_id: i64) -> Result<docs::DocExport, String> {
+    let (content, project_name) = {
+        let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+        let content = collab::export_share(&conn, project_id)?;
+        let name = db::get_project(&conn, project_id)
+            .map_err(|e| e.to_string())?
+            .map(|p| p.name)
+            .unwrap_or_else(|| "project".into());
+        (content, name)
+    };
+    write_export_file(&project_name, "share", "json", &content)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn preview_merge(state: State<'_, AppState>, project_id: i64, content: String) -> Result<MergePlan, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    collab::preview_merge(&conn, project_id, &content)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn apply_merge(
+    state: State<'_, AppState>,
+    project_id: i64,
+    content: String,
+    strategy: String,
+) -> Result<MergeResult, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    collab::apply_merge(&conn, project_id, &content, &strategy)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn list_changelog(state: State<'_, AppState>, project_id: i64, limit: Option<i64>) -> Result<Vec<ChangeLogEntry>, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    db::list_changelog(&conn, project_id, limit.unwrap_or(100)).map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn clear_changelog(state: State<'_, AppState>, project_id: i64) -> Result<(), String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    db::clear_changelog(&conn, project_id).map_err(|e| e.to_string())
 }
 
 #[tauri::command(rename_all = "snake_case")]

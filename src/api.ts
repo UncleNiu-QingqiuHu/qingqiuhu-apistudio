@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AboutInfo,
   AgentConfig,
+  ChangeLogEntry,
   AgentMessage,
   AgentReply,
   ApiDoc,
@@ -12,11 +13,14 @@ import type {
   AppSettings,
   Environment,
   ExecuteOutcome,
+  ExportFile,
   Flow,
   FlowReport,
   Folder,
   HistoryItem,
   ImportSummary,
+  MergePlan,
+  MergeResult,
   MockRule,
   MockStatus,
   Project,
@@ -93,6 +97,22 @@ export const api = {
   importCollection: (project_id: number, format: string, content: string) =>
     invoke<ImportSummary>("import_collection", { project_id, format, content }),
   exportProject: (project_id: number, format: string) => invoke<string>("export_project", { project_id, format }),
+
+  // 接口文档
+  generateDocs: (project_id: number, format: string) => invoke<string>("generate_docs", { project_id, format }),
+  exportDocsFile: (project_id: number, format: string) =>
+    invoke<ExportFile>("export_docs_file", { project_id, format }),
+
+  // 协作（本地文件级）
+  exportShare: (project_id: number) => invoke<string>("export_share", { project_id }),
+  exportShareFile: (project_id: number) => invoke<ExportFile>("export_share_file", { project_id }),
+  previewMerge: (project_id: number, content: string) =>
+    invoke<MergePlan>("preview_merge", { project_id, content }),
+  applyMerge: (project_id: number, content: string, strategy: string) =>
+    invoke<MergeResult>("apply_merge", { project_id, content, strategy }),
+  listChangelog: (project_id: number, limit?: number) =>
+    invoke<ChangeLogEntry[]>("list_changelog", { project_id, limit }),
+  clearChangelog: (project_id: number) => invoke<void>("clear_changelog", { project_id }),
   generateCode: (spec: RequestSpec, vars: KV[], language: string) =>
     invoke<string>("generate_code", { spec, vars, language }),
   parseCurl: (command: string) => invoke<RequestSpec>("parse_curl", { command }),

@@ -19,6 +19,9 @@ ApiPost 是 Electron 壳：内置 Chromium + Node.js，长时间运行后渲染�
 |---|---|
 | 项目与接口树 | 多项目、无限级目录、接口树拖不动的稳定排序；新建 / 重命名 / 删除，删除有二次确认 |
 | 内置示例接口 | 首次启动（新建数据库）时在「默认项目 → 示例接口」下自动写入 6 个示例接口（用户列表、用户详情、创建用户、更新用户、删除用户、当前登录用户）与 6 条同名 Mock 规则，默认环境附带 `baseUrl=http://127.0.0.1:3658` 与 `token=demo-token` 两个变量；示例全部指向内置 Mock 服务，启动 Mock 后无需外网即可直接发送并验证断言，用户删除后重启不会再次写入；在设置里修改 Mock 端口时，环境变量与全局变量中指向 `http://127.0.0.1:<旧端口>` 或 `http://localhost:<旧端口>` 的地址会自动改到新端口 |
+| 接口文档 | 「文档」视图按项目生成 Markdown、OpenAPI 3.0 JSON 与自包含静态 HTML 三种格式：Markdown 含目录、接口分组、参数表、请求体、认证、断言与脚本；OpenAPI 3 含 `paths` / `parameters` / `requestBody` / `securitySchemes` / `responses` 与 `x-assertions` 等扩展；HTML 为单文件内联样式，可直接发给同事打开；支持复制全文与导出文件（写入数据目录 `exports/`，可在文件夹中显示或打开导出目录）；认证头等敏感值自动脱敏，模板变量（如 `{{token}}`）原样保留 |
+| 团队协作（本地文件级） | 「协作」视图不依赖服务端：导出带元信息（导出人、时间、应用版本、FNV-1a 校验和）的分享包（含项目、目录、接口、Mock 规则、测试用例 / 用例集、流程与激活或用例引用的环境），可复制或保存为文件；导入合并先预览新增 / 冲突 / 相同项与校验和，校验和不匹配直接拒绝，冲突策略可选跳过保留本地、用分享包覆盖本地、两者都保留（分享包项加「(导入)」后缀），合并自动重映射接口 / 环境 / 用例引用并记录一条合并日志；变更记录自动记录本机对接口、目录、环境、Mock 规则、测试用例 / 用例集、流程的增删改与合并，操作人取系统用户名（可用 `APISTUDIO_ACTOR` 指定） |
+| 侧栏与布局 | 左侧接口树侧栏支持收起 / 展开（顶栏折叠按钮，状态写入 `localStorage` 持久化），右侧 AI 面板默认收起并可拖动调宽，两栏收起后主区自动让出空间 |
 | 请求编辑 | 多标签页；7 种方法；URL、Params、Headers、Cookies（逐行启停 + 描述）、Auth（none / Bearer / Basic / API Key / OAuth2）、9 种 Body（none / json / xml / text / html / form-data / urlencoded / GraphQL / binary）、预执行脚本、后执行脚本、断言 |
 | 变量系统 | 优先级：全局变量 < 环境变量 < 运行时变量；`{{key}}` 支持 URL、Params、Headers、Cookies、Auth、Body、脚本；内置 `{{$timestamp}}`、`{{$isoTimestamp}}`、`{{$randomInt}}`、`{{$uuid}}`、`{{$randomString}}` |
 | 脚本与断言 | 兼容 Postman / ApiPost 风格的 `pm.*`（`pm.variables / environment / globals`、`pm.request.*`、`pm.response.*`、`pm.test`、`pm.expect` 链式断言、`console.log`）；声明式断言支持状态码、耗时、响应体、JSONPath、响应头 |

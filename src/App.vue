@@ -13,6 +13,8 @@ import ExportDialog from "./dialogs/ExportDialog.vue";
 import ImportDialog from "./dialogs/ImportDialog.vue";
 import AiPanel from "./components/AiPanel.vue";
 import AboutView from "./views/AboutView.vue";
+import CollabView from "./views/CollabView.vue";
+import DocsView from "./views/DocsView.vue";
 import EnvironmentsView from "./views/EnvironmentsView.vue";
 import FlowsView from "./views/FlowsView.vue";
 import HistoryView from "./views/HistoryView.vue";
@@ -25,6 +27,9 @@ const store = useAppStore();
 const importOpen = ref(false);
 const exportOpen = ref(false);
 const booted = ref(false);
+// 左侧接口树侧栏可收起 / 展开，状态写入 localStorage 持久化
+const SIDEBAR_KEY = "apistudio.sidebarOpen";
+const sidebarOpen = ref(readSidebarOpen());
 // 右侧 AI Agent 面板默认收起，点右侧竖条或标题栏按钮展开
 const aiOpen = ref(false);
 const aiWidth = ref(readAiWidth());
@@ -36,6 +41,8 @@ let unlistenClose: UnlistenFn | null = null;
 
 const NAV: { key: ViewKey; labelKey: Parameters<typeof t>[0]; icon: string }[] = [
   { key: "workbench", labelKey: "nav.workbench", icon: "⚡" },
+  { key: "docs", labelKey: "nav.docs", icon: "▤" },
+  { key: "collab", labelKey: "nav.collab", icon: "⇄" },
   { key: "tests", labelKey: "nav.tests", icon: "✓" },
   { key: "flows", labelKey: "nav.flows", icon: "⇉" },
   { key: "mock", labelKey: "nav.mock", icon: "◍" },
@@ -56,6 +63,23 @@ const RAIL_SIDEBAR_WIDTH = 92 + 304;
 function clampAiWidth(value: number): number {
   const viewportMax = Math.max(AI_WIDTH_MIN, window.innerWidth - RAIL_SIDEBAR_WIDTH - AI_MAIN_MIN);
   return Math.min(Math.min(AI_WIDTH_MAX, viewportMax), Math.max(AI_WIDTH_MIN, Math.round(value)));
+}
+
+function readSidebarOpen(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function toggleSidebar() {
+  sidebarOpen.value = !sidebarOpen.value;
+  try {
+    localStorage.setItem(SIDEBAR_KEY, sidebarOpen.value ? "1" : "0");
+  } catch {
+    /* 存储不可用只影响下次是否记住收起状态 */
+  }
 }
 
 function readAiWidth(): number {
@@ -238,6 +262,16 @@ function quickStart() {
   <div class="shell">
     <header class="topbar">
       <div class="brand">
+        <button
+          class="btn sm icon-toggle side-toggle"
+          type="button"
+          :title="sidebarOpen ? t('top.collapseSide') : t('top.expandSide')"
+          :aria-label="sidebarOpen ? t('top.collapseSide') : t('top.expandSide')"
+          :aria-expanded="sidebarOpen"
+          @click="toggleSidebar"
+        >
+          <span>{{ sidebarOpen ? "«" : "»" }}</span>
+        </button>
         <img class="logo" src="/logo.svg" alt="青丘湖 API Studio" />
         <span class="brand-name">青丘湖 API Studio</span>
         <span class="pill info">v{{ version }}</span>
@@ -302,7 +336,7 @@ function quickStart() {
         </button>
       </nav>
 
-      <aside class="sidebar">
+      <aside class="sidebar" :class="{ collapsed: !sidebarOpen }" :aria-hidden="!sidebarOpen">
         <div class="side-head">
           <span class="ellipsis side-title" :title="store.activeProject?.name ?? t('side.noProject')">
             {{ store.activeProject?.name ?? t("side.noProject") }}
@@ -366,6 +400,8 @@ function quickStart() {
             </div>
           </div>
         </template>
+        <DocsView v-else-if="store.currentView === 'docs'" />
+        <CollabView v-else-if="store.currentView === 'collab'" />
         <TestsView v-else-if="store.currentView === 'tests'" />
         <FlowsView v-else-if="store.currentView === 'flows'" />
         <MockView v-else-if="store.currentView === 'mock'" />
@@ -667,8 +703,8 @@ function quickStart() {
   border-right: 1px solid var(--rail-border);
   display: flex;
   flex-direction: column;
-  padding: 10px 6px;
-  gap: 4px;
+  padding: 8px 6px;
+  gap: 2px;
   overflow-y: auto;
   transition: background 0.15s, border-color 0.15s;
 }
@@ -676,8 +712,8 @@ function quickStart() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 10px 0 9px;
+  gap: 3px;
+  padding: 7px 0 6px;
   border: none;
   border-radius: 8px;
   background: transparent;
@@ -709,7 +745,18 @@ function quickStart() {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  transition: background 0.15s, border-color 0.15s;
+  overflow: hidden;
+  transition: width 0.18s ease, background 0.15s, border-color 0.15s;
+}
+.sidebar > * {
+  min-width: 304px;
+}
+.sidebar.collapsed {
+  width: 0;
+  border-right-width: 0;
+}
+.side-toggle {
+  margin-right: 2px;
 }
 .side-head {
   display: flex;

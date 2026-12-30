@@ -362,6 +362,8 @@ export interface RequestTabState {
 
 export type ViewKey =
   | "workbench"
+  | "docs"
+  | "collab"
   | "tests"
   | "flows"
   | "mock"
@@ -370,6 +372,52 @@ export type ViewKey =
   | "settings"
   | "about"
   | "license";
+
+// ------------------------- 文档导出 / 协作 -------------------------
+
+export interface ExportFile {
+  path: string;
+  dir: string;
+  file_name: string;
+}
+
+export interface ChangeLogEntry {
+  id: number;
+  project_id: number;
+  actor: string;
+  action: string;
+  target_type: string;
+  target_name: string;
+  detail: string;
+  created_at: string;
+}
+
+export interface MergeItem {
+  kind: string;
+  name: string;
+  detail: string;
+  status: string;
+}
+
+export interface MergePlan {
+  format: string;
+  project_name: string;
+  exported_at: string;
+  exported_by: string;
+  checksum_ok: boolean;
+  items: MergeItem[];
+  new_count: number;
+  conflict_count: number;
+  same_count: number;
+}
+
+export interface MergeResult {
+  added: number;
+  updated: number;
+  skipped: number;
+  renamed: number;
+  items: MergeItem[];
+}
 
 // ------------------------- 关于 / 许可 / 在线更新 -------------------------
 

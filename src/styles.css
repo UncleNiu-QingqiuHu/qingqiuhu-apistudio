@@ -1090,3 +1090,178 @@ code {
   color: var(--text-2);
   cursor: pointer;
 }
+
+/* ---------- 接口文档 / 协作 ---------- */
+.seg-tabs {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--panel);
+}
+.seg-tabs button {
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  padding: 6px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.seg-tabs button + button {
+  border-left: 1px solid var(--border-strong);
+}
+.seg-tabs button.on {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+.docs-empty {
+  flex: 1;
+}
+.docs-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.docs-pre {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+  padding: 16px 18px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+  background: var(--code-bg);
+}
+.docs-frame {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}
+.docs-exported {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 7px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: 13px;
+}
+.docs-exported .ellipsis {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.collab-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 4px;
+  padding-bottom: 6px;
+}
+.collab-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.collab-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.collab-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+  font-size: 14px;
+}
+.collab-card-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.collab-card-body .textarea {
+  width: 100%;
+  resize: vertical;
+}
+.collab-card-body .textarea.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.collab-plan-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.collab-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.collab-items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px;
+  background: var(--bg);
+}
+.collab-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  font-size: 13px;
+  min-width: 0;
+}
+.collab-item:hover {
+  background: var(--row-hover);
+}
+.collab-item-name {
+  min-width: 120px;
+  flex: 1;
+}
+.collab-item-detail {
+  max-width: 46%;
+}
+.collab-strategies {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.collab-log {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.collab-log .tbl th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}

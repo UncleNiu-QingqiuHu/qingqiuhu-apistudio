@@ -7,6 +7,7 @@
 import type {
   AboutInfo,
   AgentMessage,
+  ChangeLogEntry,
   AgentReply,
   AgentToolTrace,
   ApiDoc,
@@ -485,6 +486,11 @@ let state: MockState = { ...seed(), history: [] as HistoryItem[] };
 let handlers = new Map<string, (event: { event: string; id: number; payload: unknown }) => void>();
 let updateConfig: UpdateConfig = { auto_check: true, auto_download: true };
 let closeAction: CloseAction = "ask";
+let mockChangelog: ChangeLogEntry[] = [
+  { id: 3, project_id: 1, actor: "mock-user", action: "create", target_type: "api", target_name: "创建用户", detail: "POST {{baseUrl}}/api/users", created_at: "2026-12-30 23:05:12" },
+  { id: 2, project_id: 1, actor: "mock-user", action: "update", target_type: "api", target_name: "获取用户信息", detail: "GET {{baseUrl}}/api/users/1", created_at: "2026-12-30 22:58:40" },
+  { id: 1, project_id: 1, actor: "mock-user", action: "create", target_type: "folder", target_name: "用户中心", detail: "目录", created_at: "2026-12-30 22:50:03" },
+];
 const mockUpdateStatus = (): UpdateStatus => ({
   phase: "up_to_date",
   current_version: "0.5.0-dev",
@@ -942,6 +948,111 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       return closeAction;
     case "close_decision":
       if (args.remember) closeAction = args.action as CloseAction;
+      return null;
+
+    // ---- 接口文档
+    case "generate_docs": {
+      const fmt = String(args.format ?? "markdown");
+      const project = state.projects.find((p) => p.id === state.settings.last_project_id) ?? state.projects[0];
+      const name = project?.name ?? "示例项目";
+      const apis = state.apis;
+      if (fmt === "openapi") {
+        const paths: Record<string, Record<string, unknown>> = {};
+        for (const a of apis) {
+          const path = a.url.replace(/^\{\{[^}]+\}\}/, "").replace(/^https?:\/\/[^/]+/, "") || "/";
+          const method = (a.method || "GET").toLowerCase();
+          paths[path] = { ...(paths[path] ?? {}), [method]: { summary: a.name, responses: { "200": { description: "预期响应" } } } };
+        }
+        return JSON.stringify({ openapi: "3.0.3", info: { title: name, version: "1.0.0" }, paths }, null, 2);
+      }
+      if (fmt === "html") {
+        const rows = apis
+          .map((a) => `<section class="api"><span class="method m-${a.method}">${a.method}</span><b>${a.name}</b><code class="api-url">${a.method} ${a.url}</code></section>`)
+          .join("");
+        return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><title>${name} · API 文档</title><style>body{font-family:sans-serif;padding:24px;background:#f6f8fb;color:#1f2937}.api{background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px 18px;margin-bottom:12px}.method{display:inline-block;padding:2px 8px;border-radius:6px;color:#fff;background:#2563eb;font-size:12px;margin-right:8px}.api-url{display:block;margin-top:8px;background:#f3f4f6;border-radius:6px;padding:6px 10px;font-size:13px}</style></head><body><h1>${name}</h1><p>生成工具：青丘湖 API Studio v0.5.0-dev</p>${rows}</body></html>`;
+      }
+      const lines = [`# ${name}`, "", `- 接口数量：${apis.length} 个`, ""];
+      for (const a of apis) {
+        lines.push(`## ${a.method} ${a.name}`, "", `\`${a.method} ${a.url}\``, "");
+        if (a.description) lines.push(a.description, "");
+        const query = (a.query ?? []).filter((q) => q.enabled && q.key);
+        if (query.length) {
+          lines.push("| 位置 | 名称 | 示例值 | 说明 |", "|---|---|---|---|");
+          for (const q of query) lines.push(`| Query | \`${q.key}\` | \`${q.value}\` | ${q.description || "—"} |`);
+          lines.push("");
+        }
+      }
+      return lines.join("\n");
+    }
+    case "export_docs_file":
+    case "export_share_file": {
+      const slug = cmd === "export_docs_file" ? String(args.format ?? "markdown") : "share";
+      const ext = slug === "openapi" ? "openapi.json" : slug === "markdown" ? "md" : slug === "share" ? "json" : "html";
+      const dir = "C:\\Apps\\qingqiuhu-apistudio\\exports";
+      const fileName = `示例项目-${slug}-20261230-231500.${ext}`;
+      return { path: `${dir}\\${fileName}`, dir, file_name: fileName };
+    }
+
+    // ---- 协作
+    case "export_share": {
+      const body = {
+        format: "qingqiuhu-apistudio-share",
+        version: 1,
+        exported_at: new Date().toISOString().replace("T", " ").slice(0, 19),
+        exported_by: "mock-user",
+        app_version: "0.5.0-dev",
+        project: { name: state.projects[0]?.name ?? "示例项目", description: state.projects[0]?.description ?? "" },
+        folders: state.folders,
+        apis: state.apis,
+        environments: state.environments,
+        mock_rules: state.mockRules,
+        test_cases: state.cases,
+        test_suites: state.suites,
+        flows: state.flows,
+        changelog: mockChangelog,
+      };
+      return JSON.stringify({ ...body, checksum: "fnv1a:mock" }, null, 2);
+    }
+    case "preview_merge":
+      return {
+        format: "qingqiuhu-apistudio-share",
+        project_name: "示例项目",
+        exported_at: "2026-12-30 23:10:00",
+        exported_by: "mock-user",
+        checksum_ok: true,
+        items: [
+          { kind: "folder", name: "用户中心", detail: "目录", status: "same" },
+          { kind: "api", name: "获取用户信息", detail: "GET {{baseUrl}}/api/users/1", status: "conflict" },
+          { kind: "api", name: "创建用户", detail: "POST {{baseUrl}}/api/users", status: "new" },
+          { kind: "environment", name: "开发环境", detail: "2 个变量", status: "new" },
+          { kind: "mock_rule", name: "用户列表", detail: "GET /api/users", status: "new" },
+        ],
+        new_count: 3,
+        conflict_count: 1,
+        same_count: 1,
+      };
+    case "apply_merge": {
+      const strategy = String(args.strategy ?? "skip");
+      return {
+        added: 3,
+        updated: strategy === "overwrite" ? 1 : 0,
+        skipped: strategy === "skip" ? 1 : 0,
+        renamed: strategy === "rename" ? 1 : 0,
+        items: [
+          { kind: "api", name: "创建用户", detail: "POST {{baseUrl}}/api/users", status: "added" },
+          {
+            kind: "api",
+            name: strategy === "rename" ? "获取用户信息 (导入)" : "获取用户信息",
+            detail: "GET {{baseUrl}}/api/users/1",
+            status: strategy === "overwrite" ? "updated" : strategy === "rename" ? "renamed" : "skipped",
+          },
+        ],
+      };
+    }
+    case "list_changelog":
+      return [...mockChangelog];
+    case "clear_changelog":
+      mockChangelog = [];
       return null;
 
     default:
