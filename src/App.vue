@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { api } from "./api";
 import { t, toggleLocale, locale } from "./i18n";
 import { errText, useAppStore } from "./stores/app";
 import { theme, toggleTheme } from "./theme";
+import { downloadPercent, initUpdater, updateStatus } from "./updater";
 import type { ApiDoc, ViewKey } from "./types";
 import FolderNode from "./components/FolderNode.vue";
 import RequestTab from "./components/RequestTab.vue";
 import ExportDialog from "./dialogs/ExportDialog.vue";
 import ImportDialog from "./dialogs/ImportDialog.vue";
-import AgentView from "./views/AgentView.vue";
+import AiPanel from "./components/AiPanel.vue";
+import AboutView from "./views/AboutView.vue";
 import EnvironmentsView from "./views/EnvironmentsView.vue";
 import FlowsView from "./views/FlowsView.vue";
 import HistoryView from "./views/HistoryView.vue";
+import LicenseView from "./views/LicenseView.vue";
 import MockView from "./views/MockView.vue";
 import SettingsView from "./views/SettingsView.vue";
 import TestsView from "./views/TestsView.vue";
@@ -20,6 +25,14 @@ const store = useAppStore();
 const importOpen = ref(false);
 const exportOpen = ref(false);
 const booted = ref(false);
+// 右侧 AI Agent 面板默认收起，点右侧竖条或标题栏按钮展开
+const aiOpen = ref(false);
+const aiWidth = ref(readAiWidth());
+const aiDragging = ref(false);
+// 关闭窗口询问弹窗：由 Rust 侧拦截关闭请求后推送 app:close-requested 触发
+const closeDialog = ref(false);
+const closeRemember = ref(true);
+let unlistenClose: UnlistenFn | null = null;
 
 const NAV: { key: ViewKey; labelKey: Parameters<typeof t>[0]; icon: string }[] = [
   { key: "workbench", labelKey: "nav.workbench", icon: "⚡" },
@@ -27,10 +40,33 @@ const NAV: { key: ViewKey; labelKey: Parameters<typeof t>[0]; icon: string }[] =
   { key: "flows", labelKey: "nav.flows", icon: "⇉" },
   { key: "mock", labelKey: "nav.mock", icon: "◍" },
   { key: "history", labelKey: "nav.history", icon: "◷" },
-  { key: "agent", labelKey: "nav.agent", icon: "✦" },
   { key: "environments", labelKey: "nav.environments", icon: "⚙" },
   { key: "settings", labelKey: "nav.settings", icon: "☰" },
+  { key: "about", labelKey: "nav.about", icon: "ⓘ" },
+  { key: "license", labelKey: "nav.license", icon: "§" },
 ];
+
+const AI_WIDTH_KEY = "apistudio.aiWidth";
+const AI_WIDTH_DEFAULT = 420;
+const AI_WIDTH_MIN = 320;
+const AI_WIDTH_MAX = 680;
+const AI_MAIN_MIN = 420;
+const RAIL_SIDEBAR_WIDTH = 92 + 304;
+
+function clampAiWidth(value: number): number {
+  const viewportMax = Math.max(AI_WIDTH_MIN, window.innerWidth - RAIL_SIDEBAR_WIDTH - AI_MAIN_MIN);
+  return Math.min(Math.min(AI_WIDTH_MAX, viewportMax), Math.max(AI_WIDTH_MIN, Math.round(value)));
+}
+
+function readAiWidth(): number {
+  try {
+    const raw = localStorage.getItem(AI_WIDTH_KEY);
+    const n = raw ? Number(raw) : NaN;
+    return Number.isFinite(n) ? clampAiWidth(n) : AI_WIDTH_DEFAULT;
+  } catch {
+    return AI_WIDTH_DEFAULT;
+  }
+}
 
 const rootFolders = computed(() => store.folders.filter((f) => f.parent_id === 0));
 const rootApis = computed(() => store.apis.filter((a) => a.folder_id === 0));
@@ -38,11 +74,87 @@ const version = computed(() => store.appInfo?.version ?? "0.0.0");
 const themeTitle = computed(() =>
   t("top.toggleThemeTitle", { theme: theme.value === "dark" ? t("top.themeDark") : t("top.themeLight") }),
 );
+const updateNotice = computed(() => {
+  const st = updateStatus.value;
+  if (st.phase === "available" && st.version) return t("update.pillAvailable", { version: st.version });
+  if (st.phase === "downloading") {
+    const pct = downloadPercent(st);
+    return pct !== null ? t("update.pillDownloading", { percent: pct }) : t("update.pillDownloadingUnknown");
+  }
+  if (st.phase === "ready" && st.version) return t("update.pillReady", { version: st.version });
+  if (st.phase === "installing") return t("update.pillInstalling");
+  return "";
+});
+const aiBusy = computed(() => updateStatus.value.phase === "downloading" || updateStatus.value.phase === "installing");
 
 onMounted(async () => {
+  initUpdater();
+  try {
+    unlistenClose = await listen("app:close-requested", () => {
+      closeRemember.value = true;
+      closeDialog.value = true;
+    });
+  } catch {
+    /* 非 Tauri 环境没有关闭事件通道 */
+  }
   await store.bootstrap();
   booted.value = true;
 });
+
+onUnmounted(() => {
+  unlistenClose?.();
+});
+
+async function chooseClose(action: "tray" | "exit") {
+  try {
+    await api.closeDecision(action, closeRemember.value);
+    closeDialog.value = false;
+  } catch (err) {
+    store.notify(errText(err), "err");
+  }
+}
+
+function toggleAi() {
+  if (!aiOpen.value) aiWidth.value = clampAiWidth(aiWidth.value);
+  aiOpen.value = !aiOpen.value;
+}
+
+/** 拖动分隔条调整右栏宽度：向左拖变宽，松手后写入本地存储。 */
+function startAiResize(e: PointerEvent) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const startX = e.clientX;
+  const startW = aiWidth.value;
+  aiDragging.value = true;
+  document.body.classList.add("col-resizing");
+  const onMove = (ev: PointerEvent) => {
+    aiWidth.value = clampAiWidth(startW + (startX - ev.clientX));
+  };
+  const onUp = () => {
+    aiDragging.value = false;
+    document.body.classList.remove("col-resizing");
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onUp);
+    try {
+      localStorage.setItem(AI_WIDTH_KEY, String(aiWidth.value));
+    } catch {
+      /* 存储不可用只影响下次是否记住宽度 */
+    }
+  };
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onUp);
+}
+
+function resetAiWidth() {
+  aiWidth.value = clampAiWidth(AI_WIDTH_DEFAULT);
+  try {
+    localStorage.setItem(AI_WIDTH_KEY, String(aiWidth.value));
+  } catch {
+    /* 同上 */
+  }
+}
 
 function switchView(key: ViewKey) {
   store.goto(key);
@@ -153,6 +265,19 @@ function quickStart() {
         </div>
       </div>
       <div class="row top-end">
+        <button
+          v-if="updateNotice"
+          class="upd-pill"
+          :class="updateStatus.phase"
+          type="button"
+          :title="t('update.pillTitle')"
+          :aria-label="updateNotice"
+          @click="switchView('about')"
+        >
+          <span v-if="aiBusy" class="upd-pill-spin"></span>
+          <span v-else class="upd-pill-dot" aria-hidden="true"></span>
+          <span class="upd-pill-text">{{ updateNotice }}</span>
+        </button>
         <button class="btn sm icon-toggle" :title="themeTitle" :aria-label="themeTitle" @click="toggleTheme">
           <span>{{ theme === "dark" ? "☀" : "☾" }}</span>
         </button>
@@ -245,10 +370,26 @@ function quickStart() {
         <FlowsView v-else-if="store.currentView === 'flows'" />
         <MockView v-else-if="store.currentView === 'mock'" />
         <HistoryView v-else-if="store.currentView === 'history'" />
-        <AgentView v-else-if="store.currentView === 'agent'" />
         <EnvironmentsView v-else-if="store.currentView === 'environments'" />
+        <AboutView v-else-if="store.currentView === 'about'" />
+        <LicenseView v-else-if="store.currentView === 'license'" />
         <SettingsView v-else />
       </main>
+
+      <div class="ai-wrap" :class="{ open: aiOpen }" :style="{ '--ai-w': `${aiWidth}px` }">
+        <div
+          v-if="aiOpen"
+          class="ai-resizer"
+          :class="{ dragging: aiDragging }"
+          role="separator"
+          aria-orientation="vertical"
+          :aria-label="t('ai.resizeTitle')"
+          :title="t('ai.resizeTitle')"
+          @pointerdown="startAiResize"
+          @dblclick="resetAiWidth"
+        ></div>
+        <AiPanel :collapsed="!aiOpen" @toggle="toggleAi" />
+      </div>
     </div>
 
     <ImportDialog v-model:open="importOpen" @imported="onImported" />
@@ -283,6 +424,25 @@ function quickStart() {
           >
             {{ store.dialog.kind === "confirm" ? t("common.confirm") : t("common.ok") }}
           </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="closeDialog" class="modal-mask" @click.self="closeDialog = false">
+      <div class="modal" style="width: 480px">
+        <div class="modal-head">{{ t("close.title") }}</div>
+        <div class="modal-body">
+          <p style="margin: 0; line-height: 1.7">{{ t("close.message") }}</p>
+          <label class="check-row">
+            <input v-model="closeRemember" type="checkbox" />
+            <span>{{ t("close.remember") }}</span>
+          </label>
+          <p class="hint">{{ t("close.hint") }}</p>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" @click="closeDialog = false">{{ t("common.cancel") }}</button>
+          <button class="btn danger" @click="chooseClose('exit')">{{ t("close.exit") }}</button>
+          <button class="btn primary" @click="chooseClose('tray')">{{ t("close.tray") }}</button>
         </div>
       </div>
     </div>
@@ -389,6 +549,116 @@ function quickStart() {
   flex: 1;
   min-height: 0;
   display: flex;
+}
+.ai-wrap {
+  position: relative;
+  width: 46px;
+  flex: none;
+  min-height: 0;
+}
+.ai-wrap.open {
+  width: var(--ai-w, 420px);
+}
+.ai-wrap :deep(.ai-panel) {
+  width: 100%;
+}
+.ai-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  z-index: 40;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.ai-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.15s;
+}
+.ai-resizer:hover::after,
+.ai-resizer.dragging::after {
+  background: var(--primary);
+}
+:global(body.col-resizing) {
+  cursor: col-resize;
+  user-select: none;
+}
+.upd-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  max-width: 220px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 99px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+}
+.upd-pill:hover {
+  border-color: var(--warn);
+}
+.upd-pill.ready {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.upd-pill.ready:hover {
+  border-color: var(--ok);
+}
+.upd-pill.downloading,
+.upd-pill.installing {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.upd-pill.downloading:hover,
+.upd-pill.installing:hover {
+  border-color: var(--primary);
+}
+.upd-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.upd-pill-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: upd-pulse 1.6s ease-in-out infinite;
+}
+@keyframes upd-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.upd-pill-spin {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--spinner-track);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: upd-pill-spin 0.8s linear infinite;
+}
+@keyframes upd-pill-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .rail {
   width: 92px;

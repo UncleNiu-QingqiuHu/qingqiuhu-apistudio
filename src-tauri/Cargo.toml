@@ -1,6 +1,6 @@
 [package]
 name = "qingqiuhu-apistudio"
-version = "0.4.0"
+version = "0.6.0"
 description = "青丘湖 API Studio —— 基于 Rust + Tauri 2 的 API 调试与协作工作台，内置 API Agent 与 MCP（stdio）"
 authors = ["bobcheung <bob@qingqiuhu.com>"]
 edition = "2024"
@@ -23,8 +23,10 @@ path = "src/bin/apistudio_mcp.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
+url = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "io-std", "net"] }

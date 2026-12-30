@@ -1,5 +1,6 @@
 //! 青丘湖 API Studio（Rust + Tauri 2 后端库入口）。
 
+pub mod about;
 pub mod agent;
 pub mod assert;
 pub mod commands;
@@ -13,6 +14,8 @@ pub mod runner;
 pub mod runtime;
 pub mod script;
 pub mod tools;
+pub mod tray;
+pub mod updater;
 pub mod variables;
 
 use std::sync::Arc;
@@ -29,16 +32,33 @@ pub struct AppState {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db_path = dir.join(runtime::DB_FILE_NAME);
             let core = Core::open(&db_path).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             app.manage(AppState { core });
+            app.manage(updater::UpdateState::new());
+            updater::spawn(app.handle().clone());
+            app.manage(tray::TrayState::new());
+            tray::setup(app.handle())?;
             Ok(())
         })
+        .on_window_event(|window, event| tray::on_window_event(window, event))
         .invoke_handler(tauri::generate_handler![
             commands::get_app_info,
+            about::about_info,
+            about::license_text,
+            updater::update_status,
+            updater::update_config_get,
+            updater::update_config_set,
+            updater::update_check,
+            updater::update_download,
+            updater::update_install,
+            tray::close_action_get,
+            tray::close_action_set,
+            tray::close_decision,
             commands::get_settings,
             commands::save_settings,
             commands::test_agent_connection,

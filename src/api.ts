@@ -2,10 +2,12 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AboutInfo,
   AgentConfig,
   AgentMessage,
   AgentReply,
   ApiDoc,
+  CloseAction,
   AppInfo,
   AppSettings,
   Environment,
@@ -23,6 +25,8 @@ import type {
   TestCase,
   TestCaseResult,
   TestSuite,
+  UpdateConfig,
+  UpdateStatus,
   KV,
 } from "./types";
 
@@ -95,4 +99,21 @@ export const api = {
 
   // API Agent
   agentChat: (messages: AgentMessage[]) => invoke<AgentReply>("agent_chat", { messages }),
+
+  // 关于 / 许可
+  aboutInfo: () => invoke<AboutInfo>("about_info"),
+  licenseText: () => invoke<string>("license_text"),
+
+  // 在线更新
+  updateStatus: () => invoke<UpdateStatus>("update_status"),
+  updateConfigGet: () => invoke<UpdateConfig>("update_config_get"),
+  updateConfigSet: (config: UpdateConfig) => invoke<UpdateConfig>("update_config_set", { config }),
+  updateCheck: () => invoke<UpdateStatus>("update_check"),
+  updateDownload: () => invoke<UpdateStatus>("update_download"),
+  updateInstall: () => invoke<void>("update_install"),
+
+  // 窗口关闭行为与系统托盘
+  closeActionGet: () => invoke<CloseAction>("close_action_get"),
+  closeActionSet: (action: CloseAction) => invoke<CloseAction>("close_action_set", { action }),
+  closeDecision: (action: CloseAction, remember: boolean) => invoke<void>("close_decision", { action, remember }),
 };

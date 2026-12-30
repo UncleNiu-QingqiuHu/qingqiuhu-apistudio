@@ -4,7 +4,7 @@ import { api } from "../api";
 import { locale, setLocale, t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
 import { setTheme, theme } from "../theme";
-import type { AgentConfig, AppSettings } from "../types";
+import type { AgentConfig, AppSettings, CloseAction } from "../types";
 import { copyText, deepClone } from "../utils";
 
 const store = useAppStore();
@@ -13,12 +13,19 @@ const saving = ref(false);
 const testing = ref(false);
 const testResult = ref("");
 const testOk = ref(false);
+const closeAction = ref<CloseAction>("ask");
+const closeSaving = ref(false);
 
 function syncDraft() {
   draft.value = deepClone(store.settings);
 }
 
 onMounted(async () => {
+  try {
+    closeAction.value = await api.closeActionGet();
+  } catch {
+    /* 读取失败时保持默认「每次询问」 */
+  }
   if (!store.appInfo) {
     try {
       store.appInfo = await api.getAppInfo();
@@ -66,6 +73,19 @@ async function save() {
     store.notify(errText(e), "err");
   } finally {
     saving.value = false;
+  }
+}
+
+async function setCloseAction(action: CloseAction) {
+  if (closeSaving.value || closeAction.value === action) return;
+  closeSaving.value = true;
+  try {
+    closeAction.value = await api.closeActionSet(action);
+    store.notify(t("settings.closeActionSaved"), "ok");
+  } catch (e) {
+    store.notify(errText(e), "err");
+  } finally {
+    closeSaving.value = false;
   }
 }
 
@@ -152,6 +172,21 @@ async function copy(text: string, label: string) {
               </div>
             </div>
             <p class="hint">{{ t("settings.engineHint") }}</p>
+          </div>
+        </section>
+
+        <section class="panel card">
+          <div class="card-head">{{ t("settings.windowTitle") }}</div>
+          <div class="card-body">
+            <div class="field">
+              <label>{{ t("settings.closeAction") }}</label>
+              <div class="seg-picker">
+                <button :class="{ on: closeAction === 'ask' }" :disabled="closeSaving" @click="setCloseAction('ask')">{{ t("settings.closeAsk") }}</button>
+                <button :class="{ on: closeAction === 'tray' }" :disabled="closeSaving" @click="setCloseAction('tray')">{{ t("settings.closeTray") }}</button>
+                <button :class="{ on: closeAction === 'exit' }" :disabled="closeSaving" @click="setCloseAction('exit')">{{ t("settings.closeExit") }}</button>
+              </div>
+            </div>
+            <p class="hint">{{ t("settings.closeHint") }}</p>
           </div>
         </section>
 

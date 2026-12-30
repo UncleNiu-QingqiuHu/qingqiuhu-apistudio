@@ -5,6 +5,7 @@
 // 逐页、逐个按钮验证界面行为。生产构建只以 index.html 为入口，不会打包本文件。
 
 import type {
+  AboutInfo,
   AgentMessage,
   AgentReply,
   AgentToolTrace,
@@ -12,6 +13,7 @@ import type {
   AppInfo,
   AppSettings,
   Assertion,
+  CloseAction,
   Environment,
   ExecuteOutcome,
   Flow,
@@ -30,6 +32,8 @@ import type {
   TestCaseResult,
   TestResult,
   TestSuite,
+  UpdateConfig,
+  UpdateStatus,
 } from "../types";
 
 type Args = Record<string, any>;
@@ -479,6 +483,20 @@ interface MockState {
 
 let state: MockState = { ...seed(), history: [] as HistoryItem[] };
 let handlers = new Map<string, (event: { event: string; id: number; payload: unknown }) => void>();
+let updateConfig: UpdateConfig = { auto_check: true, auto_download: true };
+let closeAction: CloseAction = "ask";
+const mockUpdateStatus = (): UpdateStatus => ({
+  phase: "up_to_date",
+  current_version: "0.5.0-dev",
+  version: null,
+  notes: null,
+  published_at: null,
+  downloaded: 0,
+  total: null,
+  last_check: new Date().toISOString(),
+  next_check: null,
+  error: null,
+});
 
 function resetState() {
   state = { ...seed(), history: [] as HistoryItem[] };
@@ -509,10 +527,14 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       if (key) handlers.set(key, callbackMap.get(args.handler as number) ?? (() => {}));
       return 1;
     }
-    case "plugin:event|unlisten":
-      // 应用里同一时刻只监听 agent:event，退订时直接清空即可
-      handlers.clear();
+    case "plugin:event|unlisten": {
+      // 同一事件可能有多个监听（agent:event、update-status），退订时只移除该事件的全部处理器
+      const prefix = `${String(args.event ?? "")}:`;
+      for (const key of [...handlers.keys()]) {
+        if (key.startsWith(prefix)) handlers.delete(key);
+      }
       return null;
+    }
 
     // ---- 信息与设置
     case "get_app_info": {
@@ -871,6 +893,54 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       };
       return reply;
     }
+    // ---- 关于 / 许可 / 在线更新
+    case "about_info": {
+      const info: AboutInfo = {
+        name: "青丘湖 API Studio",
+        name_en: "qingqiuhu-apistudio",
+        version: "0.5.0-dev",
+        platform_display: "Windows · x86_64",
+        author: "Mr. Z",
+        email: "bob@qingqiuhu.com",
+        qq: "40061980",
+        qq_group: "292621190",
+        website: "https://www.qingqiuhu.com",
+        repository: "https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio",
+        community: "https://www.pheks.com/community/",
+        copyright: "Copyright © 2025-2026 Mr. Z",
+        license: "MIT License",
+        data_root: "C:////Users////mock////AppData////Roaming////com.qingqiuhu.apistudio",
+        db_path: "C:////Users////mock////AppData////Roaming////com.qingqiuhu.apistudio////qingqiuhu-apistudio.db",
+      };
+      return info;
+    }
+    case "license_text":
+      return "MIT License\n\nCopyright (c) 2025-2026 Mr. Z\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, subject to the condition that the above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND.";
+    case "update_status":
+      return mockUpdateStatus();
+    case "update_config_get":
+      return { ...updateConfig };
+    case "update_config_set": {
+      updateConfig = { ...(args.config as UpdateConfig) };
+      return { ...updateConfig };
+    }
+    case "update_check":
+      return mockUpdateStatus();
+    case "update_download":
+      return mockUpdateStatus();
+    case "update_install":
+      return null;
+
+    // ---- 关闭行为与系统托盘
+    case "close_action_get":
+      return closeAction;
+    case "close_action_set":
+      closeAction = args.action as CloseAction;
+      return closeAction;
+    case "close_decision":
+      if (args.remember) closeAction = args.action as CloseAction;
+      return null;
+
     default:
       throw `未实现的 mock 命令：${cmd}`;
   }
@@ -882,7 +952,9 @@ const callbackMap = new Map<number, (event: { event: string; id: number; payload
 let callbackSeq = 1;
 
 export function installMockBackend(): void {
-  const w = window as unknown as { __TAURI_INTERNALS__?: Record<string, unknown> };
+  const w = window as unknown as { __TAURI_INTERNALS__?: Record<string, unknown>; isTauri?: boolean };
+  // @tauri-apps/api 的 isTauri() 读取 globalThis.isTauri，mock 模式下视为桌面环境，便于预览关于页与更新卡片
+  w.isTauri = true;
   w.__TAURI_INTERNALS__ = {
     invoke: (cmd: string, args: Args = {}) => handle(cmd, args ?? {}),
     transformCallback: (callback: (event: { event: string; id: number; payload: unknown }) => void) => {

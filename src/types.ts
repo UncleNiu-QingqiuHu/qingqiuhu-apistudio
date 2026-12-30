@@ -366,6 +366,57 @@ export type ViewKey =
   | "flows"
   | "mock"
   | "history"
-  | "agent"
   | "environments"
-  | "settings";
+  | "settings"
+  | "about"
+  | "license";
+
+// ------------------------- 关于 / 许可 / 在线更新 -------------------------
+
+export interface AboutInfo {
+  name: string;
+  name_en: string;
+  version: string;
+  platform_display: string;
+  author: string;
+  email: string;
+  qq: string;
+  qq_group: string;
+  website: string;
+  repository: string;
+  community: string;
+  copyright: string;
+  license: string;
+  data_root: string;
+  db_path: string;
+}
+
+export type UpdatePhase =
+  | "idle"
+  | "checking"
+  | "up_to_date"
+  | "available"
+  | "downloading"
+  | "ready"
+  | "installing"
+  | "error";
+
+export interface UpdateStatus {
+  phase: UpdatePhase;
+  current_version: string;
+  version: string | null;
+  notes: string | null;
+  published_at: string | null;
+  downloaded: number;
+  total: number | null;
+  last_check: string | null;
+  next_check: string | null;
+  error: string | null;
+}
+
+export interface UpdateConfig {
+  auto_check: boolean;
+  auto_download: boolean;
+}
+
+export type CloseAction = "ask" | "tray" | "exit";

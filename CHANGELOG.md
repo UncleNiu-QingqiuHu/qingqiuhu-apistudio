@@ -2,6 +2,32 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
+## [0.6.0] - 2026-12-30
+
+### 新增
+
+- 窗口关闭行为与系统托盘：点击窗口右上角关闭按钮时按偏好处理，偏好持久化在数据目录 `window.json`，支持三种取值——`ask`（每次询问，默认）、`tray`（最小化到系统托盘）、`exit`（直接退出）。
+- 选择「每次询问」时由 Rust 侧拦截关闭请求并向界面推送 `app:close-requested` 事件，前端弹出选择对话框，提供「最小化到系统托盘」「直接退出」「取消」三个按钮与「记住我的选择，下次不再询问」勾选项（默认勾选）；勾选并选择最小化后，后续每次点击关闭按钮都直接隐藏到托盘，不再询问。
+- 系统托盘常驻：左键点击托盘图标恢复并置前主窗口，右键菜单提供「显示主窗口」与「退出」；最小化到托盘后程序在后台继续运行，请求引擎、Mock 服务与定时检查更新不受影响。
+- 设置页新增「窗口与托盘」卡片，可随时在「每次询问 / 最小化到系统托盘 / 直接退出」之间切换关闭行为；新增命令 `close_action_get`、`close_action_set`、`close_decision`，`tauri` 依赖开启 `tray-icon` 特性。
+
+## [0.5.0] - 2026-12-30
+
+### 新增
+
+- AI Agent 迁移到右侧常驻面板并默认收起：左侧导航移除「AI Agent」入口，右侧以 46px 竖条展示展开按钮与竖排标题，展开后显示会话头部、模型信息、提示横幅、对话区与输入区；面板宽度默认 420px，可拖动左侧分隔条在 320–680px 之间调整（双击复位，宽度写入 `localStorage` 持久化），收起与展开之间保留当前对话、流式工具调用与输入草稿。
+- 左侧导航新增「关于」与「许可」页面：关于页展示 Logo、产品名、版本、平台与许可徽标，作者与联系方式（作者、邮箱、QQ、QQ 群、官网、社区、代码仓库，桌面端调用系统默认程序打开、浏览器预览模式复制链接），数据目录（数据根目录与数据库路径，支持一键打开文件夹），版权声明与许可说明；许可页展示编译期嵌入的 MIT 许可全文并支持一键复制。
+- 在线更新：接入官方 `tauri-plugin-updater`，新增 `src-tauri/src/updater.rs` 状态机（`idle` / `checking` / `up_to_date` / `available` / `downloading` / `ready` / `installing` / `error`），启动后延迟 8 秒执行首轮检查、此后每 6 小时复查，发现新版本默认后台下载并完成 minisign 验签，下载完成停在待安装由用户确认后安装重启；新增 `update_status`、`update_config_get`、`update_config_set`、`update_check`、`update_download`、`update_install` 六个命令，偏好写入数据目录 `update.json`（默认开启自动检查与自动下载），支持 `APISTUDIO_UPDATE_ENDPOINT` 覆盖清单地址。
+- 关于页新增「在线更新」卡片：展示当前阶段徽标、当前版本与最新版本、检查中 / 已是最新 / 发现新版本 / 下载进度 / 待安装 / 安装中 / 错误提示、更新说明与发布时间，提供检查更新、下载更新 / 重试下载、立即安装并重启按钮，以及自动检查更新与自动下载新版本开关；顶栏在发现新版本、下载中、待安装与安装中阶段显示提示胶囊，点击跳转「关于」页。
+- 发布支撑：新增 `scripts/make-update-manifest.ps1`（按安装包与 `.sig` 生成 `latest.json`，非 ASCII 文件名自动规范化为英文资产名），`src-tauri/tauri.conf.json` 开启 `bundle.createUpdaterArtifacts` 并写入 `plugins.updater` 公钥、清单地址、`requireSignedVersion` 与 Windows `passive` 安装模式，新增根目录 `LICENSE`（MIT）与 `.keys/` 忽略规则。
+- 新增中英文词条：AI 右栏、关于、许可与在线更新相关文案，中英键集保持一一对应。
+
+### 变更
+
+- 左侧导航调整为「接口调试 / 自动化测试 / 流程测试 / Mock 服务 / 历史记录 / 环境变量 / 设置 / 关于 / 许可」9 项，`ViewKey` 移除 `agent`、新增 `about` 与 `license`。
+- 关于页后端新增 `about_info` 与 `license_text` 两个命令，`about_info` 返回产品名、版本、平台、作者信息、版权声明、数据目录与数据库路径。
+- 开发期 Mock 后端补齐关于、许可与在线更新命令，并按事件名精确退订 `plugin:event|unlisten`，避免多个事件监听互相清空。
+
 ## [0.4.0] - 2026-12-30
 
 ### 新增

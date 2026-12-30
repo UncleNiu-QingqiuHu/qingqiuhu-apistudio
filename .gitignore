@@ -31,3 +31,6 @@ dist-ssr
 *.db
 *.db-wal
 *.db-shm
+
+# 更新签名私钥（仅本机与 CI Secret 保存，禁止入库）
+.keys/
