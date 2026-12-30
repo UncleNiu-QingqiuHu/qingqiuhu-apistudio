@@ -34,9 +34,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            let dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&dir)?;
-            let db_path = dir.join(runtime::DB_FILE_NAME);
+            // 数据目录优先落在软件同目录，不可写时回退用户数据目录，并在首次启动时搬运旧数据
+            let data = runtime::init_data_dir();
+            std::fs::create_dir_all(&data.root)?;
+            let db_path = runtime::default_db_path();
             let core = Core::open(&db_path).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             app.manage(AppState { core });
             app.manage(updater::UpdateState::new());

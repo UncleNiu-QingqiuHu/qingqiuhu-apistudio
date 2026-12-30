@@ -1,5 +1,7 @@
 # 青丘湖 API Studio（qingqiuhu-apistudio）
 
+**简体中文** | [English](README.en.md)
+
 基于 Rust + Tauri 2 + Vue 3 的本地 API 调试与协作工作台，按 ApiPost 的核心工作流 1:1 复刻（项目 / 目录 / 接口树、多标签请求编辑、环境变量、脚本与断言、自动化测试、流程测试、Mock、历史、导入导出与代码生成），并额外内置 **API Agent** 与 **MCP 服务（仅 stdio，不监听任何 HTTP 端口）**。
 
 ## 为什么自己写
@@ -16,6 +18,7 @@ ApiPost 是 Electron 壳：内置 Chromium + Node.js，长时间运行后渲染�
 | 模块 | 能力 |
 |---|---|
 | 项目与接口树 | 多项目、无限级目录、接口树拖不动的稳定排序；新建 / 重命名 / 删除，删除有二次确认 |
+| 内置示例接口 | 首次启动（新建数据库）时在「默认项目 → 示例接口」下自动写入 6 个示例接口（用户列表、用户详情、创建用户、更新用户、删除用户、当前登录用户）与 6 条同名 Mock 规则，默认环境附带 `baseUrl=http://127.0.0.1:3658` 与 `token=demo-token` 两个变量；示例全部指向内置 Mock 服务，启动 Mock 后无需外网即可直接发送并验证断言，用户删除后重启不会再次写入；在设置里修改 Mock 端口时，环境变量与全局变量中指向 `http://127.0.0.1:<旧端口>` 或 `http://localhost:<旧端口>` 的地址会自动改到新端口 |
 | 请求编辑 | 多标签页；7 种方法；URL、Params、Headers、Cookies（逐行启停 + 描述）、Auth（none / Bearer / Basic / API Key / OAuth2）、9 种 Body（none / json / xml / text / html / form-data / urlencoded / GraphQL / binary）、预执行脚本、后执行脚本、断言 |
 | 变量系统 | 优先级：全局变量 < 环境变量 < 运行时变量；`{{key}}` 支持 URL、Params、Headers、Cookies、Auth、Body、脚本；内置 `{{$timestamp}}`、`{{$isoTimestamp}}`、`{{$randomInt}}`、`{{$uuid}}`、`{{$randomString}}` |
 | 脚本与断言 | 兼容 Postman / ApiPost 风格的 `pm.*`（`pm.variables / environment / globals`、`pm.request.*`、`pm.response.*`、`pm.test`、`pm.expect` 链式断言、`console.log`）；声明式断言支持状态码、耗时、响应体、JSONPath、响应头 |
@@ -42,7 +45,7 @@ MCP 提供两种等价入口，任选其一：
 1. 主程序加 `--mcp` 参数：`qingqiuhu-apistudio.exe --mcp`
 2. 独立二进制：`apistudio-mcp.exe`
 
-两者与桌面端读写同一个 SQLite 文件（Windows 默认 `%APPDATA%\com.qingqiuhu.apistudio\qingqiuhu-apistudio.db`），也可用环境变量 `APISTUDIO_DB` 指向其它库文件。协议版本协商支持 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`。诊断日志只写 stderr，stdout 只输出 JSON-RPC 帧。
+两者与桌面端读写同一个 SQLite 文件（默认位于软件同目录的 `qingqiuhu-apistudio.db`，程序目录不可写时回退到用户数据目录），也可用环境变量 `APISTUDIO_DB` 指向其它库文件。协议版本协商支持 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`。诊断日志只写 stderr，stdout 只输出 JSON-RPC 帧。
 
 客户端配置示例（Claude Code / Cursor / Cline / Cherry Studio 等的 `mcpServers` 字段）：
 
@@ -72,6 +75,14 @@ MCP 提供两种等价入口，任选其一：
 应用内「设置 → MCP 服务」会按当前可执行文件路径生成可直接复制的配置 JSON。
 
 MCP 工具清单：`list_projects`、`create_project`、`list_tree`、`get_api`、`create_api`、`update_api`、`delete_api`、`send_request`、`list_environments`、`upsert_environment`、`run_test_suite`、`run_flow`、`list_history`、`search_apis`、`generate_code`、`import_openapi`、`parse_curl`、`mock_status`、`mock_start`、`mock_stop`。
+
+## 数据存储
+
+- 数据目录优先落在软件（可执行文件）同目录：主库 `qingqiuhu-apistudio.db`（SQLite，WAL 模式）与 `update.json`（在线更新偏好）、`window.json`（关闭行为偏好）放在一起，整个文件夹拷走即可迁移或备份；
+- 程序目录不可写（如安装到 Program Files、macOS `.app` 包内或只读挂载）时自动回退到系统用户数据目录，关于页「数据目录」会显示当前模式；
+- 首次以软件同目录模式启动时，如果软件目录还没有数据库而旧用户数据目录里有，会把数据库与两个偏好文件复制过来，原目录保留不删，并在关于页给出提示；
+- 可用环境变量 `APISTUDIO_DB` 指向其它数据库文件（测试与多实例使用），GUI 与 MCP 进程都遵循同一规则；
+- 删除项目 / 目录、删除接口 / 环境 / 用例、写入历史与裁剪、环境变量合并等跨语句写操作统一包在 `BEGIN IMMEDIATE` 事务里，任一步失败整体回滚；GUI 与 MCP 跨进程并发时遇到锁竞争按 25ms 起步指数退避重试最多 6 次，`busy_timeout` 为 15 秒。
 
 ## 在线更新
 

@@ -1,7 +1,13 @@
-//! 运行时核心：数据库、HTTP 引擎与 Mock 管理器，供 Tauri 命令、API Agent 与 MCP（stdio）共用。
+//! 运行时核心：数据目录解析、数据库、HTTP 引擎与 Mock 管理器，供 Tauri 命令、API Agent 与 MCP（stdio）共用。
+//!
+//! 数据落点规则（便携优先）：
+//! 1. 设置 `APISTUDIO_DB` 时以该路径为准（测试与多实例用）；
+//! 2. 否则优先写到可执行文件同级目录，软件文件夹整体拷走即可带走全部数据；
+//! 3. 程序目录不可写（例如安装到 Program Files、macOS `.app` 包内或只读挂载）时回退到系统用户数据目录；
+//! 4. 首次以软件目录模式启动时，若软件目录还没有数据库而旧用户数据目录里有，则把数据库与偏好文件复制过来，旧文件保留不删。
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use rusqlite::Connection;
 
@@ -13,25 +19,186 @@ use crate::model::AppSettings;
 pub const APP_IDENTIFIER: &str = "com.qingqiuhu.apistudio";
 pub const DB_FILE_NAME: &str = "qingqiuhu-apistudio.db";
 
-/// 默认数据库位置：与 Tauri 的 app_data_dir 保持一致，使 GUI 与 MCP 进程访问同一个库。
-/// 可用环境变量 APISTUDIO_DB 覆盖（测试或多实例时使用）。
-pub fn default_db_path() -> PathBuf {
-    if let Ok(p) = std::env::var("APISTUDIO_DB") {
-        if !p.trim().is_empty() {
-            return PathBuf::from(p);
+/// 数据目录内由各模块自管、迁移时需要一并搬运的文件。
+const DATA_FILES: [&str; 5] = [
+    DB_FILE_NAME,
+    "qingqiuhu-apistudio.db-wal",
+    "qingqiuhu-apistudio.db-shm",
+    "update.json",
+    "window.json",
+];
+
+/// 数据目录落点模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataMode {
+    /// 软件同目录（便携优先）。
+    Portable,
+    /// 软件目录不可写时回退到用户数据目录。
+    UserData,
+    /// 由 `APISTUDIO_DB` 显式指定。
+    Custom,
+}
+
+impl DataMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DataMode::Portable => "portable",
+            DataMode::UserData => "user_data",
+            DataMode::Custom => "custom",
         }
     }
+
+    /// 面向界面的说明文案。
+    pub fn display(self) -> &'static str {
+        match self {
+            DataMode::Portable => "软件同目录（便携模式）",
+            DataMode::UserData => "用户数据目录（软件目录不可写，已回退）",
+            DataMode::Custom => "自定义路径（APISTUDIO_DB）",
+        }
+    }
+}
+
+/// 启动时解析出来的一次性数据目录信息。
+#[derive(Debug, Clone)]
+pub struct DataInfo {
+    pub root: PathBuf,
+    pub mode: DataMode,
+    /// 本次启动从旧用户数据目录复制过来的文件名；为空表示没有迁移。
+    pub migrated: Vec<String>,
+    /// 迁移来源目录。
+    pub migrated_from: Option<PathBuf>,
+}
+
+static RESOLVED: OnceLock<DataInfo> = OnceLock::new();
+
+fn env_db_override() -> Option<PathBuf> {
+    let raw = std::env::var("APISTUDIO_DB").ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(trimmed))
+    }
+}
+
+/// 系统用户数据目录下的应用子目录（旧版本的数据位置，也是程序目录不可写时的回退位置）。
+fn app_data_root() -> PathBuf {
     let base = if cfg!(target_os = "windows") {
         std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir())
     } else if cfg!(target_os = "macos") {
-        std::env::var("HOME").map(|h| PathBuf::from(h).join("Library/Application Support")).unwrap_or_else(|_| std::env::temp_dir())
+        std::env::var("HOME")
+            .map(|h| PathBuf::from(h).join("Library/Application Support"))
+            .unwrap_or_else(|_| std::env::temp_dir())
     } else {
         std::env::var("XDG_DATA_HOME")
             .map(PathBuf::from)
             .or_else(|_| std::env::var("HOME").map(|h| PathBuf::from(h).join(".local/share")))
             .unwrap_or_else(|_| std::env::temp_dir())
     };
-    base.join(APP_IDENTIFIER).join(DB_FILE_NAME)
+    base.join(APP_IDENTIFIER)
+}
+
+fn exe_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+/// 探测目录是否可写：建目录并实际写一个探针文件后删除，避免只建目录不触盘导致权限问题延后暴露。
+fn probe_writable(dir: &Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let probe = dir.join(format!(".apistudio-write-{}-{stamp}", std::process::id()));
+    match std::fs::write(&probe, b"1") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// 解析数据目录落点（不写业务文件，只探测可写性）。
+fn resolve() -> DataInfo {
+    if let Some(db) = env_db_override() {
+        let root = db
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        return DataInfo { root, mode: DataMode::Custom, migrated: Vec::new(), migrated_from: None };
+    }
+    let exe = exe_dir();
+    if probe_writable(&exe) {
+        return DataInfo { root: exe, mode: DataMode::Portable, migrated: Vec::new(), migrated_from: None };
+    }
+    let fallback = app_data_root();
+    let _ = std::fs::create_dir_all(&fallback);
+    DataInfo { root: fallback, mode: DataMode::UserData, migrated: Vec::new(), migrated_from: None }
+}
+
+/// 把旧用户数据目录里的数据库与偏好文件复制到新目录。
+///
+/// 只复制、不删除原文件；新目录已有数据库时整步跳过，绝不覆盖已有数据。
+fn migrate_files(old: &Path, new: &Path) -> (Vec<String>, Option<PathBuf>) {
+    if new.join(DB_FILE_NAME).exists() {
+        return (Vec::new(), None);
+    }
+    let mut migrated = Vec::new();
+    for name in DATA_FILES {
+        let src = old.join(name);
+        let dst = new.join(name);
+        if !src.is_file() || dst.exists() {
+            continue;
+        }
+        match std::fs::copy(&src, &dst) {
+            Ok(_) => migrated.push(name.to_string()),
+            Err(e) => eprintln!("[data] 迁移 {name} 失败：{e}"),
+        }
+    }
+    if migrated.is_empty() {
+        (migrated, None)
+    } else {
+        (migrated, Some(old.to_path_buf()))
+    }
+}
+
+/// 启动时调用一次：解析落点，并在软件同目录模式下把旧用户数据目录的数据复制过来。
+///
+/// 幂等，重复调用返回首次结果。GUI 的 setup 与 MCP 启动前各调用一次。
+pub fn init_data_dir() -> &'static DataInfo {
+    RESOLVED.get_or_init(|| {
+        let mut info = resolve();
+        if info.mode == DataMode::Portable {
+            let old = app_data_root();
+            if old != info.root && old.is_dir() {
+                let (migrated, from) = migrate_files(&old, &info.root);
+                info.migrated = migrated;
+                info.migrated_from = from;
+            }
+        }
+        info
+    })
+}
+
+/// 当前数据目录信息；未调用 [`init_data_dir`] 时按当前环境惰性解析（不做迁移）。
+pub fn data_info() -> &'static DataInfo {
+    RESOLVED.get_or_init(resolve)
+}
+
+/// 默认数据库位置：`APISTUDIO_DB` 覆盖优先，否则落在解析出的数据目录下。
+/// GUI 与 MCP 进程都走这里，保证两者读写同一个库。
+pub fn default_db_path() -> PathBuf {
+    if let Some(db) = env_db_override() {
+        return db;
+    }
+    data_info().root.join(DB_FILE_NAME)
 }
 
 pub struct Core {
@@ -64,18 +231,112 @@ impl Core {
     }
 
     /// 修改设置并重建 HTTP 引擎（超时、重定向、TLS 校验变更立即生效）。
+    ///
+    /// 内置 Mock 端口变化时同步联动：环境变量与全局变量中指向 `http://127.0.0.1:<旧端口>` /
+    /// `http://localhost:<旧端口>` 的地址一并改到新端口，示例接口与自定义地址都跟着走。
     pub fn update_settings<F: FnOnce(&mut AppSettings)>(&self, f: F) -> Result<AppSettings, String> {
-        let mut conn = self.db.lock().map_err(|e| e.to_string())?;
+        let conn = self.db.lock().map_err(|e| e.to_string())?;
         let mut settings = db::get_settings(&conn).map_err(|e| e.to_string())?;
+        let old_port = settings.mock_port;
         f(&mut settings);
+        let port_changed = settings.mock_port != old_port;
+        if port_changed {
+            for kv in settings.global_vars.iter_mut() {
+                if let Some(next) = db::replace_local_port(&kv.value, old_port, settings.mock_port) {
+                    kv.value = next;
+                }
+            }
+        }
         db::save_settings(&conn, &settings).map_err(|e| e.to_string())?;
+        if port_changed {
+            db::retarget_mock_port(&conn, old_port, settings.mock_port).map_err(|e| e.to_string())?;
+        }
         let engine = HttpEngine::new(&settings)?;
         *self.engine.lock().map_err(|e| e.to_string())? = engine;
-        let _ = &mut conn;
         Ok(settings)
     }
 
     pub fn engine(&self) -> Result<HttpEngine, String> {
         self.engine.lock().map(|e| e.clone()).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrate_files_copies_data_into_empty_dir() {
+        let old = tempfile::tempdir().unwrap();
+        let new = tempfile::tempdir().unwrap();
+        std::fs::write(old.path().join(DB_FILE_NAME), b"db").unwrap();
+        std::fs::write(old.path().join("update.json"), b"{}").unwrap();
+        let (migrated, from) = migrate_files(old.path(), new.path());
+        assert!(migrated.contains(&DB_FILE_NAME.to_string()));
+        assert!(migrated.contains(&"update.json".to_string()));
+        assert_eq!(from.as_deref(), Some(old.path()));
+        assert_eq!(std::fs::read(new.path().join(DB_FILE_NAME)).unwrap(), b"db");
+        // 原目录保留不删
+        assert!(old.path().join(DB_FILE_NAME).is_file());
+    }
+
+    #[test]
+    fn migrate_files_never_overwrites_existing_database() {
+        let old = tempfile::tempdir().unwrap();
+        let new = tempfile::tempdir().unwrap();
+        std::fs::write(old.path().join(DB_FILE_NAME), b"old").unwrap();
+        std::fs::write(new.path().join(DB_FILE_NAME), b"new").unwrap();
+        let (migrated, from) = migrate_files(old.path(), new.path());
+        assert!(migrated.is_empty());
+        assert!(from.is_none());
+        assert_eq!(std::fs::read(new.path().join(DB_FILE_NAME)).unwrap(), b"new");
+    }
+
+    #[test]
+    fn migrate_files_without_old_data_is_noop() {
+        let old = tempfile::tempdir().unwrap();
+        let new = tempfile::tempdir().unwrap();
+        let (migrated, from) = migrate_files(old.path(), new.path());
+        assert!(migrated.is_empty());
+        assert!(from.is_none());
+    }
+
+    #[test]
+    fn data_mode_displays_for_ui() {
+        assert!(DataMode::Portable.display().contains("软件同目录"));
+        assert!(DataMode::UserData.display().contains("回退"));
+        assert_eq!(DataMode::Custom.as_str(), "custom");
+    }
+
+    #[test]
+    fn changing_mock_port_retargets_env_and_global_vars() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(&dir.path().join("port.db")).unwrap();
+
+        let saved = core
+            .update_settings(|s| {
+                s.mock_port = 4100;
+                s.global_vars = vec![
+                    crate::model::KeyValue::new("mockRoot", "http://localhost:3658/mock"),
+                    crate::model::KeyValue::new("remote", "https://api.example.com:3658"),
+                ];
+            })
+            .unwrap();
+        assert_eq!(saved.mock_port, 4100);
+        assert_eq!(saved.global_vars[0].value, "http://localhost:4100/mock");
+        assert_eq!(saved.global_vars[1].value, "https://api.example.com:3658");
+
+        let envs = db::list_environments(&core.db.lock().unwrap()).unwrap();
+        let base_url = envs[0].vars.iter().find(|v| v.key == "baseUrl").unwrap().value.clone();
+        assert_eq!(base_url, "http://127.0.0.1:4100");
+
+        // 再次改端口：全局变量与环境变量一起跟随，其余变量保持不变
+        let saved = core.update_settings(|s| s.mock_port = 4200).unwrap();
+        assert_eq!(saved.global_vars[0].value, "http://localhost:4200/mock");
+        assert_eq!(saved.global_vars[1].value, "https://api.example.com:3658");
+        let envs = db::list_environments(&core.db.lock().unwrap()).unwrap();
+        let base_url = envs[0].vars.iter().find(|v| v.key == "baseUrl").unwrap().value.clone();
+        assert_eq!(base_url, "http://127.0.0.1:4200");
+        assert_eq!(envs[0].vars.iter().find(|v| v.key == "token").unwrap().value, "demo-token");
     }
 }

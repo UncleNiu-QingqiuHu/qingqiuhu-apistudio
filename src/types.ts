@@ -389,6 +389,9 @@ export interface AboutInfo {
   license: string;
   data_root: string;
   db_path: string;
+  data_mode: string;
+  data_migrated: string[];
+  data_migrated_from: string;
 }
 
 export type UpdatePhase =

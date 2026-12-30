@@ -909,8 +909,11 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         community: "https://www.pheks.com/community/",
         copyright: "Copyright © 2025-2026 Mr. Z",
         license: "MIT License",
-        data_root: "C:////Users////mock////AppData////Roaming////com.qingqiuhu.apistudio",
-        db_path: "C:////Users////mock////AppData////Roaming////com.qingqiuhu.apistudio////qingqiuhu-apistudio.db",
+        data_root: "C:////Apps////qingqiuhu-apistudio",
+        db_path: "C:////Apps////qingqiuhu-apistudio////qingqiuhu-apistudio.db",
+        data_mode: "软件同目录（便携模式）",
+        data_migrated: [],
+        data_migrated_from: "",
       };
       return info;
     }

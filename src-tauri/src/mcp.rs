@@ -173,6 +173,7 @@ pub async fn serve_stdio(core: Arc<Core>) -> Result<(), String> {
 /// 供 `--mcp` 或独立 `apistudio-mcp` 二进制调用：创建运行时、打开默认数据库并阻塞运行 stdio 服务。
 /// 所有诊断日志写 stderr，绝不污染 stdout（stdout 只承载 JSON-RPC 帧）。
 pub fn run_stdio_from_env() {
+    crate::runtime::init_data_dir();
     let db_path = crate::runtime::default_db_path();
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
@@ -271,8 +272,10 @@ mod tests {
         .await
         .unwrap();
         let apis = tree["result"]["structuredContent"]["apis"].as_array().unwrap();
-        assert_eq!(apis.len(), 1);
-        assert_eq!(apis[0]["url"], "http://127.0.0.1:9/health");
+        // 首次建库会带一组示例接口，这里只校验新建的接口出现在接口树中
+        let created_api = apis.iter().find(|a| a["id"].as_i64() == Some(api_id)).expect("新建接口应出现在接口树中");
+        assert_eq!(created_api["url"], "http://127.0.0.1:9/health");
+        assert!(apis.iter().any(|a| a["name"] == "用户列表"), "默认项目应包含示例接口");
 
         // 工具错误以 isError 返回，而不是协议错误
         let bad = handle_message(

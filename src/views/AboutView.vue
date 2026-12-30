@@ -117,7 +117,14 @@ async function openDataDir() {
             <span class="about-card-title">{{ t("about.sectionData") }}</span>
             <button class="btn sm" type="button" @click="openDataDir">{{ t("about.openDataDir") }}</button>
           </div>
+          <div v-if="info.data_migrated.length" class="about-alert info" style="margin-top: 0; margin-bottom: 12px">
+            {{ t("about.migrated", { files: info.data_migrated.join("、"), from: info.data_migrated_from }) }}
+          </div>
           <div class="about-kv">
+            <div class="about-row">
+              <span class="about-k">{{ t("about.dataMode") }}</span>
+              <span class="about-v">{{ info.data_mode }}</span>
+            </div>
             <div class="about-row">
               <span class="about-k">{{ t("about.dataLocation") }}</span>
               <span class="about-v">{{ info.data_root }}</span>

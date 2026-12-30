@@ -22,6 +22,39 @@ fn from_json<T: DeserializeOwned + Default>(s: &str) -> T {
     serde_json::from_str(s).unwrap_or_default()
 }
 
+/// 是否为跨进程锁竞争错误（SQLITE_BUSY / SQLITE_LOCKED）。
+fn is_busy(e: &rusqlite::Error) -> bool {
+    matches!(
+        e,
+        rusqlite::Error::SqliteFailure(err, _)
+            if err.code == rusqlite::ErrorCode::DatabaseBusy || err.code == rusqlite::ErrorCode::DatabaseLocked
+    )
+}
+
+/// 在 IMMEDIATE 事务中执行多语句写操作。
+///
+/// 开始即取写锁，避免 GUI 与 MCP 两个进程各自持读锁后升级写锁的死锁（此类死锁不受 busy_timeout 保护）；
+/// 遇到锁竞争时指数退避重试最多 6 次，任一步失败整个事务自动回滚，不会留下半删状态。
+fn write_tx<T>(conn: &Connection, mut f: impl FnMut(&Connection) -> Result<T>) -> Result<T> {
+    let mut delay_ms = 25u64;
+    for attempt in 0..6 {
+        let attempt_result = (|| -> Result<T> {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            let out = f(&tx)?;
+            tx.commit()?;
+            Ok(out)
+        })();
+        match attempt_result {
+            Err(e) if is_busy(&e) && attempt < 5 => {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                delay_ms = (delay_ms * 2).min(400);
+            }
+            other => return other,
+        }
+    }
+    unreachable!("重试循环最后一次必然直接返回")
+}
+
 fn has_table(conn: &Connection, table: &str) -> Result<bool> {
     let n: i64 = conn.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -194,63 +227,300 @@ fn create_schema(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn seed_defaults(conn: &Connection) -> Result<()> {
+/// 首次建库时的默认数据：默认项目、默认环境；`with_examples` 为真且确实是新建项目时，
+/// 再写入一组指向内置 Mock 服务的示例接口、对应 Mock 规则与示例环境变量。
+fn seed_defaults(conn: &Connection, with_examples: bool) -> Result<()> {
     let project_count: i64 = conn.query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))?;
+    let mut created_project_id = 0i64;
     if project_count == 0 {
         let t = now();
         conn.execute(
             "INSERT INTO projects (name, description, created_at, updated_at) VALUES (?1, ?2, ?3, ?4)",
-            params![DEFAULT_PROJECT_NAME, "首次启动时自动创建", t, t],
+            params![DEFAULT_PROJECT_NAME, "首次启动时自动创建，内置一组可直接运行的示例接口", t, t],
         )?;
+        created_project_id = conn.last_insert_rowid();
     }
     let env_count: i64 = conn.query_row("SELECT COUNT(*) FROM environments", [], |r| r.get(0))?;
     if env_count == 0 {
         let t = now();
+        let vars = if with_examples && created_project_id > 0 {
+            vec![
+                KeyValue {
+                    key: "baseUrl".into(),
+                    value: format!("http://127.0.0.1:{}", AppSettings::default().mock_port),
+                    enabled: true,
+                    description: "内置 Mock 服务地址，启动 Mock 服务后示例接口可直接发送".into(),
+                },
+                KeyValue {
+                    key: "token".into(),
+                    value: "demo-token".into(),
+                    enabled: true,
+                    description: "示例登录态令牌，供「当前登录用户」示例接口引用".into(),
+                },
+            ]
+        } else {
+            Vec::new()
+        };
         conn.execute(
             "INSERT INTO environments (name, vars, created_at, updated_at) VALUES (?1, ?2, ?3, ?4)",
-            params![DEFAULT_ENV_NAME, "[]", t, t],
+            params![DEFAULT_ENV_NAME, to_json(&vars), t, t],
+        )?;
+    }
+    if with_examples && created_project_id > 0 {
+        seed_examples(conn, created_project_id)?;
+    }
+    Ok(())
+}
+
+/// 示例接口与配套 Mock 规则：全部指向 `{{baseUrl}}`（内置 Mock 服务，默认端口 3658），
+/// 不依赖外网即可跑通，覆盖 GET / POST / PUT / DELETE、环境变量、JSON 断言与脚本后置。
+fn seed_examples(conn: &Connection, project_id: i64) -> Result<()> {
+    let folder = save_folder(
+        conn,
+        &Folder { project_id, parent_id: 0, name: "示例接口".into(), sort_order: 0, ..Default::default() },
+    )?;
+
+    let status_ok = |code: &str| Assertion {
+        name: format!("状态码 {code}"),
+        source: "status_code".into(),
+        operator: "eq".into(),
+        value: code.into(),
+        ..Default::default()
+    };
+    let json_eq = |name: &str, target: &str, value: &str| Assertion {
+        name: name.into(),
+        source: "jsonpath".into(),
+        target: target.into(),
+        operator: "eq".into(),
+        value: value.into(),
+        ..Default::default()
+    };
+    let json_gt = |name: &str, target: &str, value: &str| Assertion {
+        name: name.into(),
+        source: "jsonpath".into(),
+        target: target.into(),
+        operator: "gt".into(),
+        value: value.into(),
+        ..Default::default()
+    };
+    let json_exists = |name: &str, target: &str| Assertion {
+        name: name.into(),
+        source: "jsonpath".into(),
+        target: target.into(),
+        operator: "exists".into(),
+        value: String::new(),
+        ..Default::default()
+    };
+
+    let example_desc = "内置示例：启动 Mock 服务（默认端口 3658）后可直接发送，演示环境变量、断言与增删改查。";
+    let examples: Vec<ApiDoc> = vec![
+        ApiDoc {
+            project_id,
+            folder_id: folder.id,
+            name: "用户列表".into(),
+            description: example_desc.into(),
+            sort_order: 0,
+            spec: RequestSpec {
+                method: "GET".into(),
+                url: "{{baseUrl}}/api/users".into(),
+                query: vec![KeyValue::new("page", "1"), KeyValue::new("pageSize", "10")],
+                assertions: vec![
+                    status_ok("200"),
+                    json_eq("业务码为 0", "$.code", "0"),
+                    json_gt("返回条数大于 0", "$.data.total", "0"),
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ApiDoc {
+            project_id,
+            folder_id: folder.id,
+            name: "用户详情".into(),
+            description: example_desc.into(),
+            sort_order: 1,
+            spec: RequestSpec {
+                method: "GET".into(),
+                url: "{{baseUrl}}/api/users/1".into(),
+                assertions: vec![status_ok("200"), json_eq("用户 ID 为 1", "$.data.id", "1")],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ApiDoc {
+            project_id,
+            folder_id: folder.id,
+            name: "创建用户".into(),
+            description: example_desc.into(),
+            sort_order: 2,
+            spec: RequestSpec {
+                method: "POST".into(),
+                url: "{{baseUrl}}/api/users".into(),
+                body_type: "json".into(),
+                body: r#"{"name":"牛叔","role":"admin"}"#.into(),
+                assertions: vec![
+                    status_ok("201"),
+                    json_eq("业务码为 0", "$.code", "0"),
+                    json_exists("返回新用户 ID", "$.data.id"),
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ApiDoc {
+            project_id,
+            folder_id: folder.id,
+            name: "更新用户".into(),
+            description: example_desc.into(),
+            sort_order: 3,
+            spec: RequestSpec {
+                method: "PUT".into(),
+                url: "{{baseUrl}}/api/users/1".into(),
+                body_type: "json".into(),
+                body: r#"{"name":"牛叔","role":"reviewer"}"#.into(),
+                assertions: vec![status_ok("200"), json_eq("角色已更新", "$.data.role", "reviewer")],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ApiDoc {
+            project_id,
+            folder_id: folder.id,
+            name: "删除用户".into(),
+            description: example_desc.into(),
+            sort_order: 4,
+            spec: RequestSpec {
+                method: "DELETE".into(),
+                url: "{{baseUrl}}/api/users/1".into(),
+                assertions: vec![status_ok("200"), json_eq("返回删除成功", "$.message", "deleted")],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ApiDoc {
+            project_id,
+            folder_id: folder.id,
+            name: "当前登录用户".into(),
+            description: "内置示例：演示 Bearer 认证引用环境变量 {{token}}，以及后置脚本保存响应字段。".into(),
+            sort_order: 5,
+            spec: RequestSpec {
+                method: "GET".into(),
+                url: "{{baseUrl}}/api/me".into(),
+                headers: vec![KeyValue::new("Authorization", "Bearer {{token}}")],
+                post_script: "pm.test('状态码 200', function () { pm.response.to.have.status(200); });\npm.environment.set('lastUser', pm.response.json().data.name);".into(),
+                assertions: vec![status_ok("200"), json_eq("用户名称为牛叔", "$.data.name", "牛叔")],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ];
+    for api in &examples {
+        save_api(conn, api)?;
+    }
+
+    let rules: [(&str, &str, &str, u16, &str); 6] = [
+        (
+            "示例：用户列表",
+            "GET",
+            "/api/users",
+            200,
+            r#"{"code":0,"message":"ok","data":{"items":[{"id":1,"name":"牛叔","role":"admin"},{"id":2,"name":"阿丘","role":"member"}],"total":2}}"#,
+        ),
+        (
+            "示例：用户详情",
+            "GET",
+            "/api/users/*",
+            200,
+            r#"{"code":0,"message":"ok","data":{"id":1,"name":"牛叔","role":"admin"}}"#,
+        ),
+        (
+            "示例：创建用户",
+            "POST",
+            "/api/users",
+            201,
+            r#"{"code":0,"message":"created","data":{"id":3,"name":"牛叔","role":"admin"}}"#,
+        ),
+        (
+            "示例：更新用户",
+            "PUT",
+            "/api/users/*",
+            200,
+            r#"{"code":0,"message":"updated","data":{"id":1,"name":"牛叔","role":"reviewer"}}"#,
+        ),
+        (
+            "示例：删除用户",
+            "DELETE",
+            "/api/users/*",
+            200,
+            r#"{"code":0,"message":"deleted","data":null}"#,
+        ),
+        (
+            "示例：当前登录用户",
+            "GET",
+            "/api/me",
+            200,
+            r#"{"code":0,"message":"ok","data":{"id":1,"name":"牛叔","role":"admin","token":"demo-token"}}"#,
+        ),
+    ];
+    for (name, method, path, status_code, body) in rules {
+        save_mock_rule(
+            conn,
+            &MockRule {
+                project_id,
+                name: name.into(),
+                method: method.into(),
+                path: path.into(),
+                status_code,
+                body: body.into(),
+                enabled: true,
+                ..Default::default()
+            },
         )?;
     }
     Ok(())
 }
 
 fn migrate_legacy(conn: &Connection, legacy: LegacyData) -> Result<()> {
-    conn.execute_batch("DROP TABLE IF EXISTS apis; DROP TABLE IF EXISTS envs;")?;
-    create_schema(conn)?;
-    seed_defaults(conn)?;
-    let project_id: i64 = conn.query_row("SELECT id FROM projects ORDER BY id ASC LIMIT 1", [], |r| r.get(0))?;
-    let t = now();
-    for api in legacy.apis {
-        let spec = RequestSpec {
-            method: api.method,
-            url: api.url,
-            headers: api.headers,
-            query: api.query,
-            body: api.body,
-            body_type: api.body_type,
-            ..Default::default()
-        };
-        conn.execute(
-            "INSERT INTO apis (project_id, folder_id, name, description, sort_order, spec, created_at, updated_at)
-             VALUES (?1, 0, ?2, '', 0, ?3, ?4, ?5)",
-            params![project_id, api.name, to_json(&spec), api.updated_at, api.updated_at],
-        )?;
-    }
-    if !legacy.env_vars.is_empty() {
-        let env_id: i64 = conn.query_row("SELECT id FROM environments ORDER BY id ASC LIMIT 1", [], |r| r.get(0))?;
-        conn.execute(
-            "UPDATE environments SET vars = ?1, updated_at = ?2 WHERE id = ?3",
-            params![to_json(&legacy.env_vars), t, env_id],
-        )?;
-    }
-    Ok(())
+    write_tx(conn, |tx| {
+        tx.execute_batch("DROP TABLE IF EXISTS apis; DROP TABLE IF EXISTS envs;")?;
+        create_schema(tx)?;
+        seed_defaults(tx, false)?;
+        let project_id: i64 = tx.query_row("SELECT id FROM projects ORDER BY id ASC LIMIT 1", [], |r| r.get(0))?;
+        let t = now();
+        for api in &legacy.apis {
+            let spec = RequestSpec {
+                method: api.method.clone(),
+                url: api.url.clone(),
+                headers: api.headers.clone(),
+                query: api.query.clone(),
+                body: api.body.clone(),
+                body_type: api.body_type.clone(),
+                ..Default::default()
+            };
+            tx.execute(
+                "INSERT INTO apis (project_id, folder_id, name, description, sort_order, spec, created_at, updated_at)
+                 VALUES (?1, 0, ?2, '', 0, ?3, ?4, ?5)",
+                params![project_id, api.name, to_json(&spec), api.updated_at, api.updated_at],
+            )?;
+        }
+        if !legacy.env_vars.is_empty() {
+            let env_id: i64 = tx.query_row("SELECT id FROM environments ORDER BY id ASC LIMIT 1", [], |r| r.get(0))?;
+            tx.execute(
+                "UPDATE environments SET vars = ?1, updated_at = ?2 WHERE id = ?3",
+                params![to_json(&legacy.env_vars), t, env_id],
+            )?;
+        }
+        Ok(())
+    })
 }
 
 /// 内存数据库（测试用）：schema 与默认数据与磁盘库一致。
 pub fn init_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
-    create_schema(&conn)?;
-    seed_defaults(&conn)?;
+    write_tx(&conn, |tx| {
+        create_schema(tx)?;
+        seed_defaults(tx, false)
+    })?;
     Ok(conn)
 }
 
@@ -258,7 +528,7 @@ pub fn init_memory() -> Result<Connection> {
 pub fn init(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
     conn.execute_batch(
-        "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;",
+        "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 15000;",
     )?;
     let legacy = if has_table(&conn, "apis")? && !has_column(&conn, "apis", "spec")? {
         Some(read_legacy(&conn)?)
@@ -267,10 +537,10 @@ pub fn init(path: &Path) -> Result<Connection> {
     };
     match legacy {
         Some(data) => migrate_legacy(&conn, data)?,
-        None => {
-            create_schema(&conn)?;
-            seed_defaults(&conn)?;
-        }
+        None => write_tx(&conn, |tx| {
+            create_schema(tx)?;
+            seed_defaults(tx, true)
+        })?,
     }
     Ok(conn)
 }
@@ -357,15 +627,17 @@ pub fn save_project(conn: &Connection, p: &Project) -> Result<Project> {
 }
 
 pub fn delete_project(conn: &Connection, id: i64) -> Result<()> {
-    conn.execute("DELETE FROM apis WHERE project_id = ?1", params![id])?;
-    conn.execute("DELETE FROM folders WHERE project_id = ?1", params![id])?;
-    conn.execute("DELETE FROM test_cases WHERE project_id = ?1", params![id])?;
-    conn.execute("DELETE FROM test_suites WHERE project_id = ?1", params![id])?;
-    conn.execute("DELETE FROM flows WHERE project_id = ?1", params![id])?;
-    conn.execute("DELETE FROM mock_rules WHERE project_id = ?1", params![id])?;
-    conn.execute("UPDATE history SET project_id = 0 WHERE project_id = ?1", params![id])?;
-    conn.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
-    Ok(())
+    write_tx(conn, |tx| {
+        tx.execute("DELETE FROM apis WHERE project_id = ?1", params![id])?;
+        tx.execute("DELETE FROM folders WHERE project_id = ?1", params![id])?;
+        tx.execute("DELETE FROM test_cases WHERE project_id = ?1", params![id])?;
+        tx.execute("DELETE FROM test_suites WHERE project_id = ?1", params![id])?;
+        tx.execute("DELETE FROM flows WHERE project_id = ?1", params![id])?;
+        tx.execute("DELETE FROM mock_rules WHERE project_id = ?1", params![id])?;
+        tx.execute("UPDATE history SET project_id = 0 WHERE project_id = ?1", params![id])?;
+        tx.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
+        Ok(())
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -416,24 +688,26 @@ pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
 
 /// 删除目录及其全部子目录，目录内的接口一并删除。
 pub fn delete_folder(conn: &Connection, id: i64) -> Result<()> {
-    let project_id: Option<i64> = conn
-        .query_row("SELECT project_id FROM folders WHERE id = ?1", params![id], |r| r.get(0))
-        .optional()?;
-    let Some(project_id) = project_id else { return Ok(()) };
-    let mut ids = vec![id];
-    let mut idx = 0;
-    while idx < ids.len() {
-        let current = ids[idx];
-        let mut stmt = conn.prepare("SELECT id FROM folders WHERE project_id = ?1 AND parent_id = ?2")?;
-        let children: Vec<i64> = stmt.query_map(params![project_id, current], |r| r.get(0))?.collect::<Result<Vec<_>>>()?;
-        ids.extend(children);
-        idx += 1;
-    }
-    for fid in &ids {
-        conn.execute("DELETE FROM apis WHERE project_id = ?1 AND folder_id = ?2", params![project_id, fid])?;
-        conn.execute("DELETE FROM folders WHERE id = ?1", params![fid])?;
-    }
-    Ok(())
+    write_tx(conn, |tx| {
+        let project_id: Option<i64> = tx
+            .query_row("SELECT project_id FROM folders WHERE id = ?1", params![id], |r| r.get(0))
+            .optional()?;
+        let Some(project_id) = project_id else { return Ok(()) };
+        let mut ids = vec![id];
+        let mut idx = 0;
+        while idx < ids.len() {
+            let current = ids[idx];
+            let mut stmt = tx.prepare("SELECT id FROM folders WHERE project_id = ?1 AND parent_id = ?2")?;
+            let children: Vec<i64> = stmt.query_map(params![project_id, current], |r| r.get(0))?.collect::<Result<Vec<_>>>()?;
+            ids.extend(children);
+            idx += 1;
+        }
+        for fid in &ids {
+            tx.execute("DELETE FROM apis WHERE project_id = ?1 AND folder_id = ?2", params![project_id, fid])?;
+            tx.execute("DELETE FROM folders WHERE id = ?1", params![fid])?;
+        }
+        Ok(())
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -527,14 +801,65 @@ pub fn save_api(conn: &Connection, a: &ApiDoc) -> Result<ApiDoc> {
 }
 
 pub fn delete_api(conn: &Connection, id: i64) -> Result<()> {
-    conn.execute("DELETE FROM apis WHERE id = ?1", params![id])?;
-    conn.execute("UPDATE test_cases SET api_id = 0 WHERE api_id = ?1", params![id])?;
-    Ok(())
+    write_tx(conn, |tx| {
+        tx.execute("DELETE FROM apis WHERE id = ?1", params![id])?;
+        tx.execute("UPDATE test_cases SET api_id = 0 WHERE api_id = ?1", params![id])?;
+        Ok(())
+    })
 }
 
 // ---------------------------------------------------------------------------
 // 环境
 // ---------------------------------------------------------------------------
+
+/// 把值中指向本机指定端口的地址改到新端口：识别 `http://127.0.0.1:<old>` 与
+/// `http://localhost:<old>`（保留协议、主机写法与后续路径 / 查询串），端口后必须是结尾或
+/// `/`、`?`、`#`，避免旧端口 3658 误改 36580；不匹配返回 `None`。
+pub fn replace_local_port(value: &str, old_port: u16, new_port: u16) -> Option<String> {
+    if old_port == 0 || old_port == new_port {
+        return None;
+    }
+    let trimmed = value.trim();
+    for scheme in ["http://", "https://"] {
+        for host in ["127.0.0.1", "localhost"] {
+            let prefix = format!("{scheme}{host}:{old_port}");
+            if let Some(rest) = trimmed.strip_prefix(&prefix) {
+                if rest.is_empty() || rest.starts_with('/') || rest.starts_with('?') || rest.starts_with('#') {
+                    return Some(format!("{scheme}{host}:{new_port}{rest}"));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 内置 Mock 端口变化后，把全部环境变量中指向旧端口的本机地址改到新端口，返回被修改的变量个数。
+pub fn retarget_mock_port(conn: &Connection, old_port: u16, new_port: u16) -> Result<usize> {
+    if old_port == 0 || old_port == new_port {
+        return Ok(0);
+    }
+    write_tx(conn, |tx| {
+        let envs = list_environments(tx)?;
+        let mut changed = 0usize;
+        for mut env in envs {
+            let mut dirty = false;
+            for kv in env.vars.iter_mut() {
+                if let Some(next) = replace_local_port(&kv.value, old_port, new_port) {
+                    kv.value = next;
+                    dirty = true;
+                    changed += 1;
+                }
+            }
+            if dirty {
+                tx.execute(
+                    "UPDATE environments SET vars = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![to_json(&env.vars), now(), env.id],
+                )?;
+            }
+        }
+        Ok(changed)
+    })
+}
 
 pub fn list_environments(conn: &Connection) -> Result<Vec<Environment>> {
     let mut stmt = conn.prepare("SELECT id, name, vars, created_at, updated_at FROM environments ORDER BY id ASC")?;
@@ -576,12 +901,14 @@ pub fn save_environment(conn: &Connection, e: &Environment) -> Result<Environmen
     saved.name = name;
     saved.updated_at = t.clone();
     if e.id == 0 {
-        conn.execute(
-            "INSERT INTO environments (name, vars, created_at, updated_at) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(name) DO UPDATE SET vars = excluded.vars, updated_at = excluded.updated_at",
-            params![saved.name, to_json(&e.vars), t, saved.updated_at],
-        )?;
-        let id: i64 = conn.query_row("SELECT id FROM environments WHERE name = ?1", params![saved.name], |r| r.get(0))?;
+        let id: i64 = write_tx(conn, |tx| {
+            tx.execute(
+                "INSERT INTO environments (name, vars, created_at, updated_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(name) DO UPDATE SET vars = excluded.vars, updated_at = excluded.updated_at",
+                params![saved.name, to_json(&e.vars), t, saved.updated_at],
+            )?;
+            tx.query_row("SELECT id FROM environments WHERE name = ?1", params![saved.name], |r| r.get(0))
+        })?;
         saved.id = id;
         saved.created_at = t;
     } else {
@@ -594,9 +921,11 @@ pub fn save_environment(conn: &Connection, e: &Environment) -> Result<Environmen
 }
 
 pub fn delete_environment(conn: &Connection, id: i64) -> Result<()> {
-    conn.execute("DELETE FROM environments WHERE id = ?1", params![id])?;
-    conn.execute("UPDATE test_cases SET env_id = 0 WHERE env_id = ?1", params![id])?;
-    Ok(())
+    write_tx(conn, |tx| {
+        tx.execute("DELETE FROM environments WHERE id = ?1", params![id])?;
+        tx.execute("UPDATE test_cases SET env_id = 0 WHERE env_id = ?1", params![id])?;
+        Ok(())
+    })
 }
 
 /// 把脚本写入的变量合并进指定环境的变量表（不存在则追加，存在则覆盖值）。
@@ -623,18 +952,20 @@ pub fn merge_env_vars(conn: &Connection, env_id: i64, updates: &[KeyValue]) -> R
 
 pub fn add_history(conn: &Connection, h: &HistoryItem, limit: i64) -> Result<i64> {
     let t = now();
-    conn.execute(
-        "INSERT INTO history (project_id, api_id, name, method, url, status, duration_ms, size_bytes, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![h.project_id, h.api_id, h.name, h.method, h.url, h.status, h.duration_ms, h.size_bytes, t],
-    )?;
-    let id = conn.last_insert_rowid();
     let keep = limit.clamp(10, 10_000);
-    conn.execute(
-        "DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT ?1)",
-        params![keep],
-    )?;
-    Ok(id)
+    write_tx(conn, |tx| {
+        tx.execute(
+            "INSERT INTO history (project_id, api_id, name, method, url, status, duration_ms, size_bytes, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![h.project_id, h.api_id, h.name, h.method, h.url, h.status, h.duration_ms, h.size_bytes, t],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT ?1)",
+            params![keep],
+        )?;
+        Ok(id)
+    })
 }
 
 pub fn list_history(conn: &Connection, limit: i64) -> Result<Vec<HistoryItem>> {
@@ -743,17 +1074,19 @@ pub fn get_test_case(conn: &Connection, id: i64) -> Result<Option<TestCase>> {
 }
 
 pub fn delete_test_case(conn: &Connection, id: i64) -> Result<()> {
-    conn.execute("DELETE FROM test_cases WHERE id = ?1", params![id])?;
-    // 同步清理用例集中对它的引用
-    let suites = list_test_suites(conn, 0)?;
-    for mut s in suites {
-        let before = s.case_ids.len();
-        s.case_ids.retain(|x| *x != id);
-        if s.case_ids.len() != before {
-            save_test_suite(conn, &s)?;
+    write_tx(conn, |tx| {
+        tx.execute("DELETE FROM test_cases WHERE id = ?1", params![id])?;
+        // 同步清理用例集中对它的引用
+        let suites = list_test_suites(tx, 0)?;
+        for mut s in suites {
+            let before = s.case_ids.len();
+            s.case_ids.retain(|x| *x != id);
+            if s.case_ids.len() != before {
+                save_test_suite(tx, &s)?;
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 pub fn list_test_suites(conn: &Connection, project_id: i64) -> Result<Vec<TestSuite>> {
@@ -1003,4 +1336,165 @@ pub fn save_mock_rule(conn: &Connection, r: &MockRule) -> Result<MockRule> {
 pub fn delete_mock_rule(conn: &Connection, id: i64) -> Result<()> {
     conn.execute("DELETE FROM mock_rules WHERE id = ?1", params![id])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn init_seeds_example_apis_rules_and_env_vars() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seed.db");
+        let conn = init(&path).unwrap();
+
+        let projects = list_projects(&conn).unwrap();
+        assert_eq!(projects.len(), 1);
+        let project_id = projects[0].id;
+
+        let folders = list_folders(&conn, project_id).unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].name, "示例接口");
+
+        let apis = list_apis(&conn, project_id).unwrap();
+        assert_eq!(apis.len(), 6);
+        assert!(apis.iter().all(|a| a.folder_id == folders[0].id));
+        assert!(apis.iter().all(|a| a.spec.url.starts_with("{{baseUrl}}/api/")));
+        assert!(apis.iter().any(|a| a.name == "用户列表" && a.spec.method == "GET" && !a.spec.assertions.is_empty()));
+        assert!(apis.iter().any(|a| a.name == "创建用户" && a.spec.method == "POST" && a.spec.body_type == "json"));
+        assert!(apis.iter().any(|a| a.name == "当前登录用户" && a.spec.headers.iter().any(|h| h.key == "Authorization")));
+
+        let rules = list_mock_rules(&conn, project_id).unwrap();
+        assert_eq!(rules.len(), 6);
+        assert!(rules.iter().all(|r| r.enabled && r.project_id == project_id));
+
+        let envs = list_environments(&conn).unwrap();
+        assert_eq!(envs.len(), 1);
+        let vars = &envs[0].vars;
+        assert!(vars.iter().any(|v| v.key == "baseUrl" && v.value == "http://127.0.0.1:3658"));
+        assert!(vars.iter().any(|v| v.key == "token" && !v.value.is_empty()));
+    }
+
+    #[test]
+    fn reopen_does_not_seed_examples_again_after_user_deletes_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seed.db");
+        let conn = init(&path).unwrap();
+        let project_id = list_projects(&conn).unwrap()[0].id;
+        for api in list_apis(&conn, project_id).unwrap() {
+            delete_api(&conn, api.id).unwrap();
+        }
+        for rule in list_mock_rules(&conn, project_id).unwrap() {
+            delete_mock_rule(&conn, rule.id).unwrap();
+        }
+        for folder in list_folders(&conn, project_id).unwrap() {
+            delete_folder(&conn, folder.id).unwrap();
+        }
+        drop(conn);
+
+        let conn = init(&path).unwrap();
+        assert_eq!(list_projects(&conn).unwrap().len(), 1);
+        assert!(list_apis(&conn, project_id).unwrap().is_empty());
+        assert!(list_mock_rules(&conn, project_id).unwrap().is_empty());
+        assert!(list_folders(&conn, project_id).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn seeded_examples_pass_against_builtin_mock_after_port_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::runtime::Core::open(&dir.path().join("e2e.db")).unwrap();
+
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        // 只改设置里的 Mock 端口，环境变量 baseUrl 由 update_settings 自动联动到新端口
+        let settings = core.update_settings(|s| s.mock_port = port).unwrap();
+        core.mock.start(port).unwrap();
+
+        let env = list_environments(&core.db.lock().unwrap()).unwrap().remove(0);
+        let base_url = env.vars.iter().find(|v| v.key == "baseUrl").unwrap().value.clone();
+        assert_eq!(base_url, format!("http://127.0.0.1:{port}"));
+
+        let engine = core.engine().unwrap();
+        let project_id = list_projects(&core.db.lock().unwrap()).unwrap()[0].id;
+        let apis = list_apis(&core.db.lock().unwrap(), project_id).unwrap();
+        assert_eq!(apis.len(), 6);
+        for api in &apis {
+            let case = TestCase {
+                id: 1,
+                project_id,
+                name: api.name.clone(),
+                api_id: api.id,
+                env_id: env.id,
+                ..Default::default()
+            };
+            let result = crate::runner::run_test_case(&core.db, &engine, &settings, &case).await;
+            assert!(
+                result.passed,
+                "示例接口「{}」未通过：status={} error={:?} results={:?}",
+                api.name, result.status, result.error, result.results
+            );
+            assert!(!result.results.is_empty(), "示例接口「{}」应带有断言", api.name);
+        }
+        core.mock.stop().unwrap();
+    }
+
+    #[test]
+    fn replace_local_port_matches_only_exact_local_port() {
+        assert_eq!(replace_local_port("http://127.0.0.1:3658", 3658, 4100).as_deref(), Some("http://127.0.0.1:4100"));
+        assert_eq!(
+            replace_local_port("http://localhost:3658/api/users?page=1", 3658, 4100).as_deref(),
+            Some("http://localhost:4100/api/users?page=1")
+        );
+        assert_eq!(replace_local_port("https://127.0.0.1:3658#frag", 3658, 4100).as_deref(), Some("https://127.0.0.1:4100#frag"));
+        // 端口前缀误伤与外部地址都不应被改写
+        assert_eq!(replace_local_port("http://127.0.0.1:36580", 3658, 4100), None);
+        assert_eq!(replace_local_port("http://127.0.0.1:3658x", 3658, 4100), None);
+        assert_eq!(replace_local_port("https://api.example.com:3658", 3658, 4100), None);
+        assert_eq!(replace_local_port("{{baseUrl}}/api/users", 3658, 4100), None);
+    }
+
+    #[test]
+    fn retarget_mock_port_updates_env_vars_only_when_port_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = init(&dir.path().join("retarget.db")).unwrap();
+        let mut env = list_environments(&conn).unwrap().remove(0);
+        env.vars.push(KeyValue::new("other", "http://127.0.0.1:36580"));
+        env.vars.push(KeyValue::new("remote", "https://api.example.com:3658"));
+        save_environment(&conn, &env).unwrap();
+
+        let changed = retarget_mock_port(&conn, 3658, 4100).unwrap();
+        assert_eq!(changed, 1);
+        let after = list_environments(&conn).unwrap().remove(0);
+        let get = |key: &str| after.vars.iter().find(|v| v.key == key).unwrap().value.clone();
+        assert_eq!(get("baseUrl"), "http://127.0.0.1:4100");
+        assert_eq!(get("token"), "demo-token");
+        assert_eq!(get("other"), "http://127.0.0.1:36580");
+        assert_eq!(get("remote"), "https://api.example.com:3658");
+
+        // 再次改成同端口不做任何事
+        assert_eq!(retarget_mock_port(&conn, 4100, 4100).unwrap(), 0);
+    }
+
+    #[test]
+    fn existing_project_does_not_get_examples() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            create_schema(&conn).unwrap();
+            let t = now();
+            conn.execute(
+                "INSERT INTO projects (name, description, created_at, updated_at) VALUES (?1, '', ?2, ?2)",
+                params!["老项目", t],
+            )
+            .unwrap();
+        }
+        let conn = init(&path).unwrap();
+        let project_id = list_projects(&conn).unwrap()[0].id;
+        assert!(list_apis(&conn, project_id).unwrap().is_empty());
+        assert!(list_mock_rules(&conn, project_id).unwrap().is_empty());
+        assert!(list_environments(&conn).unwrap()[0].vars.is_empty());
+    }
 }

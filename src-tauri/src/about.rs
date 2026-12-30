@@ -3,7 +3,7 @@
 use chrono::{Datelike, Local};
 use serde::Serialize;
 
-use crate::runtime::default_db_path;
+use crate::runtime::{data_info, default_db_path};
 
 pub const APP_NAME: &str = "青丘湖 API Studio";
 pub const APP_NAME_EN: &str = "qingqiuhu-apistudio";
@@ -56,19 +56,22 @@ pub struct AboutInfo {
     pub community: String,
     pub copyright: String,
     pub license: String,
-    /// 数据目录（数据库与更新偏好所在目录）。
+    /// 数据目录（数据库、更新与关闭行为偏好所在目录）。
     pub data_root: String,
     /// 数据库文件完整路径。
     pub db_path: String,
+    /// 数据目录落点模式说明（软件同目录 / 回退用户目录 / 自定义路径）。
+    pub data_mode: String,
+    /// 本次启动从旧用户数据目录复制过来的文件名。
+    pub data_migrated: Vec<String>,
+    /// 迁移来源目录。
+    pub data_migrated_from: String,
 }
 
 #[tauri::command]
 pub fn about_info() -> AboutInfo {
+    let data = data_info();
     let db_path = default_db_path();
-    let data_root = db_path
-        .parent()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
     AboutInfo {
         name: APP_NAME.into(),
         name_en: APP_NAME_EN.into(),
@@ -83,8 +86,11 @@ pub fn about_info() -> AboutInfo {
         community: COMMUNITY_URL.into(),
         copyright: copyright_line(Local::now().year()),
         license: LICENSE_NAME.into(),
-        data_root,
+        data_root: data.root.display().to_string(),
         db_path: db_path.display().to_string(),
+        data_mode: data.mode.display().to_string(),
+        data_migrated: data.migrated.clone(),
+        data_migrated_from: data.migrated_from.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
     }
 }
 
@@ -120,5 +126,6 @@ mod tests {
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
         assert_eq!(info.license, LICENSE_NAME);
         assert!(!info.data_root.is_empty());
+        assert!(!info.data_mode.is_empty());
     }
 }
