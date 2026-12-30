@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
 import type { Folder } from "../types";
 
@@ -11,7 +12,7 @@ const childFolders = computed(() => store.folders.filter((f) => f.parent_id === 
 const folderApis = computed(() => store.apis.filter((a) => a.folder_id === props.folder.id));
 
 async function addSubFolder() {
-  const name = await store.askText("新建子目录", "请输入子目录名称", "新建目录");
+  const name = await store.askText(t("folder.newTitle"), t("folder.newPrompt"), t("folder.newDefault"));
   if (!name || !name.trim()) return;
   try {
     await store.createFolder(props.folder.id, name.trim());
@@ -22,7 +23,7 @@ async function addSubFolder() {
 }
 
 async function rename() {
-  const name = await store.askText("重命名目录", "请输入新的目录名称", props.folder.name);
+  const name = await store.askText(t("folder.renameTitle"), t("folder.renamePrompt"), props.folder.name);
   if (!name || !name.trim()) return;
   try {
     await store.renameFolder(props.folder, name.trim());
@@ -50,10 +51,10 @@ function newApi() {
       <span class="caret">{{ collapsed ? "▸" : "▾" }}</span>
       <span class="tree-name ellipsis" :title="folder.name">{{ folder.name }}</span>
       <span class="tree-actions" @click.stop>
-        <button class="mini" title="在此目录新建接口" @click="newApi">+接口</button>
-        <button class="mini" title="新建子目录" @click="addSubFolder">+目录</button>
-        <button class="mini" title="重命名" @click="rename">改</button>
-        <button class="mini danger" title="删除目录（含其中接口）" @click="remove">删</button>
+        <button class="mini" :title="t('node.addApiTitle')" @click="newApi">{{ t("node.btnApi") }}</button>
+        <button class="mini" :title="t('node.addFolderTitle')" @click="addSubFolder">{{ t("node.btnFolder") }}</button>
+        <button class="mini" :title="t('node.renameTitle')" @click="rename">{{ t("node.btnRename") }}</button>
+        <button class="mini danger" :title="t('node.deleteTitle')" @click="remove">{{ t("node.btnDelete") }}</button>
       </span>
     </div>
     <div v-show="!collapsed">
@@ -62,11 +63,11 @@ function newApi() {
         <span class="method" :class="`m-${api.method}`">{{ api.method }}</span>
         <span class="tree-name ellipsis" :title="api.url">{{ api.name }}</span>
         <span class="tree-actions" @click.stop>
-          <button class="mini danger" title="删除接口" @click="store.deleteApi(api)">删</button>
+          <button class="mini danger" :title="t('node.deleteApiTitle')" @click="store.deleteApi(api)">{{ t("node.btnDelete") }}</button>
         </span>
       </div>
       <div v-if="!childFolders.length && !folderApis.length" class="tree-empty" :style="{ paddingLeft: `${props.depth * 12 + 18}px` }">
-        空目录
+        {{ t("node.empty") }}
       </div>
     </div>
   </div>
@@ -84,7 +85,7 @@ function newApi() {
   user-select: none;
 }
 .tree-row:hover {
-  background: #edf1f7;
+  background: var(--row-hover);
 }
 .caret {
   width: 12px;
@@ -106,7 +107,7 @@ function newApi() {
 }
 .mini {
   border: none;
-  background: #fff;
+  background: var(--btn-bg);
   border-radius: 3px;
   font-size: 10.5px;
   padding: 1px 4px;

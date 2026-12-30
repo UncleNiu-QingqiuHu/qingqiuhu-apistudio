@@ -1,6 +1,8 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { api } from "../api";
+import { t } from "../i18n";
+import { deepClone } from "../utils";
 import type {
   ApiDoc,
   AppInfo,
@@ -60,17 +62,17 @@ export function pickSpec(apiDoc: ApiDoc): RequestSpec {
   return {
     method: apiDoc.method || "GET",
     url: apiDoc.url || "",
-    query: structuredClone(apiDoc.query ?? []),
-    headers: structuredClone(apiDoc.headers ?? []),
-    cookies: structuredClone(apiDoc.cookies ?? []),
+    query: deepClone(apiDoc.query ?? []),
+    headers: deepClone(apiDoc.headers ?? []),
+    cookies: deepClone(apiDoc.cookies ?? []),
     auth: { ...emptyAuth(), ...(apiDoc.auth ?? {}) },
     body_type: apiDoc.body_type || "none",
     body: apiDoc.body ?? "",
-    form_data: structuredClone(apiDoc.form_data ?? []),
-    urlencoded: structuredClone(apiDoc.urlencoded ?? []),
+    form_data: deepClone(apiDoc.form_data ?? []),
+    urlencoded: deepClone(apiDoc.urlencoded ?? []),
     pre_script: apiDoc.pre_script ?? "",
     post_script: apiDoc.post_script ?? "",
-    assertions: structuredClone(apiDoc.assertions ?? []),
+    assertions: deepClone(apiDoc.assertions ?? []),
   };
 }
 
@@ -160,7 +162,7 @@ export const useAppStore = defineStore("app", () => {
     }, kind === "err" ? 6000 : 3000);
   }
 
-  function askConfirm(message: string, title = "请确认"): Promise<boolean> {
+  function askConfirm(message: string, title = t("store.confirmTitle")): Promise<boolean> {
     return new Promise((resolve) => {
       dialog.value = {
         open: true,
@@ -212,7 +214,7 @@ export const useAppStore = defineStore("app", () => {
       if (pid) await selectProject(pid);
       await loadHistory();
     } catch (e) {
-      notify(`初始化失败：${errText(e)}`, "err");
+      notify(t("store.initFailed", { err: errText(e) }), "err");
     }
   }
 
@@ -274,7 +276,7 @@ export const useAppStore = defineStore("app", () => {
   async function createProject(name: string) {
     const p = await api.saveProject({ id: 0, name, description: "", created_at: "", updated_at: "" });
     await reloadProjects(p.id);
-    notify(`已创建项目「${p.name}」`, "ok");
+    notify(t("store.created", { name: p.name }), "ok");
   }
 
   async function renameProject(id: number, name: string) {
@@ -286,7 +288,7 @@ export const useAppStore = defineStore("app", () => {
 
   async function deleteProject(id: number) {
     const p = projects.value.find((x) => x.id === id);
-    const ok = await askConfirm(`删除项目「${p?.name ?? id}」会同时删除其下所有目录、接口、测试用例、流程与 Mock 规则，且不可恢复。`, "删除项目");
+    const ok = await askConfirm(t("store.deleteProjectConfirm", { name: p?.name ?? id }), t("store.deleteProjectTitle"));
     if (!ok) return;
     await api.deleteProject(id);
     if (activeProjectId.value === id) {
@@ -295,7 +297,7 @@ export const useAppStore = defineStore("app", () => {
       activeTabKey.value = tabs.value[0]?.key ?? "";
     }
     await reloadProjects();
-    notify("项目已删除", "ok");
+    notify(t("store.projectDeleted"), "ok");
   }
 
   async function createFolder(parentId: number, name: string) {
@@ -318,7 +320,7 @@ export const useAppStore = defineStore("app", () => {
   }
 
   async function deleteFolder(id: number) {
-    const ok = await askConfirm("删除目录会同时删除其中的子目录与接口，且不可恢复。", "删除目录");
+    const ok = await askConfirm(t("store.deleteFolderConfirm"), t("store.deleteFolderTitle"));
     if (!ok) return;
     // 记录即将被删除的接口 id，清理对应标签页的关联
     const doomed = collectFolderIds(id);
@@ -328,7 +330,7 @@ export const useAppStore = defineStore("app", () => {
       if (t.api_id && doomedApis.has(t.api_id)) t.api_id = null;
     }
     await reloadTree();
-    notify("目录已删除", "ok");
+    notify(t("store.folderDeleted"), "ok");
   }
 
   function collectFolderIds(rootId: number): number[] {
@@ -340,12 +342,12 @@ export const useAppStore = defineStore("app", () => {
   }
 
   async function deleteApi(apiDoc: ApiDoc) {
-    const ok = await askConfirm(`确认删除接口「${apiDoc.name}」？此操作不可恢复。`, "删除接口");
+    const ok = await askConfirm(t("store.deleteApiConfirm", { name: apiDoc.name }), t("store.deleteApiTitle"));
     if (!ok) return;
     await api.deleteApi(apiDoc.id);
     for (const t of tabs.value) if (t.api_id === apiDoc.id) t.api_id = null;
     await reloadTree();
-    notify("接口已删除", "ok");
+    notify(t("store.apiDeleted"), "ok");
   }
 
   function createTab(init?: {
@@ -362,7 +364,7 @@ export const useAppStore = defineStore("app", () => {
       api_id: init?.apiDoc?.id ?? null,
       project_id: init?.apiDoc?.project_id ?? init?.projectId ?? activeProjectId.value,
       folder_id: init?.apiDoc?.folder_id ?? init?.folderId ?? 0,
-      name: init?.apiDoc?.name ?? init?.name ?? "未命名接口",
+      name: init?.apiDoc?.name ?? init?.name ?? t("common.unnamedApi"),
       description: init?.apiDoc?.description ?? "",
       spec,
       dirty: !init?.apiDoc,
@@ -407,7 +409,7 @@ export const useAppStore = defineStore("app", () => {
         /* 接口已删除则按临时请求打开 */
       }
     }
-    createTab({ name: item.name || "历史请求", prefill: { method: item.method, url: item.url } });
+    createTab({ name: item.name || t("history.historyRequest"), prefill: { method: item.method, url: item.url } });
   }
 
   function closeTab(key: string) {
@@ -423,7 +425,7 @@ export const useAppStore = defineStore("app", () => {
     const tab = tabs.value.find((t) => t.key === key);
     if (!tab) return;
     if (tab.dirty) {
-      const ok = await askConfirm(`「${tab.name}」有未保存的修改，关闭后将丢失。`, "关闭标签页");
+      const ok = await askConfirm(t("store.closeTabConfirm", { name: tab.name }), t("store.closeTabTitle"));
       if (!ok) return;
     }
     closeTab(key);
@@ -436,11 +438,11 @@ export const useAppStore = defineStore("app", () => {
   async function saveTab(tab: RequestTabState): Promise<boolean> {
     try {
       const doc: ApiDoc = {
-        ...structuredClone(tab.spec),
+        ...deepClone(tab.spec),
         id: tab.api_id ?? 0,
         project_id: tab.project_id || activeProjectId.value,
         folder_id: tab.folder_id,
-        name: tab.name.trim() || "未命名接口",
+        name: tab.name.trim() || t("common.unnamedApi"),
         description: tab.description,
         sort_order: 0,
         created_at: "",
@@ -453,10 +455,10 @@ export const useAppStore = defineStore("app", () => {
       tab.project_id = saved.project_id;
       tab.dirty = false;
       apis.value = await api.listApis(activeProjectId.value);
-      notify("接口已保存", "ok");
+      notify(t("store.saved"), "ok");
       return true;
     } catch (e) {
-      notify(`保存失败：${errText(e)}`, "err");
+      notify(t("store.saveFailed", { err: errText(e) }), "err");
       return false;
     }
   }
@@ -469,7 +471,7 @@ export const useAppStore = defineStore("app", () => {
       const outcome: ExecuteOutcome = await api.sendRequest({
         api_id: tab.api_id,
         project_id: tab.project_id || activeProjectId.value,
-        spec: structuredClone(tab.spec),
+        spec: deepClone(tab.spec),
         env_id: activeEnvId.value,
         save_history: true,
       });
@@ -500,11 +502,11 @@ export const useAppStore = defineStore("app", () => {
   }
 
   async function clearHistory() {
-    const ok = await askConfirm("确认清空所有请求历史？", "清空历史");
+    const ok = await askConfirm(t("store.clearHistoryConfirm"), t("store.clearHistoryTitle"));
     if (!ok) return;
     await api.clearHistory();
     history.value = [];
-    notify("历史已清空", "ok");
+    notify(t("store.historyCleared"), "ok");
   }
 
   function setActiveEnv(id: number) {

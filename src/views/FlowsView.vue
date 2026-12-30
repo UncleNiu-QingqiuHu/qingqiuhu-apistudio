@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { api } from "../api";
 import AssertEditor from "../components/AssertEditor.vue";
+import { t } from "../i18n";
+import { deepClone } from "../utils";
 import { errText, useAppStore } from "../stores/app";
 import type { ExtractRule, Flow, FlowReport, FlowStep } from "../types";
 
@@ -13,12 +15,12 @@ const running = ref(false);
 const loading = ref(false);
 let stepSeq = 0;
 
-const SOURCES = [
-  { value: "jsonpath", label: "JSONPath（响应体）" },
-  { value: "header", label: "响应头" },
-  { value: "status", label: "状态码" },
-  { value: "body", label: "响应体全文" },
-];
+const SOURCES = computed(() => [
+  { value: "jsonpath", label: t("flows.src.jsonpath") },
+  { value: "header", label: t("flows.src.header") },
+  { value: "status", label: t("flows.src.status") },
+  { value: "body", label: t("flows.src.body") },
+]);
 
 async function load() {
   if (!store.activeProjectId) {
@@ -48,13 +50,13 @@ watch(
 
 function newFlow() {
   if (!store.activeProjectId) {
-    store.notify("请先选择项目", "err");
+    store.notify(t("tests.pickProject"), "err");
     return;
   }
   current.value = {
     id: 0,
     project_id: store.activeProjectId,
-    name: "新建流程",
+    name: t("flows.newName"),
     description: "",
     steps: [],
     created_at: "",
@@ -64,7 +66,7 @@ function newFlow() {
 }
 
 function selectFlow(f: Flow) {
-  current.value = structuredClone(f);
+  current.value = deepClone(f);
   report.value = null;
 }
 
@@ -72,14 +74,14 @@ async function saveFlow(): Promise<Flow | null> {
   const cur = current.value;
   if (!cur) return null;
   if (!cur.name.trim()) {
-    store.notify("流程名称不能为空", "err");
+    store.notify(t("flows.nameRequired"), "err");
     return null;
   }
   try {
     const saved = await api.saveFlow({ ...cur, name: cur.name.trim() });
-    current.value = structuredClone(saved);
+    current.value = deepClone(saved);
     await load();
-    store.notify("流程已保存", "ok");
+    store.notify(t("flows.saved"), "ok");
     return saved;
   } catch (e) {
     store.notify(errText(e), "err");
@@ -88,13 +90,13 @@ async function saveFlow(): Promise<Flow | null> {
 }
 
 async function removeFlow(f: Flow) {
-  const ok = await store.askConfirm(`确认删除流程「${f.name}」？`, "删除流程");
+  const ok = await store.askConfirm(t("flows.deleteConfirm", { name: f.name }), t("flows.deleteTitle"));
   if (!ok) return;
   try {
     await api.deleteFlow(f.id);
     if (current.value?.id === f.id) current.value = null;
     await load();
-    store.notify("流程已删除", "ok");
+    store.notify(t("flows.deleted"), "ok");
   } catch (e) {
     store.notify(errText(e), "err");
   }
@@ -109,7 +111,7 @@ async function runFlow(f: Flow) {
       if (!saved) return;
       id = saved.id;
     } else {
-      store.notify("请先保存流程再运行", "err");
+      store.notify(t("flows.saveFirst"), "err");
       return;
     }
   }
@@ -118,7 +120,7 @@ async function runFlow(f: Flow) {
   try {
     const r = await api.runFlow(id);
     report.value = r;
-    store.notify(`流程完成：${r.passed} 步通过 / ${r.total} 步，耗时 ${r.duration_ms}ms`, r.failed === 0 ? "ok" : "err");
+    store.notify(t("flows.done", { passed: r.passed, total: r.total, ms: r.duration_ms }), r.failed === 0 ? "ok" : "err");
     await store.refreshAfterRun();
   } catch (e) {
     store.notify(errText(e), "err");
@@ -174,18 +176,18 @@ function formatTime(iso: string): string {
 <template>
   <div class="view">
     <div class="view-head">
-      <h3>流程测试</h3>
-      <span class="muted small">按顺序执行多个接口，并从响应中提取变量供后续步骤通过 &#123;&#123;变量&#125;&#125; 引用</span>
+      <h3>{{ t("flows.title") }}</h3>
+      <span class="muted small">{{ t("flows.subtitle") }}</span>
       <span class="spacer"></span>
-      <button class="btn sm" :disabled="loading" @click="load">刷新</button>
-      <button class="btn sm primary" :disabled="!store.activeProjectId" @click="newFlow">+ 新建流程</button>
+      <button class="btn sm" :disabled="loading" @click="load">{{ t("common.refresh") }}</button>
+      <button class="btn sm primary" :disabled="!store.activeProjectId" @click="newFlow">{{ t("flows.new") }}</button>
     </div>
 
     <div class="grid">
       <section class="pane left">
-        <div class="pane-head">流程列表</div>
+        <div class="pane-head">{{ t("flows.list") }}</div>
         <div class="pane-body">
-          <div v-if="!flows.length" class="empty">暂无流程</div>
+          <div v-if="!flows.length" class="empty">{{ t("flows.empty") }}</div>
           <div
             v-for="f in flows"
             :key="f.id"
@@ -195,11 +197,11 @@ function formatTime(iso: string): string {
           >
             <div class="item-main">
               <span class="ellipsis" :title="f.name">{{ f.name }}</span>
-              <span class="muted small">{{ f.steps.length }} 步</span>
+              <span class="muted small">{{ t("flows.stepCount", { n: f.steps.length }) }}</span>
             </div>
             <div class="item-actions" @click.stop>
-              <button class="btn xs" @click="selectFlow(f); runFlow(f)">运行</button>
-              <button class="btn xs danger" @click="removeFlow(f)">删除</button>
+              <button class="btn xs" @click="selectFlow(f); runFlow(f)">{{ t("flows.run") }}</button>
+              <button class="btn xs danger" @click="removeFlow(f)">{{ t("flows.delete") }}</button>
             </div>
           </div>
         </div>
@@ -207,74 +209,74 @@ function formatTime(iso: string): string {
 
       <section class="pane">
         <div class="pane-head">
-          流程编辑
+          {{ t("flows.edit") }}
           <span class="spacer"></span>
-          <button class="btn sm" :disabled="!current" @click="saveFlow">保存</button>
+          <button class="btn sm" :disabled="!current" @click="saveFlow">{{ t("flows.save") }}</button>
           <button class="btn sm primary" :disabled="!current || running" @click="current && runFlow(current)">
-            {{ running ? "运行中…" : "运行流程" }}
+            {{ running ? t("flows.running") : t("flows.runFlow") }}
           </button>
         </div>
         <div class="pane-body pad">
-          <div v-if="!current" class="empty">从左侧选择流程，或新建一个流程</div>
+          <div v-if="!current" class="empty">{{ t("flows.pick") }}</div>
           <template v-else>
             <div class="form-grid">
               <div class="field">
-                <label>流程名称</label>
-                <input v-model="current.name" class="input" placeholder="如：登录 → 查询订单 → 删除订单" />
+                <label>{{ t("flows.name") }}</label>
+                <input v-model="current.name" class="input" :placeholder="t('flows.namePh')" />
               </div>
               <div class="field">
-                <label>流程说明</label>
-                <input v-model="current.description" class="input" placeholder="可选" />
+                <label>{{ t("flows.desc") }}</label>
+                <input v-model="current.description" class="input" :placeholder="t('flows.optional')" />
               </div>
             </div>
 
             <div class="row">
-              <strong class="small">步骤（{{ current.steps.length }}）</strong>
-              <span class="muted small">步骤内若填写了启用的断言，会覆盖接口自身断言的响应校验；提取的变量只在本流程内有效。</span>
+              <strong class="small">{{ t("flows.stepsTitle", { n: current.steps.length }) }}</strong>
+              <span class="muted small">{{ t("flows.stepsHint") }}</span>
               <span class="spacer"></span>
-              <button class="btn sm" @click="addStep">+ 添加步骤</button>
+              <button class="btn sm" @click="addStep">{{ t("flows.addStep") }}</button>
             </div>
 
-            <div v-if="!current.steps.length" class="empty">还没有步骤，点击「+ 添加步骤」开始编排流程</div>
+            <div v-if="!current.steps.length" class="empty">{{ t("flows.noSteps") }}</div>
 
             <div v-for="(step, i) in current.steps" :key="step.id" class="step-card">
               <div class="row">
-                <input v-model="step.enabled" type="checkbox" title="是否启用该步骤" />
+                <input v-model="step.enabled" type="checkbox" :title="t('flows.stepEnabled')" />
                 <span class="step-no">{{ i + 1 }}</span>
-                <input v-model="step.name" class="input" style="width: 180px" placeholder="步骤名称（可空）" />
+                <input v-model="step.name" class="input" style="width: 180px" :placeholder="t('flows.stepNamePh')" />
                 <select v-model.number="step.api_id" class="select" style="flex: 1">
-                  <option :value="0">请选择接口</option>
+                  <option :value="0">{{ t("tests.pickApi") }}</option>
                   <option v-for="a in store.apis" :key="a.id" :value="a.id">{{ a.method }} {{ a.name }} — {{ a.url }}</option>
                 </select>
-                <button class="btn xs" title="上移" :disabled="i === 0" @click="moveStep(i, -1)">↑</button>
-                <button class="btn xs" title="下移" :disabled="i === current.steps.length - 1" @click="moveStep(i, 1)">↓</button>
-                <button class="btn xs danger" @click="removeStep(i)">删除</button>
+                <button class="btn xs" :title="t('flows.moveUp')" :disabled="i === 0" @click="moveStep(i, -1)">↑</button>
+                <button class="btn xs" :title="t('flows.moveDown')" :disabled="i === current.steps.length - 1" @click="moveStep(i, 1)">↓</button>
+                <button class="btn xs danger" @click="removeStep(i)">{{ t("flows.delete") }}</button>
               </div>
 
               <div class="sub-block">
                 <div class="row">
-                  <span class="sub-title">提取变量</span>
+                  <span class="sub-title">{{ t("flows.extract") }}</span>
                   <span class="spacer"></span>
-                  <button class="btn xs" @click="addExtract(step)">+ 提取规则</button>
+                  <button class="btn xs" @click="addExtract(step)">{{ t("flows.addExtract") }}</button>
                 </div>
                 <div v-for="(rule, ri) in step.extract" :key="ri" class="extract-row">
-                  <input v-model="rule.var_name" class="input" placeholder="变量名，如 token" />
+                  <input v-model="rule.var_name" class="input" :placeholder="t('flows.varNamePh')" />
                   <select class="select" :value="rule.source" @change="onExtractSource($event, rule)">
                     <option v-for="s in SOURCES" :key="s.value" :value="s.value">{{ s.label }}</option>
                   </select>
                   <input
                     v-model="rule.expression"
                     class="input mono"
-                    :placeholder="rule.source === 'jsonpath' ? '$.data.token' : rule.source === 'header' ? '响应头名称，如 X-Token' : '无需填写'"
+                    :placeholder="rule.source === 'jsonpath' ? t('flows.exprJsonPh') : rule.source === 'header' ? t('flows.exprHeaderPh') : t('flows.exprNonePh')"
                     :disabled="rule.source === 'status' || rule.source === 'body'"
                   />
-                  <button class="btn xs danger" @click="removeExtract(step, ri)">删</button>
+                  <button class="btn xs danger" @click="removeExtract(step, ri)">{{ t("flows.deleteBtn") }}</button>
                 </div>
-                <div v-if="!step.extract.length" class="muted small">暂未配置提取规则</div>
+                <div v-if="!step.extract.length" class="muted small">{{ t("flows.noExtract") }}</div>
               </div>
 
               <div class="sub-block">
-                <div class="sub-title">步骤断言</div>
+                <div class="sub-title">{{ t("flows.stepAssertions") }}</div>
                 <AssertEditor v-model="step.assertions" />
               </div>
             </div>
@@ -285,35 +287,37 @@ function formatTime(iso: string): string {
 
     <section v-if="report" class="panel result-panel">
       <div class="result-head">
-        <span class="pill" :class="report.failed === 0 ? 'ok' : 'err'">{{ report.failed === 0 ? "全部通过" : `${report.failed} 步失败` }}</span>
+        <span class="pill" :class="report.failed === 0 ? 'ok' : 'err'">{{ report.failed === 0 ? t("flows.allPassed") : t("flows.failedSteps", { n: report.failed }) }}</span>
         <strong>{{ report.flow_name }}</strong>
-        <span class="muted small">环境：{{ report.env_name || "默认" }} · 通过 {{ report.passed }} / {{ report.total }} · 总耗时 {{ report.duration_ms }}ms · {{ formatTime(report.started_at) }}</span>
+        <span class="muted small">
+          {{ t("flows.reportMeta", { env: report.env_name || t("common.default"), passed: report.passed, total: report.total, ms: report.duration_ms, time: formatTime(report.started_at) }) }}
+        </span>
         <span class="spacer"></span>
-        <button class="btn xs" @click="report = null">关闭</button>
+        <button class="btn xs" @click="report = null">{{ t("flows.close") }}</button>
       </div>
       <div class="result-body">
         <div v-for="(s, i) in report.steps" :key="s.step_id" class="step-result">
           <div class="row">
             <span class="step-no">{{ i + 1 }}</span>
-            <span class="pill" :class="s.passed ? 'ok' : 'err'">{{ s.passed ? "通过" : "失败" }}</span>
+            <span class="pill" :class="s.passed ? 'ok' : 'err'">{{ s.passed ? t("flows.pass") : t("flows.fail") }}</span>
             <strong class="small">{{ s.name }}</strong>
             <span v-if="s.method" class="method" :class="`m-${s.method}`">{{ s.method }}</span>
             <span class="mono small ellipsis" style="max-width: 380px">{{ s.url }}</span>
-            <span class="muted small">状态 {{ s.status }} · {{ s.duration_ms }}ms</span>
+            <span class="muted small">{{ t("flows.statusLine", { status: s.status, ms: s.duration_ms }) }}</span>
           </div>
-          <div v-if="s.error" class="err-line">错误：{{ s.error }}</div>
-          <div v-for="(t, ti) in s.results" :key="ti" class="test-row">
-            <span class="pill" :class="t.passed ? 'ok' : 'err'">{{ t.passed ? "PASS" : "FAIL" }}</span>
-            <span>{{ t.name }}</span>
-            <span class="muted small">{{ t.message }}</span>
-            <span v-if="!t.passed && (t.expected || t.actual)" class="muted small mono">期望 {{ t.expected }} / 实际 {{ t.actual }}</span>
+          <div v-if="s.error" class="err-line">{{ t("flows.error", { error: s.error }) }}</div>
+          <div v-for="(tr, ti) in s.results" :key="ti" class="test-row">
+            <span class="pill" :class="tr.passed ? 'ok' : 'err'">{{ tr.passed ? "PASS" : "FAIL" }}</span>
+            <span>{{ tr.name }}</span>
+            <span class="muted small">{{ tr.message }}</span>
+            <span v-if="!tr.passed && (tr.expected || tr.actual)" class="muted small mono">{{ t("flows.expectedActual", { expected: tr.expected ?? "", actual: tr.actual ?? "" }) }}</span>
           </div>
           <div v-if="s.extracted.length" class="extracted">
-            <span class="muted small">已提取：</span>
+            <span class="muted small">{{ t("flows.extracted") }}</span>
             <span v-for="kv in s.extracted" :key="kv.key" class="pill info mono">{{ kv.key }} = {{ kv.value }}</span>
           </div>
           <details v-if="s.body_preview" class="body-preview">
-            <summary class="small">响应预览</summary>
+            <summary class="small">{{ t("flows.bodyPreview") }}</summary>
             <pre>{{ s.body_preview }}</pre>
           </details>
         </div>
@@ -386,11 +390,11 @@ function formatTime(iso: string): string {
   border: 1px solid transparent;
 }
 .item:hover {
-  background: #f3f6fa;
+  background: var(--item-hover);
 }
 .item.active {
   background: var(--primary-soft);
-  border-color: #c7d8fb;
+  border-color: var(--primary-border);
 }
 .item-main {
   display: flex;
@@ -476,7 +480,7 @@ function formatTime(iso: string): string {
   flex-direction: column;
   gap: 4px;
   padding-bottom: 8px;
-  border-bottom: 1px solid #edf0f4;
+  border-bottom: 1px solid var(--table-row-border);
 }
 .test-row {
   display: flex;

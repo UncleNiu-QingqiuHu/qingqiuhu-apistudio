@@ -2,6 +2,23 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
+## [0.3.0] - 2026-12-30
+
+### 新增
+
+- 品牌图标重设计：参照 `qingqiuhu-linkforge` 的图标语言（512×512 圆角 112 渐变底板 + 左上高光 + 右下辉光 + 主体投影），保留双弧合围与中心四角星标识，深蓝渐变底板配青蓝与粉紫双色弧线，由 `public/logo.svg` 统一派生 Tauri 桌面全套图标（Windows / macOS / 各尺寸 PNG），同时作为页面 favicon 与顶栏 Logo。
+- 明暗主题切换：全量样式改为 CSS 变量驱动，定义浅色与深色两套语义色板；顶栏提供一键切换按钮，设置页新增「外观」卡片可选择浅色 / 深色，选择写入 `localStorage` 持久化，首次启动跟随系统 `prefers-color-scheme`。
+- 中英文界面切换：新增 `src/i18n.ts` 字典（约 550 条词条，中英键集一一对应并通过构建期类型校验），覆盖全部视图、组件、对话框与 store 提示；顶栏提供 EN / 中 切换按钮，设置页「外观」卡片可切换语言，同步更新 `<html lang>` 并持久化到 `localStorage`。
+
+### 修复
+
+- 修复设置页等模块对 Vue 响应式 Proxy 直接调用 `structuredClone` 抛出 `DataCloneError` 导致页面空白的问题：新增 `utils.deepClone`（JSON 往返深拷贝），并替换 store 与各视图中的全部 `structuredClone` 调用。
+- 优化顶栏在窄窗口下的布局：控件区支持横向滚动、状态 pill 不换行，宽度不足 1260px 时隐藏品牌文字仅保留图标，避免主题与语言按钮被裁切。
+
+### 变更
+
+- `tsconfig.json` 的 `target` 与 `lib` 提升到 `ES2022` 以支持 `String.prototype.replaceAll`（i18n 占位符替换使用）；`src-tauri/Cargo.toml` 增加 `default-run = "qingqiuhu-apistudio"`，避免包内存在主程序与 `apistudio-mcp` 两个 bin 时 `cargo run` 目标不明确。
+
 ## [0.2.0] - 2026-12-30
 
 ### 新增

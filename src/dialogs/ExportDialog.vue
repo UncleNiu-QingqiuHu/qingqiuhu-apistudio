@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { api } from "../api";
+import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
 import { copyText } from "../utils";
 
@@ -42,7 +43,7 @@ watch(format, () => {
 
 async function copy() {
   const ok = await copyText(content.value);
-  store.notify(ok ? "导出内容已复制" : "复制失败", ok ? "ok" : "err");
+  store.notify(ok ? t("export.copied") : t("common.copyFailed"), ok ? "ok" : "err");
 }
 
 function close() {
@@ -53,23 +54,23 @@ function close() {
 <template>
   <div v-if="open" class="modal-mask" @click.self="close">
     <div class="modal wide">
-      <div class="modal-head">导出项目「{{ projectName }}」</div>
+      <div class="modal-head">{{ t("export.title", { name: projectName }) }}</div>
       <div class="modal-body">
         <div class="row">
-          <label class="muted">格式</label>
+          <label class="muted">{{ t("export.format") }}</label>
           <select v-model="format" class="select" style="width: 220px">
-            <option value="apistudio">Apistudio JSON（可再导入本工具）</option>
+            <option value="apistudio">{{ t("export.apistudio") }}</option>
             <option value="postman">Postman Collection v2.1</option>
           </select>
           <span class="spacer"></span>
-          <button class="btn sm" :disabled="busy" @click="load">重新生成</button>
+          <button class="btn sm" :disabled="busy" @click="load">{{ t("export.regenerate") }}</button>
         </div>
         <div v-if="error" class="pill err">{{ error }}</div>
         <textarea v-else v-model="content" class="textarea" rows="14" readonly></textarea>
       </div>
       <div class="modal-foot">
-        <button class="btn" :disabled="!content" @click="copy">复制全部</button>
-        <button class="btn primary" @click="close">关闭</button>
+        <button class="btn" :disabled="!content" @click="copy">{{ t("export.copyAll") }}</button>
+        <button class="btn primary" @click="close">{{ t("common.close") }}</button>
       </div>
     </div>
   </div>

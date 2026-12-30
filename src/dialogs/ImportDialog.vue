@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { api } from "../api";
+import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
 
 const props = defineProps<{ open: boolean }>();
@@ -34,15 +35,15 @@ async function onFile(e: Event) {
 
 async function submit() {
   if (!content.value.trim()) {
-    error.value = "请粘贴内容或选择文件";
+    error.value = t("import.needContent");
     return;
   }
   busy.value = true;
   error.value = "";
   try {
     const summary = await api.importCollection(store.activeProjectId, format.value, content.value);
-    const warnings = summary.warnings.length ? `；提示：${summary.warnings.join("；")}` : "";
-    store.notify(`导入完成：接口 ${summary.api_count} 个、目录 ${summary.folder_count} 个、环境 ${summary.env_count} 个${warnings}`, "ok");
+    const warnings = summary.warnings.length ? t("import.warnSuffix", { warnings: summary.warnings.join("; ") }) : "";
+    store.notify(t("import.done", { apis: summary.api_count, folders: summary.folder_count, envs: summary.env_count }) + warnings, "ok");
     emit("imported", summary.project_id);
     emit("update:open", false);
   } catch (e) {
@@ -60,28 +61,28 @@ function close() {
 <template>
   <div v-if="open" class="modal-mask" @click.self="close">
     <div class="modal wide">
-      <div class="modal-head">导入集合（导入会新建一个项目，不影响现有数据）</div>
+      <div class="modal-head">{{ t("import.title") }}</div>
       <div class="modal-body">
         <div class="row wrap">
-          <label class="muted">格式</label>
+          <label class="muted">{{ t("import.format") }}</label>
           <select v-model="format" class="select" style="width: 180px">
-            <option value="auto">自动识别</option>
+            <option value="auto">{{ t("import.auto") }}</option>
             <option value="postman">Postman Collection v2.1</option>
             <option value="openapi">OpenAPI 3 / Swagger 2 (JSON)</option>
-            <option value="apistudio">Apistudio 导出 JSON</option>
+            <option value="apistudio">{{ t("import.apistudio") }}</option>
           </select>
           <label class="btn sm">
-            选择 JSON 文件
+            {{ t("import.pickFile") }}
             <input type="file" accept=".json,application/json" style="display: none" @change="onFile" />
           </label>
-          <span class="muted small">也支持直接粘贴到下方</span>
+          <span class="muted small">{{ t("import.pasteNote") }}</span>
         </div>
-        <textarea v-model="content" class="textarea" rows="12" placeholder="粘贴 Postman Collection / OpenAPI / Apistudio 导出的 JSON 内容"></textarea>
+        <textarea v-model="content" class="textarea" rows="12" :placeholder="t('import.contentPh')"></textarea>
         <div v-if="error" class="pill err">{{ error }}</div>
       </div>
       <div class="modal-foot">
-        <button class="btn" @click="close">取消</button>
-        <button class="btn primary" :disabled="busy" @click="submit">{{ busy ? "导入中…" : "开始导入" }}</button>
+        <button class="btn" @click="close">{{ t("common.cancel") }}</button>
+        <button class="btn primary" :disabled="busy" @click="submit">{{ busy ? t("import.busy") : t("import.submit") }}</button>
       </div>
     </div>
   </div>

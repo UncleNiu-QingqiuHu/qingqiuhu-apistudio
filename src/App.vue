@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { t, toggleLocale, locale } from "./i18n";
 import { errText, useAppStore } from "./stores/app";
+import { theme, toggleTheme } from "./theme";
 import type { ApiDoc, ViewKey } from "./types";
 import FolderNode from "./components/FolderNode.vue";
 import RequestTab from "./components/RequestTab.vue";
@@ -19,20 +21,23 @@ const importOpen = ref(false);
 const exportOpen = ref(false);
 const booted = ref(false);
 
-const NAV: { key: ViewKey; label: string; icon: string }[] = [
-  { key: "workbench", label: "接口调试", icon: "⚡" },
-  { key: "tests", label: "自动化测试", icon: "✓" },
-  { key: "flows", label: "流程测试", icon: "⇉" },
-  { key: "mock", label: "Mock 服务", icon: "◍" },
-  { key: "history", label: "历史记录", icon: "◷" },
-  { key: "agent", label: "AI Agent", icon: "✦" },
-  { key: "environments", label: "环境变量", icon: "⚙" },
-  { key: "settings", label: "设置", icon: "☰" },
+const NAV: { key: ViewKey; labelKey: Parameters<typeof t>[0]; icon: string }[] = [
+  { key: "workbench", labelKey: "nav.workbench", icon: "⚡" },
+  { key: "tests", labelKey: "nav.tests", icon: "✓" },
+  { key: "flows", labelKey: "nav.flows", icon: "⇉" },
+  { key: "mock", labelKey: "nav.mock", icon: "◍" },
+  { key: "history", labelKey: "nav.history", icon: "◷" },
+  { key: "agent", labelKey: "nav.agent", icon: "✦" },
+  { key: "environments", labelKey: "nav.environments", icon: "⚙" },
+  { key: "settings", labelKey: "nav.settings", icon: "☰" },
 ];
 
 const rootFolders = computed(() => store.folders.filter((f) => f.parent_id === 0));
 const rootApis = computed(() => store.apis.filter((a) => a.folder_id === 0));
 const version = computed(() => store.appInfo?.version ?? "0.0.0");
+const themeTitle = computed(() =>
+  t("top.toggleThemeTitle", { theme: theme.value === "dark" ? t("top.themeDark") : t("top.themeLight") }),
+);
 
 onMounted(async () => {
   await store.bootstrap();
@@ -54,7 +59,7 @@ async function onEnvChange(e: Event) {
 }
 
 async function newProject() {
-  const name = await store.askText("新建项目", "请输入项目名称", "新项目");
+  const name = await store.askText(t("app.newProjectTitle"), t("app.newProjectPrompt"), t("app.newProjectDefault"));
   if (!name || !name.trim()) return;
   try {
     await store.createProject(name.trim());
@@ -66,7 +71,7 @@ async function newProject() {
 async function renameCurrentProject() {
   const p = store.activeProject;
   if (!p) return;
-  const name = await store.askText("重命名项目", "请输入新的项目名称", p.name);
+  const name = await store.askText(t("app.renameProjectTitle"), t("app.renameProjectPrompt"), p.name);
   if (!name || !name.trim()) return;
   try {
     await store.renameProject(p.id, name.trim());
@@ -85,7 +90,7 @@ async function deleteCurrentProject() {
 }
 
 async function newRootFolder() {
-  const name = await store.askText("新建目录", "请输入目录名称", "新建目录");
+  const name = await store.askText(t("app.newFolderTitle"), t("app.newFolderPrompt"), t("app.newFolderDefault"));
   if (!name || !name.trim()) return;
   try {
     await store.createFolder(0, name.trim());
@@ -104,12 +109,12 @@ function openApiRow(apiDoc: ApiDoc) {
 
 function onImported(projectId: number) {
   void store.reloadProjects(projectId).then(() => {
-    store.notify("导入完成，已切换到新项目", "ok");
+    store.notify(t("app.importDone"), "ok");
   });
 }
 
 function quickStart() {
-  store.createTab({ name: "新建请求" });
+  store.createTab({ name: t("app.newRequest") });
 }
 </script>
 
@@ -117,30 +122,37 @@ function quickStart() {
   <div class="shell">
     <header class="topbar">
       <div class="brand">
-        <span class="logo">青</span>
+        <img class="logo" src="/logo.svg" alt="青丘湖 API Studio" />
         <span class="brand-name">青丘湖 API Studio</span>
         <span class="pill info">v{{ version }}</span>
       </div>
       <div class="spacer"></div>
       <div class="row top-ctl">
-        <select class="select proj-select" :value="store.activeProjectId" title="当前项目" @change="onProjectChange">
-          <option v-if="!store.projects.length" :value="0">暂无项目</option>
-          <option v-for="p in store.projects" :key="p.id" :value="p.id">项目：{{ p.name }}</option>
+        <select class="select proj-select" :value="store.activeProjectId" :title="t('top.projectPrefix', { name: store.activeProject?.name ?? '' })" @change="onProjectChange">
+          <option v-if="!store.projects.length" :value="0">{{ t("top.noProject") }}</option>
+          <option v-for="p in store.projects" :key="p.id" :value="p.id">{{ t("top.projectPrefix", { name: p.name }) }}</option>
         </select>
-        <button class="btn sm" title="新建项目" @click="newProject">+ 项目</button>
-        <button class="btn sm" title="重命名当前项目" :disabled="!store.activeProject" @click="renameCurrentProject">改名</button>
-        <button class="btn sm danger" title="删除当前项目" :disabled="!store.activeProject" @click="deleteCurrentProject">删除</button>
+        <button class="btn sm" :title="t('top.newProject')" @click="newProject">+ {{ t("top.newProjectBtn") }}</button>
+        <button class="btn sm" :title="t('top.renameProject')" :disabled="!store.activeProject" @click="renameCurrentProject">{{ t("top.rename") }}</button>
+        <button class="btn sm danger" :title="t('top.deleteProject')" :disabled="!store.activeProject" @click="deleteCurrentProject">{{ t("common.delete") }}</button>
         <span class="divider"></span>
-        <select class="select env-top" :value="store.activeEnvId" title="当前环境" @change="onEnvChange">
-          <option v-if="!store.environments.length" :value="0">暂无环境</option>
-          <option v-for="e in store.environments" :key="e.id" :value="e.id">环境：{{ e.name }}</option>
+        <select class="select env-top" :value="store.activeEnvId" :title="t('top.envPrefix', { name: store.activeEnv?.name ?? '' })" @change="onEnvChange">
+          <option v-if="!store.environments.length" :value="0">{{ t("top.noEnv") }}</option>
+          <option v-for="e in store.environments" :key="e.id" :value="e.id">{{ t("top.envPrefix", { name: e.name }) }}</option>
         </select>
-        <span class="pill" :class="store.mockStatus.running ? 'ok' : ''" title="本地 Mock 服务状态">
-          Mock {{ store.mockStatus.running ? `:${store.mockStatus.port}` : "未启动" }}
+        <span class="pill" :class="store.mockStatus.running ? 'ok' : ''" :title="t('top.mockStatusTitle')">
+          Mock {{ store.mockStatus.running ? `:${store.mockStatus.port}` : t("top.mockNotRunning") }}
         </span>
         <span class="divider"></span>
-        <button class="btn sm" @click="importOpen = true">导入</button>
-        <button class="btn sm" :disabled="!store.activeProject" @click="exportOpen = true">导出</button>
+        <button class="btn sm" @click="importOpen = true">{{ t("top.import") }}</button>
+        <button class="btn sm" :disabled="!store.activeProject" @click="exportOpen = true">{{ t("top.export") }}</button>
+        <span class="divider"></span>
+        <button class="btn sm icon-toggle" :title="themeTitle" :aria-label="themeTitle" @click="toggleTheme">
+          <span>{{ theme === "dark" ? "☀" : "☾" }}</span>
+        </button>
+        <button class="btn sm lang-toggle" :title="t('top.langTitle')" :aria-label="t('top.langTitle')" @click="toggleLocale">
+          {{ locale === "en" ? "中" : "EN" }}
+        </button>
       </div>
     </header>
 
@@ -151,21 +163,21 @@ function quickStart() {
           :key="n.key"
           class="rail-item"
           :class="{ active: store.currentView === n.key }"
-          :title="n.label"
+          :title="t(n.labelKey)"
           @click="switchView(n.key)"
         >
           <span class="rail-icon">{{ n.icon }}</span>
-          <span class="rail-label">{{ n.label }}</span>
+          <span class="rail-label">{{ t(n.labelKey) }}</span>
         </button>
       </nav>
 
       <aside class="sidebar">
         <div class="side-head">
-          <span class="ellipsis side-title" :title="store.activeProject?.name ?? '未选择项目'">
-            {{ store.activeProject?.name ?? "未选择项目" }}
+          <span class="ellipsis side-title" :title="store.activeProject?.name ?? t('side.noProject')">
+            {{ store.activeProject?.name ?? t("side.noProject") }}
           </span>
-          <button class="btn xs" title="新建接口" :disabled="!store.activeProject" @click="newRootApi">+ 接口</button>
-          <button class="btn xs" title="新建目录" :disabled="!store.activeProject" @click="newRootFolder">+ 目录</button>
+          <button class="btn xs" :title="t('side.newApiTitle')" :disabled="!store.activeProject" @click="newRootApi">+ {{ t("side.btnApi") }}</button>
+          <button class="btn xs" :title="t('side.newFolderTitle')" :disabled="!store.activeProject" @click="newRootFolder">+ {{ t("side.btnFolder") }}</button>
         </div>
         <div class="side-scroll">
           <template v-if="store.activeProject">
@@ -173,20 +185,20 @@ function quickStart() {
             <div v-for="api in rootApis" :key="api.id" class="root-api" @click="openApiRow(api)">
               <span class="method" :class="`m-${api.method}`">{{ api.method }}</span>
               <span class="ellipsis api-name" :title="api.url">{{ api.name }}</span>
-              <button class="mini-danger" title="删除接口" @click.stop="store.deleteApi(api)">×</button>
+              <button class="mini-danger" :title="t('side.deleteApiTitle')" @click.stop="store.deleteApi(api)">×</button>
             </div>
             <div v-if="!rootFolders.length && !rootApis.length" class="empty side-empty">
-              <span>项目为空</span>
-              <button class="btn sm" @click="newRootApi">新建第一个接口</button>
+              <span>{{ t("side.projectEmpty") }}</span>
+              <button class="btn sm" @click="newRootApi">{{ t("side.firstApi") }}</button>
             </div>
           </template>
           <div v-else class="empty side-empty">
-            <span>还没有项目</span>
-            <button class="btn sm primary" @click="newProject">新建项目</button>
+            <span>{{ t("side.noProjects") }}</span>
+            <button class="btn sm primary" @click="newProject">{{ t("top.newProject") }}</button>
           </div>
         </div>
         <div class="side-foot">
-          <span class="muted small">接口 {{ store.apis.length }} 个 · 目录 {{ store.folders.length }} 个</span>
+          <span class="muted small">{{ t("side.foot", { apis: store.apis.length, folders: store.folders.length }) }}</span>
         </div>
       </aside>
 
@@ -195,30 +207,30 @@ function quickStart() {
           <div class="tabbar">
             <div class="tabbar-scroll">
               <div
-                v-for="t in store.tabs"
-                :key="t.key"
+                v-for="tk in store.tabs"
+                :key="tk.key"
                 class="ttab"
-                :class="{ active: t.key === store.activeTabKey }"
-                :title="t.name"
-                @click="store.activeTabKey = t.key"
-                @auxclick.middle.prevent="store.closeTabGuarded(t.key)"
+                :class="{ active: tk.key === store.activeTabKey }"
+                :title="tk.name"
+                @click="store.activeTabKey = tk.key"
+                @auxclick.middle.prevent="store.closeTabGuarded(tk.key)"
               >
-                <span class="method" :class="`m-${t.spec.method}`">{{ t.spec.method }}</span>
-                <span class="ttab-name ellipsis">{{ t.name }}</span>
-                <span v-if="t.dirty" class="dot" title="未保存"></span>
-                <span class="ttab-close" title="关闭标签页" @click.stop="store.closeTabGuarded(t.key)">×</span>
+                <span class="method" :class="`m-${tk.spec.method}`">{{ tk.spec.method }}</span>
+                <span class="ttab-name ellipsis">{{ tk.name }}</span>
+                <span v-if="tk.dirty" class="dot" :title="t('tab.unsavedTitle')"></span>
+                <span class="ttab-close" :title="t('tab.closeTitle')" @click.stop="store.closeTabGuarded(tk.key)">×</span>
               </div>
             </div>
-            <button class="btn ghost sm" title="新建请求" @click="quickStart">+ 新建请求</button>
+            <button class="btn ghost sm" :title="t('tab.newRequest')" @click="quickStart">+ {{ t("tab.newRequest") }}</button>
           </div>
           <div class="workbench-body">
             <RequestTab v-if="store.activeTab" :key="store.activeTab.key" :tab="store.activeTab" />
             <div v-else class="empty welcome">
-              <h3>开始调试接口</h3>
-              <p>从左侧选择已保存的接口，或直接新建一个请求；支持环境变量、预/后执行脚本、断言、代码生成与本地 Mock。</p>
+              <h3>{{ t("welcome.title") }}</h3>
+              <p>{{ t("welcome.desc") }}</p>
               <div class="row">
-                <button class="btn primary" @click="quickStart">新建请求</button>
-                <button class="btn" @click="importOpen = true">导入 Postman / OpenAPI</button>
+                <button class="btn primary" @click="quickStart">{{ t("app.newRequest") }}</button>
+                <button class="btn" @click="importOpen = true">{{ t("welcome.import") }}</button>
               </div>
             </div>
           </div>
@@ -257,19 +269,19 @@ function quickStart() {
           />
         </div>
         <div class="modal-foot">
-          <button class="btn" @click="store.resolveDialog(null)">取消</button>
+          <button class="btn" @click="store.resolveDialog(null)">{{ t("common.cancel") }}</button>
           <button
             class="btn"
             :class="store.dialog.kind === 'confirm' ? 'danger' : 'primary'"
             @click="store.resolveDialog(store.dialog.kind === 'confirm' ? 'yes' : store.dialog.value)"
           >
-            {{ store.dialog.kind === "confirm" ? "确认" : "确定" }}
+            {{ store.dialog.kind === "confirm" ? t("common.confirm") : t("common.ok") }}
           </button>
         </div>
       </div>
     </div>
 
-    <div v-if="!booted && !store.toast" class="boot-mask">正在加载本地数据…</div>
+    <div v-if="!booted && !store.toast" class="boot-mask">{{ t("boot.loading") }}</div>
   </div>
 </template>
 
@@ -289,43 +301,66 @@ function quickStart() {
   padding: 0 12px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
+  overflow: hidden;
 }
 .brand {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: none;
 }
 .logo {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border-radius: 6px;
-  background: linear-gradient(135deg, #2563eb, #7c3aed);
-  color: #fff;
-  font-weight: 700;
-  font-size: 13px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
+  flex: none;
 }
 .brand-name {
   font-weight: 700;
   font-size: 14px;
   letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 .top-ctl {
   gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+.top-ctl::-webkit-scrollbar {
+  display: none;
+}
+.top-ctl > * {
+  flex: none;
 }
 .proj-select {
-  width: 190px;
+  width: 180px;
 }
 .env-top {
-  width: 160px;
+  width: 150px;
+}
+@media (max-width: 1260px) {
+  .brand-name {
+    display: none;
+  }
 }
 .divider {
   width: 1px;
   height: 20px;
   background: var(--border);
   margin: 0 2px;
+}
+.icon-toggle,
+.lang-toggle {
+  min-width: 28px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.lang-toggle {
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 .body {
   flex: 1;
@@ -335,7 +370,7 @@ function quickStart() {
 .rail {
   width: 76px;
   flex: none;
-  background: #1e293b;
+  background: var(--rail-bg);
   display: flex;
   flex-direction: column;
   padding: 8px 4px;
@@ -351,13 +386,13 @@ function quickStart() {
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: #94a3b8;
+  color: var(--rail-text);
   cursor: pointer;
   font-size: 11.5px;
 }
 .rail-item:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #e2e8f0;
+  background: var(--rail-hover-bg);
+  color: var(--rail-hover-text);
 }
 .rail-item.active {
   background: var(--primary);
@@ -415,7 +450,7 @@ function quickStart() {
   cursor: pointer;
 }
 .root-api:hover {
-  background: #edf1f7;
+  background: var(--row-hover);
 }
 .root-api .method {
   width: 42px;
@@ -459,7 +494,7 @@ function quickStart() {
   align-items: center;
   gap: 4px;
   padding: 0 6px 0 0;
-  background: #f5f7fa;
+  background: var(--tabbar-bg);
   border-bottom: 1px solid var(--border);
 }
 .tabbar-scroll {
@@ -485,7 +520,7 @@ function quickStart() {
   user-select: none;
 }
 .ttab:hover {
-  background: #eef1f6;
+  background: var(--ttab-hover);
 }
 .ttab.active {
   background: var(--panel);
@@ -542,17 +577,17 @@ function quickStart() {
   z-index: 200;
   padding: 8px 16px;
   border-radius: 6px;
-  background: #1e293b;
+  background: var(--toast-bg);
   color: #fff;
   font-size: 12.5px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+  box-shadow: 0 8px 24px var(--modal-shadow);
   max-width: 70vw;
 }
 .toast.ok {
-  background: #166534;
+  background: var(--toast-ok);
 }
 .toast.err {
-  background: #b91c1c;
+  background: var(--toast-err);
 }
 .toast-enter-active,
 .toast-leave-active {
@@ -567,7 +602,7 @@ function quickStart() {
   position: fixed;
   inset: 0;
   z-index: 300;
-  background: rgba(238, 241, 245, 0.86);
+  background: var(--boot-mask);
   display: flex;
   align-items: center;
   justify-content: center;

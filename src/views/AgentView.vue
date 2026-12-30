@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api } from "../api";
+import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
 import type { AgentMessage, AgentToolTrace } from "../types";
 
@@ -33,13 +34,7 @@ const scroller = ref<HTMLDivElement | null>(null);
 let turnSeq = 0;
 let unlisten: UnlistenFn | null = null;
 
-const EXAMPLES = [
-  "列出当前项目里的所有接口，并指出缺少描述或断言的接口",
-  "帮我新建一个 GET 接口，请求 https://httpbin.org/get，并添加 200 状态码断言",
-  "把当前项目里返回非 200 的接口跑一遍，总结哪些失败",
-  "给「登录」接口写一个测试集并运行，告诉我结果",
-  "导入这段 OpenAPI JSON：{...}",
-];
+const EXAMPLES = computed(() => [t("agent.ex.1"), t("agent.ex.2"), t("agent.ex.3"), t("agent.ex.4"), t("agent.ex.5")]);
 
 onMounted(async () => {
   try {
@@ -70,9 +65,9 @@ function scrollToBottom() {
 
 function historyForApi(): AgentMessage[] {
   const list: AgentMessage[] = [];
-  for (const t of turns.value) {
-    if (t.pending || t.error) continue;
-    list.push({ role: t.role, content: t.content });
+  for (const turn of turns.value) {
+    if (turn.pending || turn.error) continue;
+    list.push({ role: turn.role, content: turn.content });
   }
   return list;
 }
@@ -91,7 +86,7 @@ async function send(text?: string) {
   try {
     const history = historyForApi();
     const reply = await api.agentChat(history);
-    replyTurn.content = reply.content || "（模型没有返回文本，可能已通过工具完成操作）";
+    replyTurn.content = reply.content || t("agent.noText");
     replyTurn.steps = reply.steps;
     replyTurn.pending = false;
     if (reply.steps.some((s) => s.ok)) {
@@ -132,77 +127,75 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
-function goto(path: "settings" | "environments") {
-  if (path === "settings") store.goto("settings");
-  else store.goto("environments");
+function gotoSettings() {
+  store.goto("settings");
 }
 </script>
 
 <template>
   <div class="view">
     <div class="view-head">
-      <h3>AI Agent</h3>
+      <h3>{{ t("agent.title") }}</h3>
       <span class="muted small">
-        模型：{{ store.settings.agent.model || "未配置" }} · 端点：{{ store.settings.agent.base_url || "未配置" }}
+        {{ t("agent.meta", { model: store.settings.agent.model || t("agent.notConfigured"), url: store.settings.agent.base_url || t("agent.notConfigured") }) }}
       </span>
-      <span v-if="!store.settings.agent.api_key" class="pill warn">尚未配置 API Key</span>
+      <span v-if="!store.settings.agent.api_key" class="pill warn">{{ t("agent.noKeyPill") }}</span>
       <span class="spacer"></span>
-      <button class="btn sm" @click="goto('settings')">模型设置</button>
-      <button class="btn sm" :disabled="sending || !turns.length" @click="clearChat">清空对话</button>
+      <button class="btn sm" @click="gotoSettings">{{ t("agent.modelSettings") }}</button>
+      <button class="btn sm" :disabled="sending || !turns.length" @click="clearChat">{{ t("agent.clearChat") }}</button>
     </div>
 
     <div v-if="!store.settings.agent.api_key" class="banner">
-      <span>还没有填写模型 API Key。请到「设置」里配置兼容 OpenAI 协议的 Base URL、API Key 与模型名，Agent 才能调用工具操作你的项目。</span>
-      <button class="btn sm primary" @click="goto('settings')">前往设置</button>
+      <span>{{ t("agent.banner") }}</span>
+      <button class="btn sm primary" @click="gotoSettings">{{ t("agent.goSettings") }}</button>
     </div>
 
     <section ref="scroller" class="chat panel">
       <div v-if="!turns.length" class="empty">
-        <h4>让 Agent 直接操作青丘湖 API Studio</h4>
+        <h4>{{ t("agent.emptyTitle") }}</h4>
         <p class="muted small" style="max-width: 620px; line-height: 1.75; margin: 0">
-          Agent 通过同一套工具（与 MCP 服务共享）读取项目、检索和新建接口、发送请求、管理环境与 Mock、运行测试集与流程，并生成调用代码或解析 cURL。
-          它只能看到你本地数据库里的内容，发送请求会经过你配置的环境与变量。
+          {{ t("agent.emptyDesc") }}
         </p>
         <div class="examples">
           <button v-for="(ex, i) in EXAMPLES" :key="i" class="example" @click="send(ex)">{{ ex }}</button>
         </div>
       </div>
 
-      <div v-for="t in turns" :key="t.id" class="turn" :class="t.role">
-        <div class="avatar">{{ t.role === "user" ? "我" : "AI" }}</div>
+      <div v-for="turn in turns" :key="turn.id" class="turn" :class="turn.role">
+        <div class="avatar">{{ turn.role === "user" ? t("agent.me") : t("agent.ai") }}</div>
         <div class="bubble">
-          <template v-if="t.role === 'user'">
-            <div class="text">{{ t.content }}</div>
+          <template v-if="turn.role === 'user'">
+            <div class="text">{{ turn.content }}</div>
           </template>
           <template v-else>
-            <div v-if="t.pending" class="pending">
+            <div v-if="turn.pending" class="pending">
               <div v-if="liveEvents.length" class="live-events">
                 <div v-for="(ev, i) in liveEvents.filter((x) => x.type === 'tool_call').slice(-6)" :key="i" class="live-tool">
-                  <span class="pill info">调用工具</span>
+                  <span class="pill info">{{ t("agent.callingTool") }}</span>
                   <code>{{ ev.name }}</code>
                   <pre v-if="ev.arguments">{{ formatArgs(ev.arguments) }}</pre>
                 </div>
               </div>
               <div v-if="liveText" class="text live-text">{{ liveText }}</div>
-              <div class="thinking"><span class="spinner"></span>Agent 正在思考并调用工具…</div>
+              <div class="thinking"><span class="spinner"></span>{{ t("agent.thinking") }}</div>
             </div>
             <template v-else>
-              <div v-if="t.content" class="text">{{ t.content }}</div>
-              <div v-if="t.steps && t.steps.length" class="steps">
-                <details v-for="(s, i) in t.steps" :key="i" class="step" :open="!s.ok">
+              <div v-if="turn.content" class="text">{{ turn.content }}</div>
+              <div v-if="turn.steps && turn.steps.length" class="steps">
+                <details v-for="(s, i) in turn.steps" :key="i" class="step" :open="!s.ok">
                   <summary>
-                    <span class="pill" :class="s.ok ? 'ok' : 'err'">{{ s.ok ? "成功" : "失败" }}</span>
+                    <span class="pill" :class="s.ok ? 'ok' : 'err'">{{ s.ok ? t("agent.stepOk") : t("agent.stepFail") }}</span>
                     <code>{{ s.name }}</code>
                   </summary>
                   <div class="step-detail">
-                    <div class="muted small">参数</div>
+                    <div class="muted small">{{ t("agent.params") }}</div>
                     <pre>{{ formatArgs(s.arguments) }}</pre>
-                    <div class="muted small">结果</div>
+                    <div class="muted small">{{ t("agent.result") }}</div>
                     <pre>{{ s.result }}</pre>
                   </div>
                 </details>
               </div>
-              <div v-if="t.error" class="err-box">请求失败：{{ t.error }}</div>
+              <div v-if="turn.error" class="err-box">{{ t("agent.requestFailed", { error: turn.error }) }}</div>
             </template>
           </template>
         </div>
@@ -214,14 +207,14 @@ function goto(path: "settings" | "environments") {
         v-model="input"
         class="composer-input"
         rows="3"
-        placeholder="描述你想做的事，例如：帮我给当前项目新建一个查询用户列表的接口，并补上 200 状态码断言。Ctrl+Enter 发送"
+        :placeholder="t('agent.placeholder')"
         :disabled="sending"
         @keydown="onKeydown"
       ></textarea>
       <div class="composer-foot">
-        <span class="muted small">模型通过工具调用操作本地数据；修改类操作会立即生效，请确认后再让 Agent 删除内容。</span>
+        <span class="muted small">{{ t("agent.composerNote") }}</span>
         <span class="spacer"></span>
-        <button class="btn primary" :disabled="sending || !input.trim()" @click="send()">{{ sending ? "生成中…" : "发送" }}</button>
+        <button class="btn primary" :disabled="sending || !input.trim()" @click="send()">{{ sending ? t("agent.generating") : t("agent.send") }}</button>
       </div>
     </section>
   </div>
@@ -254,7 +247,7 @@ function goto(path: "settings" | "environments") {
   padding: 8px 12px;
   border-radius: var(--radius);
   background: var(--warn-soft);
-  color: #92400e;
+  color: var(--warn-text);
   font-size: 12.5px;
   flex: none;
 }
@@ -312,10 +305,10 @@ function goto(path: "settings" | "environments") {
   font-size: 11px;
   font-weight: 700;
   color: #fff;
-  background: #64748b;
+  background: var(--avatar-bg);
 }
 .turn.assistant .avatar {
-  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  background: linear-gradient(135deg, #2da4a8, #2563eb 60%, #7c3aed);
 }
 .bubble {
   max-width: min(820px, 82%);
@@ -365,7 +358,7 @@ function goto(path: "settings" | "environments") {
   flex-basis: 100%;
   max-height: 120px;
   overflow: auto;
-  background: #fff;
+  background: var(--code-bg);
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 6px;
@@ -381,7 +374,7 @@ function goto(path: "settings" | "environments") {
 .spinner {
   width: 11px;
   height: 11px;
-  border: 2px solid #cbd5e1;
+  border: 2px solid var(--spinner-track);
   border-top-color: var(--primary);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
@@ -418,7 +411,7 @@ function goto(path: "settings" | "environments") {
 .step-detail pre {
   max-height: 200px;
   overflow: auto;
-  background: #fff;
+  background: var(--code-bg);
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 6px;
@@ -450,6 +443,7 @@ function goto(path: "settings" | "environments") {
   line-height: 1.6;
   font-family: inherit;
   background: transparent;
+  color: var(--text);
 }
 .composer-foot {
   display: flex;

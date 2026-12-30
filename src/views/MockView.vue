@@ -2,9 +2,10 @@
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { api } from "../api";
 import KvEditor from "../components/KvEditor.vue";
+import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
 import type { MockRule } from "../types";
-import { copyText } from "../utils";
+import { copyText, deepClone } from "../utils";
 
 const store = useAppStore();
 const rules = ref<MockRule[]>([]);
@@ -19,7 +20,7 @@ function emptyRule(): MockRule {
   return {
     id: 0,
     project_id: store.activeProjectId,
-    name: "新建规则",
+    name: t("mock.newRuleName"),
     method: "GET",
     path: "/api/hello",
     status_code: 200,
@@ -72,21 +73,21 @@ watch(
 
 function newRule() {
   if (!store.activeProjectId) {
-    store.notify("请先选择项目", "err");
+    store.notify(t("mock.pickProject"), "err");
     return;
   }
   current.value = emptyRule();
 }
 
 function selectRule(r: MockRule) {
-  current.value = structuredClone(r);
+  current.value = deepClone(r);
 }
 
 async function saveRule(): Promise<MockRule | null> {
   const cur = current.value;
   if (!cur) return null;
   if (!cur.path.trim()) {
-    store.notify("匹配路径不能为空", "err");
+    store.notify(t("mock.pathRequired"), "err");
     return null;
   }
   try {
@@ -97,10 +98,10 @@ async function saveRule(): Promise<MockRule | null> {
       path: cur.path.trim().startsWith("/") ? cur.path.trim() : `/${cur.path.trim()}`,
     };
     const saved = await api.saveMockRule(payload);
-    current.value = structuredClone(saved);
+    current.value = deepClone(saved);
     await load();
     await refreshStatus();
-    store.notify("Mock 规则已保存", "ok");
+    store.notify(t("mock.saved"), "ok");
     return saved;
   } catch (e) {
     store.notify(errText(e), "err");
@@ -109,14 +110,14 @@ async function saveRule(): Promise<MockRule | null> {
 }
 
 async function removeRule(r: MockRule) {
-  const ok = await store.askConfirm(`确认删除 Mock 规则「${r.name}」？`, "删除规则");
+  const ok = await store.askConfirm(t("mock.deleteConfirm", { name: r.name }), t("mock.deleteTitle"));
   if (!ok) return;
   try {
     await api.deleteMockRule(r.id);
     if (current.value?.id === r.id) current.value = null;
     await load();
     await refreshStatus();
-    store.notify("规则已删除", "ok");
+    store.notify(t("mock.deleted"), "ok");
   } catch (e) {
     store.notify(errText(e), "err");
   }
@@ -127,7 +128,7 @@ async function start() {
   busy.value = true;
   try {
     store.mockStatus = await api.mockStart(port.value);
-    store.notify(`Mock 服务已启动：${store.mockStatus.url}`, "ok");
+    store.notify(t("mock.started", { url: store.mockStatus.url }), "ok");
   } catch (e) {
     store.notify(errText(e), "err");
   } finally {
@@ -140,7 +141,7 @@ async function stop() {
   busy.value = true;
   try {
     store.mockStatus = await api.mockStop();
-    store.notify("Mock 服务已停止", "ok");
+    store.notify(t("mock.stoppedMsg"), "ok");
   } catch (e) {
     store.notify(errText(e), "err");
   } finally {
@@ -150,7 +151,7 @@ async function stop() {
 
 async function copyUrl() {
   const ok = await copyText(store.mockStatus.url);
-  store.notify(ok ? "已复制 Mock 地址" : "复制失败", ok ? "ok" : "err");
+  store.notify(ok ? t("mock.copiedUrl") : t("common.copyFailed"), ok ? "ok" : "err");
 }
 
 function formatTime(iso: string): string {
@@ -161,90 +162,90 @@ function formatTime(iso: string): string {
 <template>
   <div class="view">
     <div class="view-head">
-      <h3>Mock 服务</h3>
-      <span class="muted small">在本地起一个轻量 HTTP 服务，按规则返回预设响应，便于前后端联调</span>
+      <h3>{{ t("mock.title") }}</h3>
+      <span class="muted small">{{ t("mock.subtitle") }}</span>
       <span class="spacer"></span>
-      <button class="btn sm" :disabled="!store.activeProjectId" @click="newRule">+ 新建规则</button>
+      <button class="btn sm" :disabled="!store.activeProjectId" @click="newRule">{{ t("mock.newRule") }}</button>
     </div>
 
     <section class="panel status-bar">
       <span class="pill" :class="store.mockStatus.running ? 'ok' : ''">
-        {{ store.mockStatus.running ? "运行中" : "未启动" }}
+        {{ store.mockStatus.running ? t("mock.running") : t("mock.stopped") }}
       </span>
       <label class="row small">
-        <span class="muted">端口</span>
+        <span class="muted">{{ t("mock.port") }}</span>
         <input v-model.number="port" class="input port-input" type="number" min="1024" max="65535" :disabled="store.mockStatus.running" />
       </label>
-      <button v-if="!store.mockStatus.running" class="btn sm primary" :disabled="busy" @click="start">启动服务</button>
-      <button v-else class="btn sm danger" :disabled="busy" @click="stop">停止服务</button>
+      <button v-if="!store.mockStatus.running" class="btn sm primary" :disabled="busy" @click="start">{{ t("mock.start") }}</button>
+      <button v-else class="btn sm danger" :disabled="busy" @click="stop">{{ t("mock.stop") }}</button>
       <template v-if="store.mockStatus.running">
         <code class="mock-url">http://127.0.0.1:{{ store.mockStatus.port }}{{ current?.path || "/api/hello" }}</code>
-        <button class="btn sm" @click="copyUrl">复制地址</button>
+        <button class="btn sm" @click="copyUrl">{{ t("mock.copyUrl") }}</button>
       </template>
       <span class="spacer"></span>
-      <span class="muted small">当前项目规则 {{ rules.length }} 条 · 匹配：精确路径或 <code>/prefix/*</code> 前缀，方法支持 ANY</span>
+      <span class="muted small">{{ t("mock.rulesSummary", { n: rules.length }) }}</span>
     </section>
 
     <div class="grid">
       <section class="pane rules">
-        <div class="pane-head">规则列表</div>
+        <div class="pane-head">{{ t("mock.rules") }}</div>
         <div class="pane-body">
-          <div v-if="!rules.length" class="empty">暂无 Mock 规则</div>
+          <div v-if="!rules.length" class="empty">{{ t("mock.emptyRules") }}</div>
           <div v-for="r in rules" :key="r.id" class="rule-item" :class="{ active: current?.id === r.id }" @click="selectRule(r)">
             <span class="method" :class="`m-${r.method === 'ANY' ? 'GET' : r.method}`">{{ r.method }}</span>
             <span class="mono ellipsis rule-path" :title="r.path">{{ r.path }}</span>
             <span class="pill" :class="r.enabled ? 'ok' : ''">{{ r.status_code }}</span>
-            <button class="btn xs danger" @click.stop="removeRule(r)">删</button>
+            <button class="btn xs danger" @click.stop="removeRule(r)">{{ t("mock.delete") }}</button>
           </div>
         </div>
       </section>
 
       <section class="pane editor">
         <div class="pane-head">
-          规则编辑
+          {{ t("mock.edit") }}
           <span class="spacer"></span>
-          <button class="btn sm primary" :disabled="!current" @click="saveRule">保存规则</button>
+          <button class="btn sm primary" :disabled="!current" @click="saveRule">{{ t("mock.saveRule") }}</button>
         </div>
         <div class="pane-body pad">
-          <div v-if="!current" class="empty">从左侧选择规则，或点击「+ 新建规则」</div>
+          <div v-if="!current" class="empty">{{ t("mock.pick") }}</div>
           <template v-else>
             <div class="form-grid">
               <div class="field">
-                <label>规则名称</label>
-                <input v-model="current.name" class="input" placeholder="规则名称" />
+                <label>{{ t("mock.name") }}</label>
+                <input v-model="current.name" class="input" :placeholder="t('mock.namePh')" />
               </div>
               <div class="field">
-                <label>匹配方法</label>
+                <label>{{ t("mock.method") }}</label>
                 <select v-model="current.method" class="select">
                   <option v-for="m in METHODS" :key="m" :value="m">{{ m }}</option>
                 </select>
               </div>
               <div class="field">
-                <label>匹配路径（支持 <code>/api/*</code> 前缀）</label>
-                <input v-model="current.path" class="input mono" placeholder="/api/users" />
+                <label>{{ t("mock.path") }}</label>
+                <input v-model="current.path" class="input mono" :placeholder="t('mock.pathPh')" />
               </div>
               <div class="field">
-                <label>响应状态码</label>
+                <label>{{ t("mock.statusCode") }}</label>
                 <input v-model.number="current.status_code" class="input" type="number" min="100" max="599" />
               </div>
               <div class="field">
-                <label>延迟响应（毫秒）</label>
+                <label>{{ t("mock.delay") }}</label>
                 <input v-model.number="current.delay_ms" class="input" type="number" min="0" max="60000" />
               </div>
               <div class="field">
-                <label>是否启用</label>
+                <label>{{ t("mock.enabled") }}</label>
                 <label class="row" style="height: 28px">
                   <input v-model="current.enabled" type="checkbox" />
-                  <span class="small">启用该规则</span>
+                  <span class="small">{{ t("mock.enabledLabel") }}</span>
                 </label>
               </div>
             </div>
             <div class="field">
-              <label>响应头</label>
-              <KvEditor v-model:rows="current.headers" key-placeholder="Header 名称" value-placeholder="Header 值" />
+              <label>{{ t("mock.respHeaders") }}</label>
+              <KvEditor v-model:rows="current.headers" :key-placeholder="t('kv.headerName')" :value-placeholder="t('kv.headerValue')" />
             </div>
             <div class="field">
-              <label>响应体</label>
+              <label>{{ t("mock.respBody") }}</label>
               <textarea v-model="current.body" class="code-area" rows="8" placeholder='{"code":0}'></textarea>
             </div>
           </template>
@@ -253,20 +254,20 @@ function formatTime(iso: string): string {
 
       <section class="pane logs">
         <div class="pane-head">
-          命中日志
+          {{ t("mock.logs") }}
           <span class="spacer"></span>
-          <span class="muted small">最近 {{ store.mockStatus.logs.length }} 条</span>
+          <span class="muted small">{{ t("mock.recentLogs", { n: store.mockStatus.logs.length }) }}</span>
         </div>
         <div class="pane-body">
-          <div v-if="!store.mockStatus.logs.length" class="empty">暂无请求</div>
+          <div v-if="!store.mockStatus.logs.length" class="empty">{{ t("mock.noRequests") }}</div>
           <table v-else class="tbl">
             <thead>
               <tr>
-                <th>时间</th>
-                <th>方法</th>
-                <th>路径</th>
-                <th>命中规则</th>
-                <th>状态</th>
+                <th>{{ t("mock.col.time") }}</th>
+                <th>{{ t("mock.col.method") }}</th>
+                <th>{{ t("mock.col.path") }}</th>
+                <th>{{ t("mock.col.rule") }}</th>
+                <th>{{ t("mock.col.status") }}</th>
               </tr>
             </thead>
             <tbody>
@@ -276,7 +277,7 @@ function formatTime(iso: string): string {
                 <td class="mono small ellipsis" style="max-width: 240px" :title="h.path">{{ h.path }}</td>
                 <td>
                   <span v-if="h.matched" class="pill ok ellipsis" style="max-width: 120px">{{ h.rule_name }}</span>
-                  <span v-else class="pill err">未命中</span>
+                  <span v-else class="pill err">{{ t("mock.miss") }}</span>
                 </td>
                 <td class="mono">{{ h.status }}</td>
               </tr>
@@ -373,11 +374,11 @@ function formatTime(iso: string): string {
   border: 1px solid transparent;
 }
 .rule-item:hover {
-  background: #f3f6fa;
+  background: var(--item-hover);
 }
 .rule-item.active {
   background: var(--primary-soft);
-  border-color: #c7d8fb;
+  border-color: var(--primary-border);
 }
 .rule-item .method {
   width: 44px;

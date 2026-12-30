@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { api } from "../api";
+import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
 import type { RequestSpec } from "../types";
 import { copyText } from "../utils";
@@ -50,7 +51,7 @@ watch(language, () => {
 
 async function copy() {
   const ok = await copyText(code.value);
-  store.notify(ok ? "代码已复制" : "复制失败", ok ? "ok" : "err");
+  store.notify(ok ? t("codegen.copied") : t("common.copyFailed"), ok ? "ok" : "err");
 }
 
 function close() {
@@ -61,23 +62,23 @@ function close() {
 <template>
   <div v-if="open" class="modal-mask" @click.self="close">
     <div class="modal wide">
-      <div class="modal-head">生成代码</div>
+      <div class="modal-head">{{ t("codegen.title") }}</div>
       <div class="modal-body">
         <div class="row">
-          <label class="muted" style="width: 70px">语言</label>
+          <label class="muted" style="width: 70px">{{ t("codegen.language") }}</label>
           <select v-model="language" class="select" style="width: 240px">
             <option v-for="l in languages" :key="l.value" :value="l.value">{{ l.label }}</option>
           </select>
-          <span class="muted small">已按当前环境变量替换 &#123;&#123;变量&#125;&#125;</span>
+          <span class="muted small">{{ t("codegen.varsNote") }}</span>
           <span class="spacer"></span>
-          <button class="btn sm" :disabled="loading" @click="generate">重新生成</button>
+          <button class="btn sm" :disabled="loading" @click="generate">{{ t("codegen.regenerate") }}</button>
         </div>
         <div v-if="error" class="pill err">{{ error }}</div>
         <pre v-else class="code-box">{{ code }}</pre>
       </div>
       <div class="modal-foot">
-        <button class="btn" @click="copy">复制代码</button>
-        <button class="btn primary" @click="close">关闭</button>
+        <button class="btn" @click="copy">{{ t("codegen.copy") }}</button>
+        <button class="btn primary" @click="close">{{ t("common.close") }}</button>
       </div>
     </div>
   </div>

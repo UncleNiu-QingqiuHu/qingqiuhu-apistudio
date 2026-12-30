@@ -2,6 +2,8 @@
 import { onMounted, ref, watch } from "vue";
 import { api } from "../api";
 import KvEditor from "../components/KvEditor.vue";
+import { t } from "../i18n";
+import { deepClone } from "../utils";
 import { errText, useAppStore } from "../stores/app";
 import type { Environment, KV } from "../types";
 
@@ -13,7 +15,7 @@ const savingGlobal = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
 
 function syncGlobal() {
-  globalDraft.value = structuredClone(store.globalVars);
+  globalDraft.value = deepClone(store.globalVars);
   globalDirty.value = false;
 }
 
@@ -34,25 +36,25 @@ watch(
 );
 
 function newEnv() {
-  current.value = { id: 0, name: "新建环境", vars: [], created_at: "", updated_at: "" };
+  current.value = { id: 0, name: t("env.newName"), vars: [], created_at: "", updated_at: "" };
 }
 
 function selectEnv(e: Environment) {
-  current.value = structuredClone(e);
+  current.value = deepClone(e);
 }
 
 async function saveEnvEnv(): Promise<Environment | null> {
   const cur = current.value;
   if (!cur) return null;
   if (!cur.name.trim()) {
-    store.notify("环境名称不能为空", "err");
+    store.notify(t("env.nameRequired"), "err");
     return null;
   }
   try {
     const saved = await api.saveEnvironment({ ...cur, name: cur.name.trim() });
-    current.value = structuredClone(saved);
+    current.value = deepClone(saved);
     await store.refreshEnvironments();
-    store.notify("环境已保存", "ok");
+    store.notify(t("env.saved"), "ok");
     return saved;
   } catch (e) {
     store.notify(errText(e), "err");
@@ -62,10 +64,10 @@ async function saveEnvEnv(): Promise<Environment | null> {
 
 async function removeEnv(e: Environment) {
   if (store.environments.length <= 1) {
-    store.notify("至少需要保留一个环境", "err");
+    store.notify(t("env.keepOne"), "err");
     return;
   }
-  const ok = await store.askConfirm(`确认删除环境「${e.name}」？其中的变量会一并删除。`, "删除环境");
+  const ok = await store.askConfirm(t("env.deleteConfirm", { name: e.name }), t("env.deleteTitle"));
   if (!ok) return;
   try {
     await api.deleteEnvironment(e.id);
@@ -75,7 +77,7 @@ async function removeEnv(e: Environment) {
       const first = store.environments[0];
       if (first) await store.selectEnv(first.id);
     }
-    store.notify("环境已删除", "ok");
+    store.notify(t("env.deleted"), "ok");
   } catch (err) {
     store.notify(errText(err), "err");
   }
@@ -83,15 +85,15 @@ async function removeEnv(e: Environment) {
 
 async function activate(e: Environment) {
   await store.selectEnv(e.id);
-  store.notify(`当前环境已切换为「${e.name}」`, "ok");
+  store.notify(t("env.switched", { name: e.name }), "ok");
 }
 
 async function saveGlobal() {
   savingGlobal.value = true;
   try {
-    await store.saveSettings({ ...store.settings, global_vars: structuredClone(globalDraft.value) });
+    await store.saveSettings({ ...store.settings, global_vars: deepClone(globalDraft.value) });
     globalDirty.value = false;
-    store.notify("全局变量已保存", "ok");
+    store.notify(t("env.globalsSaved"), "ok");
   } catch (e) {
     store.notify(errText(e), "err");
   } finally {
@@ -121,9 +123,9 @@ function importVars(e: Event) {
           description: "",
         }));
       }
-      store.notify(`已解析 ${current.value!.vars.length} 个变量，记得点击保存`, "ok");
+      store.notify(t("env.parsed", { n: current.value!.vars.length }), "ok");
     } catch {
-      store.notify("文件不是合法的 JSON 对象或变量数组", "err");
+      store.notify(t("env.badJson"), "err");
     }
     input.value = "";
   });
@@ -147,50 +149,50 @@ function exportVars() {
 <template>
   <div class="view">
     <div class="view-head">
-      <h3>环境变量</h3>
-      <span class="muted small">变量优先级：全局变量 &lt; 环境变量 &lt; 运行时变量（脚本 set / 流程提取），请求中通过 &#123;&#123;变量名&#125;&#125; 引用</span>
+      <h3>{{ t("env.title") }}</h3>
+      <span class="muted small">{{ t("env.subtitle") }}</span>
       <span class="spacer"></span>
-      <button class="btn sm primary" @click="newEnv">+ 新建环境</button>
+      <button class="btn sm primary" @click="newEnv">{{ t("env.new") }}</button>
     </div>
 
     <div class="grid">
       <section class="pane left">
-        <div class="pane-head">环境列表</div>
+        <div class="pane-head">{{ t("env.list") }}</div>
         <div class="pane-body">
           <div v-for="e in store.environments" :key="e.id" class="env-item" :class="{ active: current?.id === e.id, current: store.activeEnvId === e.id }" @click="selectEnv(e)">
             <div class="row">
               <span class="ellipsis" style="font-weight: 600">{{ e.name }}</span>
-              <span v-if="store.activeEnvId === e.id" class="pill ok">当前</span>
+              <span v-if="store.activeEnvId === e.id" class="pill ok">{{ t("env.current") }}</span>
             </div>
-            <div class="muted small">{{ e.vars.filter((v) => v.enabled && v.key.trim()).length }} 个变量</div>
+            <div class="muted small">{{ t("env.varCount", { n: e.vars.filter((v) => v.enabled && v.key.trim()).length }) }}</div>
             <div class="row" style="margin-top: 4px" @click.stop>
-              <button class="btn xs" :disabled="store.activeEnvId === e.id" @click="activate(e)">设为当前</button>
-              <button class="btn xs danger" @click="removeEnv(e)">删除</button>
+              <button class="btn xs" :disabled="store.activeEnvId === e.id" @click="activate(e)">{{ t("env.setCurrent") }}</button>
+              <button class="btn xs danger" @click="removeEnv(e)">{{ t("common.delete") }}</button>
             </div>
           </div>
-          <div v-if="!store.environments.length" class="empty">暂无环境</div>
+          <div v-if="!store.environments.length" class="empty">{{ t("env.empty") }}</div>
         </div>
       </section>
 
       <section class="pane">
         <div class="pane-head">
-          环境编辑
+          {{ t("env.editor") }}
           <span class="spacer"></span>
           <input ref="fileInput" type="file" accept=".json,application/json" style="display: none" @change="importVars" />
-          <button class="btn sm" :disabled="!current" @click="fileInput?.click()">导入变量</button>
-          <button class="btn sm" :disabled="!current" @click="exportVars">导出变量</button>
-          <button class="btn sm primary" :disabled="!current" @click="saveEnvEnv">保存环境</button>
+          <button class="btn sm" :disabled="!current" @click="fileInput?.click()">{{ t("env.importVars") }}</button>
+          <button class="btn sm" :disabled="!current" @click="exportVars">{{ t("env.exportVars") }}</button>
+          <button class="btn sm primary" :disabled="!current" @click="saveEnvEnv">{{ t("env.saveEnv") }}</button>
         </div>
         <div class="pane-body pad">
-          <div v-if="!current" class="empty">从左侧选择一个环境进行编辑，或新建环境</div>
+          <div v-if="!current" class="empty">{{ t("env.pick") }}</div>
           <template v-else>
             <div class="field">
-              <label>环境名称</label>
-              <input v-model="current.name" class="input" style="width: 320px" placeholder="如：开发环境 / 测试环境 / 生产环境" />
+              <label>{{ t("env.name") }}</label>
+              <input v-model="current.name" class="input" style="width: 320px" :placeholder="t('env.namePh')" />
             </div>
             <div class="field">
-              <label>环境变量（键和值都支持 &#123;&#123;变量&#125;&#125; 嵌套引用，值同样可引用全局变量）</label>
-              <KvEditor v-model:rows="current.vars" key-placeholder="变量名" value-placeholder="变量值" show-description />
+              <label>{{ t("env.varsLabel") }}</label>
+              <KvEditor v-model:rows="current.vars" :key-placeholder="t('kv.varName')" :value-placeholder="t('kv.varValue')" show-description />
             </div>
           </template>
         </div>
@@ -198,13 +200,13 @@ function exportVars() {
 
       <section class="pane">
         <div class="pane-head">
-          全局变量
+          {{ t("env.globals") }}
           <span class="spacer"></span>
-          <button class="btn sm primary" :disabled="!globalDirty || savingGlobal" @click="saveGlobal">{{ savingGlobal ? "保存中…" : "保存全局变量" }}</button>
+          <button class="btn sm primary" :disabled="!globalDirty || savingGlobal" @click="saveGlobal">{{ savingGlobal ? t("env.saving") : t("env.saveGlobals") }}</button>
         </div>
         <div class="pane-body pad" @input="globalDirty = true" @change="globalDirty = true">
-          <p class="hint">全局变量对所有项目与环境生效，优先级最低，可被同名环境变量覆盖。</p>
-          <KvEditor v-model:rows="globalDraft" key-placeholder="变量名" value-placeholder="变量值" show-description />
+          <p class="hint">{{ t("env.globalsHint") }}</p>
+          <KvEditor v-model:rows="globalDraft" :key-placeholder="t('kv.varName')" :value-placeholder="t('kv.varValue')" show-description />
         </div>
       </section>
     </div>
@@ -275,11 +277,11 @@ function exportVars() {
   border: 1px solid transparent;
 }
 .env-item:hover {
-  background: #f3f6fa;
+  background: var(--item-hover);
 }
 .env-item.active {
   background: var(--primary-soft);
-  border-color: #c7d8fb;
+  border-color: var(--primary-border);
 }
 .env-item.current .ellipsis {
   color: var(--primary);

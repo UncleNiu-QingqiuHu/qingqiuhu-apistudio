@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { t } from "../i18n";
 import { useAppStore } from "../stores/app";
 import type { HttpResponsePayload, RequestTabState } from "../types";
 import { copyText, formatBytes, formatJsonText, statusClass } from "../utils";
@@ -42,54 +43,54 @@ const setCookies = computed<CookieRow[]>(() => {
 async function copyBody() {
   const text = props.tab.respView === "pretty" ? prettyBody.value : (resp.value?.body ?? "");
   const ok = await copyText(text);
-  store.notify(ok ? "已复制到剪贴板" : "复制失败", ok ? "ok" : "err");
+  store.notify(ok ? t("common.copiedClipboard") : t("common.copyFailed"), ok ? "ok" : "err");
 }
 
 async function copyTextValue(text: string) {
   const ok = await copyText(text);
-  store.notify(ok ? "已复制到剪贴板" : "复制失败", ok ? "ok" : "err");
+  store.notify(ok ? t("common.copiedClipboard") : t("common.copyFailed"), ok ? "ok" : "err");
 }
 </script>
 
 <template>
   <div class="resp">
     <div v-if="tab.sendError" class="err-box">
-      <strong>请求失败：</strong>{{ tab.sendError }}
+      <strong>{{ t("resp.failed") }}</strong>{{ tab.sendError }}
     </div>
 
     <div v-else-if="!resp || !tab.outcome" class="empty resp-empty">
-      <p>还没有响应</p>
-      <p class="small">填写请求信息后点击「发送」（或按 Ctrl+Enter）查看结果</p>
+      <p>{{ t("resp.empty1") }}</p>
+      <p class="small">{{ t("resp.empty2") }}</p>
     </div>
 
     <template v-else>
       <div class="resp-head">
         <span class="pill" :class="statusClass(resp.status)">{{ resp.status }} {{ resp.status_text }}</span>
-        <span class="pill">耗时 {{ resp.duration_ms }} ms</span>
-        <span class="pill">大小 {{ formatBytes(resp.size_bytes) }}</span>
-        <span v-if="resp.truncated" class="pill warn" title="响应体超过 2MB 的部分只计数，不写入内存">已截断（保留前 2MB）</span>
+        <span class="pill">{{ t("resp.duration", { ms: resp.duration_ms }) }}</span>
+        <span class="pill">{{ t("resp.size", { size: formatBytes(resp.size_bytes) }) }}</span>
+        <span v-if="resp.truncated" class="pill warn" :title="t('resp.truncatedTitle')">{{ t("resp.truncated") }}</span>
         <span v-if="tests.length" class="pill" :class="testStat.failed ? 'err' : 'ok'">
-          测试 {{ testStat.passed }} 通过 / {{ testStat.failed }} 失败
+          {{ t("resp.testStat", { passed: testStat.passed, failed: testStat.failed }) }}
         </span>
-        <span v-if="tab.outcome.script_error" class="pill warn" :title="tab.outcome.script_error">脚本异常</span>
+        <span v-if="tab.outcome.script_error" class="pill warn" :title="tab.outcome.script_error">{{ t("resp.scriptError") }}</span>
         <span class="spacer"></span>
-        <span class="muted small">实际请求：{{ tab.outcome.request.method }} {{ tab.outcome.request.url }}</span>
+        <span class="muted small">{{ t("resp.actualRequest", { method: tab.outcome.request.method, url: tab.outcome.request.url }) }}</span>
       </div>
 
       <div class="tabs resp-tabs">
-        <span class="tab" :class="{ active: tab.respTab === 'body' }" @click="tab.respTab = 'body'">响应体</span>
+        <span class="tab" :class="{ active: tab.respTab === 'body' }" @click="tab.respTab = 'body'">{{ t("resp.tab.body") }}</span>
         <span class="tab" :class="{ active: tab.respTab === 'headers' }" @click="tab.respTab = 'headers'">
-          响应头 <em>{{ resp.headers.length }}</em>
+          {{ t("resp.tab.headers") }} <em>{{ resp.headers.length }}</em>
         </span>
         <span class="tab" :class="{ active: tab.respTab === 'cookies' }" @click="tab.respTab = 'cookies'">
-          Cookie <em>{{ setCookies.length }}</em>
+          {{ t("resp.tab.cookies") }} <em>{{ setCookies.length }}</em>
         </span>
-        <span class="tab" :class="{ active: tab.respTab === 'request' }" @click="tab.respTab = 'request'">实际请求</span>
+        <span class="tab" :class="{ active: tab.respTab === 'request' }" @click="tab.respTab = 'request'">{{ t("resp.tab.request") }}</span>
         <span class="tab" :class="{ active: tab.respTab === 'tests' }" @click="tab.respTab = 'tests'">
-          测试结果 <em>{{ tests.length }}</em>
+          {{ t("resp.tab.tests") }} <em>{{ tests.length }}</em>
         </span>
         <span class="tab" :class="{ active: tab.respTab === 'console' }" @click="tab.respTab = 'console'">
-          控制台 <em>{{ logs.length }}</em>
+          {{ t("resp.tab.console") }} <em>{{ logs.length }}</em>
         </span>
       </div>
 
@@ -98,13 +99,13 @@ async function copyTextValue(text: string) {
         <div v-if="tab.respTab === 'body'" class="pane">
           <div class="row toolbar">
             <div class="seg">
-              <button :class="{ on: tab.respView === 'pretty' }" @click="tab.respView = 'pretty'">Pretty</button>
-              <button :class="{ on: tab.respView === 'raw' }" @click="tab.respView = 'raw'">原始</button>
-              <button v-if="resp.content_kind === 'html'" :class="{ on: tab.respView === 'preview' }" @click="tab.respView = 'preview'">预览</button>
+              <button :class="{ on: tab.respView === 'pretty' }" @click="tab.respView = 'pretty'">{{ t("resp.pretty") }}</button>
+              <button :class="{ on: tab.respView === 'raw' }" @click="tab.respView = 'raw'">{{ t("resp.raw") }}</button>
+              <button v-if="resp.content_kind === 'html'" :class="{ on: tab.respView === 'preview' }" @click="tab.respView = 'preview'">{{ t("resp.preview") }}</button>
             </div>
             <span class="pill info">{{ resp.content_kind.toUpperCase() }}</span>
             <span class="spacer"></span>
-            <button class="btn sm" @click="copyBody">复制</button>
+            <button class="btn sm" @click="copyBody">{{ t("common.copy") }}</button>
           </div>
           <div class="scroll">
             <iframe
@@ -113,7 +114,7 @@ async function copyTextValue(text: string) {
               sandbox=""
               :srcdoc="resp.body"
             ></iframe>
-            <pre v-else class="code-view">{{ tab.respView === 'pretty' ? prettyBody : resp.body }}</pre>
+            <pre v-else class="code-view">{{ tab.respView === "pretty" ? prettyBody : resp.body }}</pre>
           </div>
         </div>
 
@@ -122,7 +123,7 @@ async function copyTextValue(text: string) {
           <div class="scroll">
             <table v-if="resp.headers.length" class="tbl">
               <thead>
-                <tr><th style="width: 240px">Header</th><th>Value</th></tr>
+                <tr><th style="width: 240px">{{ t("resp.colHeader") }}</th><th>{{ t("resp.colValue") }}</th></tr>
               </thead>
               <tbody>
                 <tr v-for="(h, i) in resp.headers" :key="i">
@@ -131,7 +132,7 @@ async function copyTextValue(text: string) {
                 </tr>
               </tbody>
             </table>
-            <div v-else class="empty">没有响应头</div>
+            <div v-else class="empty">{{ t("resp.noHeaders") }}</div>
           </div>
         </div>
 
@@ -140,7 +141,7 @@ async function copyTextValue(text: string) {
           <div class="scroll">
             <table v-if="setCookies.length" class="tbl">
               <thead>
-                <tr><th style="width: 180px">Name</th><th>Value</th><th>Attributes</th></tr>
+                <tr><th style="width: 180px">{{ t("resp.colName") }}</th><th>{{ t("resp.colValue") }}</th><th>{{ t("resp.colAttributes") }}</th></tr>
               </thead>
               <tbody>
                 <tr v-for="(c, i) in setCookies" :key="i">
@@ -150,7 +151,7 @@ async function copyTextValue(text: string) {
                 </tr>
               </tbody>
             </table>
-            <div v-else class="empty">响应未设置 Cookie</div>
+            <div v-else class="empty">{{ t("resp.noCookies") }}</div>
           </div>
         </div>
 
@@ -163,7 +164,7 @@ async function copyTextValue(text: string) {
             </div>
             <table class="tbl" style="margin-top: 8px">
               <thead>
-                <tr><th style="width: 240px">Header</th><th>Value</th></tr>
+                <tr><th style="width: 240px">{{ t("resp.colHeader") }}</th><th>{{ t("resp.colValue") }}</th></tr>
               </thead>
               <tbody>
                 <tr v-for="(h, i) in tab.outcome.request.headers" :key="i">
@@ -173,7 +174,7 @@ async function copyTextValue(text: string) {
               </tbody>
             </table>
             <template v-if="tab.outcome.request.body_preview">
-              <h4 style="margin: 12px 0 6px">请求体</h4>
+              <h4 style="margin: 12px 0 6px">{{ t("resp.reqBody") }}</h4>
               <pre class="code-view">{{ tab.outcome.request.body_preview }}</pre>
             </template>
           </div>
@@ -183,17 +184,17 @@ async function copyTextValue(text: string) {
         <div v-else-if="tab.respTab === 'tests'" class="pane">
           <div class="scroll">
             <div v-if="tab.outcome.script_error" class="err-box" style="margin: 8px">
-              <strong>脚本异常：</strong>{{ tab.outcome.script_error }}
+              <strong>{{ t("resp.scriptErrorPrefix") }}</strong>{{ tab.outcome.script_error }}
             </div>
-            <div v-if="!tests.length" class="empty">没有测试或断言结果。可在「断言」页配置断言，或在后执行脚本里用 pm.test() 编写测试。</div>
-            <div v-for="(t, i) in tests" :key="i" class="test-item" :class="t.passed ? 'pass' : 'fail'">
-              <span class="test-icon">{{ t.passed ? "✓" : "✗" }}</span>
+            <div v-if="!tests.length" class="empty">{{ t("resp.noTests") }}</div>
+            <div v-for="(tr, i) in tests" :key="i" class="test-item" :class="tr.passed ? 'pass' : 'fail'">
+              <span class="test-icon">{{ tr.passed ? "✓" : "✗" }}</span>
               <div class="test-main">
-                <div class="test-name">{{ t.name }}</div>
-                <div class="test-msg small" :class="t.passed ? 'muted' : ''">{{ t.message }}</div>
-                <div v-if="!t.passed && (t.expected || t.actual)" class="small muted">
-                  <span v-if="t.expected !== undefined">期望：<code>{{ t.expected }}</code>　</span>
-                  <span v-if="t.actual !== undefined">实际：<code>{{ t.actual }}</code></span>
+                <div class="test-name">{{ tr.name }}</div>
+                <div class="test-msg small" :class="tr.passed ? 'muted' : ''">{{ tr.message }}</div>
+                <div v-if="!tr.passed && (tr.expected || tr.actual)" class="small muted">
+                  <span v-if="tr.expected !== undefined">{{ t("resp.expected") }}<code>{{ tr.expected }}</code>　</span>
+                  <span v-if="tr.actual !== undefined">{{ t("resp.actual") }}<code>{{ tr.actual }}</code></span>
                 </div>
               </div>
             </div>
@@ -203,16 +204,16 @@ async function copyTextValue(text: string) {
         <!-- 控制台 -->
         <div v-else class="pane">
           <div class="scroll console">
-            <div v-if="tab.outcome.script_error" class="log-line error">脚本异常：{{ tab.outcome.script_error }}</div>
+            <div v-if="tab.outcome.script_error" class="log-line error">{{ t("resp.scriptErrorPrefix") }}{{ tab.outcome.script_error }}</div>
             <div v-for="(line, i) in logs" :key="i" class="log-line">{{ line }}</div>
-            <div v-if="!logs.length && !tab.outcome.script_error" class="empty">暂无脚本日志（console.log 的输出会显示在这里）</div>
+            <div v-if="!logs.length && !tab.outcome.script_error" class="empty">{{ t("resp.noLogs") }}</div>
           </div>
         </div>
       </div>
 
       <div class="resp-foot">
-        <button class="btn xs" @click="copyTextValue(resp.body)">复制原始响应</button>
-        <button class="btn xs" @click="copyTextValue(tab.outcome.request.url)">复制请求 URL</button>
+        <button class="btn xs" @click="copyTextValue(resp.body)">{{ t("resp.copyRaw") }}</button>
+        <button class="btn xs" @click="copyTextValue(tab.outcome.request.url)">{{ t("resp.copyUrl") }}</button>
       </div>
     </template>
   </div>
@@ -232,9 +233,9 @@ async function copyTextValue(text: string) {
 .err-box {
   margin: 10px;
   padding: 10px 12px;
-  border: 1px solid #f3b9b9;
+  border: 1px solid var(--danger-border);
   background: var(--danger-soft);
-  color: #9b1c1c;
+  color: var(--danger-text);
   border-radius: var(--radius);
   font-size: 12.5px;
   word-break: break-word;
@@ -270,7 +271,7 @@ async function copyTextValue(text: string) {
 }
 .toolbar {
   padding: 6px 12px;
-  border-bottom: 1px solid #eef1f5;
+  border-bottom: 1px solid var(--table-row-border);
   flex: none;
 }
 .seg {
@@ -281,10 +282,11 @@ async function copyTextValue(text: string) {
 }
 .seg button {
   border: none;
-  background: #fff;
+  background: var(--seg-bg);
   padding: 3px 10px;
   cursor: pointer;
   font-size: 12px;
+  color: var(--text);
 }
 .seg button + button {
   border-left: 1px solid var(--border-strong);
@@ -326,14 +328,14 @@ async function copyTextValue(text: string) {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   margin-bottom: 6px;
-  background: #fff;
+  background: var(--panel);
 }
 .test-item.pass {
   border-left: 3px solid var(--ok);
 }
 .test-item.fail {
   border-left: 3px solid var(--danger);
-  background: #fffafa;
+  background: var(--fail-bg);
 }
 .test-icon {
   font-weight: 700;
@@ -356,12 +358,12 @@ async function copyTextValue(text: string) {
   word-break: break-word;
 }
 .test-item.fail .test-msg {
-  color: #b91c1c;
+  color: var(--danger-text-2);
 }
 .console {
   font-family: var(--mono);
   font-size: 12px;
-  background: #fbfcfe;
+  background: var(--code-bg);
 }
 .log-line {
   padding: 2px 0;

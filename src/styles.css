@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg: #eef1f5;
   --panel: #ffffff;
   --panel-2: #f7f8fa;
@@ -10,19 +11,125 @@
   --primary: #2563eb;
   --primary-hover: #1d4ed8;
   --primary-soft: #eaf1ff;
+  --primary-border: #c7d8fb;
+  --focus-ring: rgba(37, 99, 235, 0.14);
   --danger: #dc2626;
   --danger-soft: #fdecec;
+  --danger-border: #f3b9b9;
+  --danger-text: #9b1c1c;
+  --danger-text-2: #b91c1c;
   --ok: #16a34a;
   --ok-soft: #e8f7ee;
   --warn: #d97706;
   --warn-soft: #fff4e0;
+  --warn-text: #92400e;
   --purple: #7c3aed;
+  --input-bg: #ffffff;
+  --btn-bg: #ffffff;
+  --btn-hover-border: #b9c2cf;
+  --ghost-hover: #e9edf3;
+  --row-hover: #edf1f7;
+  --item-hover: #f3f6fa;
+  --tabbar-bg: #f5f7fa;
+  --ttab-hover: #eef1f6;
+  --pill-bg: #eef1f5;
+  --code-bg: #fbfcfe;
+  --inline-code-bg: #eef1f5;
+  --inline-code-text: #334155;
+  --table-row-border: #edf0f4;
+  --table-hover: #f7f9fc;
+  --fail-bg: #fffafa;
+  --seg-bg: #ffffff;
+  --scrollbar: #c3cbd6;
+  --scrollbar-hover: #9aa5b5;
+  --rail-bg: #1e293b;
+  --rail-text: #94a3b8;
+  --rail-hover-bg: rgba(255, 255, 255, 0.08);
+  --rail-hover-text: #e2e8f0;
+  --toast-bg: #1e293b;
+  --toast-ok: #166534;
+  --toast-err: #b91c1c;
+  --boot-mask: rgba(238, 241, 245, 0.86);
+  --modal-mask: rgba(15, 23, 42, 0.38);
+  --modal-shadow: rgba(15, 23, 42, 0.28);
+  --avatar-bg: #64748b;
+  --spinner-track: #cbd5e1;
+  --m-get: #16a34a;
+  --m-post: #d97706;
+  --m-put: #2563eb;
+  --m-delete: #dc2626;
+  --m-patch: #7c3aed;
+  --m-other: #64748b;
   --radius: 6px;
   --mono: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
   font-family: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
   font-size: 13px;
   color: var(--text);
   background: var(--bg);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e1116;
+  --panel: #151a22;
+  --panel-2: #1a2029;
+  --border: #252d39;
+  --border-strong: #364152;
+  --text: #e6eaf0;
+  --text-2: #b4bccb;
+  --muted: #7f8a9c;
+  --primary: #5b93ff;
+  --primary-hover: #7aa7ff;
+  --primary-soft: rgba(91, 147, 255, 0.16);
+  --primary-border: rgba(91, 147, 255, 0.4);
+  --focus-ring: rgba(91, 147, 255, 0.25);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+  --danger-border: rgba(248, 113, 113, 0.38);
+  --danger-text: #fca5a5;
+  --danger-text-2: #fca5a5;
+  --ok: #4ade80;
+  --ok-soft: rgba(74, 222, 128, 0.14);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.14);
+  --warn-text: #fcd34d;
+  --purple: #a78bfa;
+  --input-bg: #10151c;
+  --btn-bg: #1b222c;
+  --btn-hover-border: #4a576a;
+  --ghost-hover: rgba(255, 255, 255, 0.07);
+  --row-hover: rgba(255, 255, 255, 0.06);
+  --item-hover: rgba(255, 255, 255, 0.05);
+  --tabbar-bg: #11161d;
+  --ttab-hover: rgba(255, 255, 255, 0.05);
+  --pill-bg: rgba(255, 255, 255, 0.08);
+  --code-bg: #0f141b;
+  --inline-code-bg: rgba(255, 255, 255, 0.08);
+  --inline-code-text: #cbd5e1;
+  --table-row-border: #222a35;
+  --table-hover: rgba(255, 255, 255, 0.04);
+  --fail-bg: rgba(248, 113, 113, 0.06);
+  --seg-bg: #1b222c;
+  --scrollbar: #3a4555;
+  --scrollbar-hover: #4d5a6e;
+  --rail-bg: #0b0f15;
+  --rail-text: #8b97a9;
+  --rail-hover-bg: rgba(255, 255, 255, 0.07);
+  --rail-hover-text: #e2e8f0;
+  --toast-bg: #2b3442;
+  --toast-ok: #166534;
+  --toast-err: #b91c1c;
+  --boot-mask: rgba(14, 17, 22, 0.88);
+  --modal-mask: rgba(0, 0, 0, 0.55);
+  --modal-shadow: rgba(0, 0, 0, 0.55);
+  --avatar-bg: #475569;
+  --spinner-track: #3a4555;
+  --m-get: #4ade80;
+  --m-post: #fbbf24;
+  --m-put: #60a5fa;
+  --m-delete: #f87171;
+  --m-patch: #c084fc;
+  --m-other: #94a3b8;
 }
 
 * {
@@ -37,12 +144,26 @@ body,
   overflow: hidden;
 }
 
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+
 button,
 input,
 select,
 textarea {
   font-family: inherit;
   font-size: 12.5px;
+  color: var(--text);
+}
+
+input[type="checkbox"] {
+  accent-color: var(--primary);
+}
+
+option {
+  background: var(--panel);
   color: var(--text);
 }
 
@@ -72,13 +193,13 @@ code {
   height: 9px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #c3cbd6;
+  background: var(--scrollbar);
   border-radius: 6px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #9aa5b5;
+  background: var(--scrollbar-hover);
   border: 2px solid transparent;
   background-clip: content-box;
 }
@@ -97,14 +218,14 @@ code {
   padding: 0 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  background: #fff;
+  background: var(--btn-bg);
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.12s, border-color 0.12s;
 }
 .btn:hover {
   background: var(--panel-2);
-  border-color: #b9c2cf;
+  border-color: var(--btn-hover-border);
 }
 .btn:disabled {
   opacity: 0.55;
@@ -120,7 +241,7 @@ code {
 }
 .btn.danger {
   color: var(--danger);
-  border-color: #f0b4b4;
+  border-color: var(--danger-border);
 }
 .btn.danger:hover {
   background: var(--danger-soft);
@@ -130,7 +251,7 @@ code {
   background: transparent;
 }
 .btn.ghost:hover {
-  background: #e9edf3;
+  background: var(--ghost-hover);
 }
 .btn.sm {
   height: 24px;
@@ -151,7 +272,7 @@ code {
   padding: 0 8px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  background: #fff;
+  background: var(--input-bg);
   outline: none;
   transition: border-color 0.12s, box-shadow 0.12s;
 }
@@ -159,7 +280,7 @@ code {
 .select:focus,
 .textarea:focus {
   border-color: var(--primary);
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 .textarea {
   height: auto;
@@ -228,23 +349,23 @@ code {
   letter-spacing: 0.02em;
 }
 .m-GET {
-  color: #16a34a;
+  color: var(--m-get);
 }
 .m-POST {
-  color: #d97706;
+  color: var(--m-post);
 }
 .m-PUT {
-  color: #2563eb;
+  color: var(--m-put);
 }
 .m-DELETE {
-  color: #dc2626;
+  color: var(--m-delete);
 }
 .m-PATCH {
-  color: #7c3aed;
+  color: var(--m-patch);
 }
 .m-HEAD,
 .m-OPTIONS {
-  color: #64748b;
+  color: var(--m-other);
 }
 
 .pill {
@@ -255,8 +376,10 @@ code {
   padding: 0 7px;
   border-radius: 10px;
   font-size: 11.5px;
-  background: #eef1f5;
+  background: var(--pill-bg);
   color: var(--text-2);
+  white-space: nowrap;
+  flex: none;
 }
 .pill.ok {
   background: var(--ok-soft);
@@ -309,7 +432,7 @@ code {
 .kv-row input[type="text"]:focus,
 .kv-row input:not([type]):focus {
   border-color: var(--primary);
-  background: #fff;
+  background: var(--input-bg);
 }
 .kv-head span {
   font-size: 11px;
@@ -386,11 +509,11 @@ code {
 }
 .tbl td {
   padding: 7px 10px;
-  border-bottom: 1px solid #edf0f4;
+  border-bottom: 1px solid var(--table-row-border);
   vertical-align: middle;
 }
 .tbl tr:hover td {
-  background: #f7f9fc;
+  background: var(--table-hover);
 }
 
 /* ---------- 编辑器占位 ---------- */
@@ -405,18 +528,19 @@ code {
   padding: 8px;
   outline: none;
   resize: vertical;
-  background: #fbfcfe;
+  background: var(--code-bg);
+  color: var(--text);
 }
 .code-area:focus {
   border-color: var(--primary);
-  background: #fff;
+  background: var(--input-bg);
 }
 
 /* ---------- 弹窗 ---------- */
 .modal-mask {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.38);
+  background: var(--modal-mask);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -425,7 +549,7 @@ code {
 .modal {
   background: var(--panel);
   border-radius: 10px;
-  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.28);
+  box-shadow: 0 18px 48px var(--modal-shadow);
   width: 560px;
   max-width: calc(100vw - 48px);
   max-height: calc(100vh - 80px);

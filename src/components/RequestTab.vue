@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { t } from "../i18n";
 import { useAppStore } from "../stores/app";
 import type { KV, RequestTabState } from "../types";
 import CodeGenDialog from "../dialogs/CodeGenDialog.vue";
@@ -31,9 +32,9 @@ const bodyPlaceholder = computed(() => {
     case "xml":
       return "<root><name>{{name}}</name></root>";
     case "binary":
-      return "本地文件绝对路径（文件不存在时按原始文本发送）";
+      return t("req.bodyPh.binary");
     default:
-      return "请求体内容，支持 {{变量}}";
+      return t("req.bodyPh.default");
   }
 });
 
@@ -66,68 +67,68 @@ function onKeydown(e: KeyboardEvent) {
   <div class="rt" @keydown="onKeydown">
     <div class="rt-head" @input="mark" @change="mark">
       <div class="row">
-        <input v-model="tab.name" class="input name-input" placeholder="接口名称" />
-        <select class="select env-select" :value="store.activeEnvId" title="当前环境" @change="onEnvChange">
-          <option v-for="e in store.environments" :key="e.id" :value="e.id">环境：{{ e.name }}</option>
+        <input v-model="tab.name" class="input name-input" :placeholder="t('req.namePh')" />
+        <select class="select env-select" :value="store.activeEnvId" :title="t('req.envTitle')" @change="onEnvChange">
+          <option v-for="e in store.environments" :key="e.id" :value="e.id">{{ t("top.envPrefix", { name: e.name }) }}</option>
         </select>
-        <span v-if="tab.dirty" class="pill warn">未保存</span>
+        <span v-if="tab.dirty" class="pill warn">{{ t("req.unsaved") }}</span>
         <span v-if="tab.api_id" class="muted small">#{{ tab.api_id }}</span>
         <span class="spacer"></span>
-        <button class="btn" title="根据当前请求生成各语言调用代码" @click="codegenOpen = true">生成代码</button>
-        <button class="btn" @click="save">保存</button>
-        <button class="btn primary" :disabled="tab.sending" @click="send">{{ tab.sending ? "发送中…" : "发送" }}</button>
+        <button class="btn" :title="t('req.codegenTitle')" @click="codegenOpen = true">{{ t("req.codegen") }}</button>
+        <button class="btn" @click="save">{{ t("req.save") }}</button>
+        <button class="btn primary" :disabled="tab.sending" @click="send">{{ tab.sending ? t("req.sending") : t("req.send") }}</button>
       </div>
       <div class="row url-row">
         <MethodSelect v-model="tab.spec.method" />
         <input
           v-model="tab.spec.url"
           class="input url-input mono"
-          placeholder="请输入请求 URL，如 https://api.example.com/users，支持 {{变量}}"
+          :placeholder="t('req.urlPh')"
         />
       </div>
     </div>
 
     <div class="tabs rt-tabs">
       <span class="tab" :class="{ active: tab.reqTab === 'params' }" @click="tab.reqTab = 'params'">
-        Params <em v-if="paramCount">{{ paramCount }}</em>
+        {{ t("req.tab.params") }} <em v-if="paramCount">{{ paramCount }}</em>
       </span>
       <span class="tab" :class="{ active: tab.reqTab === 'headers' }" @click="tab.reqTab = 'headers'">
-        Headers <em v-if="headerCount">{{ headerCount }}</em>
+        {{ t("req.tab.headers") }} <em v-if="headerCount">{{ headerCount }}</em>
       </span>
       <span class="tab" :class="{ active: tab.reqTab === 'cookies' }" @click="tab.reqTab = 'cookies'">
-        Cookies <em v-if="cookieCount">{{ cookieCount }}</em>
+        {{ t("req.tab.cookies") }} <em v-if="cookieCount">{{ cookieCount }}</em>
       </span>
       <span class="tab" :class="{ active: tab.reqTab === 'auth' }" @click="tab.reqTab = 'auth'">
-        Auth <em v-if="tab.spec.auth.auth_type !== 'none'">●</em>
+        {{ t("req.tab.auth") }} <em v-if="tab.spec.auth.auth_type !== 'none'">●</em>
       </span>
       <span class="tab" :class="{ active: tab.reqTab === 'body' }" @click="tab.reqTab = 'body'">
-        Body <em v-if="tab.spec.body_type !== 'none'">●</em>
+        {{ t("req.tab.body") }} <em v-if="tab.spec.body_type !== 'none'">●</em>
       </span>
       <span class="tab" :class="{ active: tab.reqTab === 'pre' }" @click="tab.reqTab = 'pre'">
-        预执行脚本 <em v-if="tab.spec.pre_script.trim()">●</em>
+        {{ t("req.tab.pre") }} <em v-if="tab.spec.pre_script.trim()">●</em>
       </span>
       <span class="tab" :class="{ active: tab.reqTab === 'post' }" @click="tab.reqTab = 'post'">
-        后执行脚本 <em v-if="tab.spec.post_script.trim()">●</em>
+        {{ t("req.tab.post") }} <em v-if="tab.spec.post_script.trim()">●</em>
       </span>
       <span class="tab" :class="{ active: tab.reqTab === 'assertions' }" @click="tab.reqTab = 'assertions'">
-        断言 <em v-if="assertionCount">{{ assertionCount }}</em>
+        {{ t("req.tab.assertions") }} <em v-if="assertionCount">{{ assertionCount }}</em>
       </span>
     </div>
 
     <div class="rt-req" @input="mark" @change="mark">
       <div v-if="tab.reqTab === 'params'">
-        <p class="hint">查询参数会拼接到 URL 的 ? 之后（URL 里已有的查询串会保留），键和值都支持 &#123;&#123;变量&#125;&#125;。</p>
-        <KvEditor v-model:rows="tab.spec.query" key-placeholder="参数名" value-placeholder="参数值" show-description />
+        <p class="hint">{{ t("req.paramsHint") }}</p>
+        <KvEditor v-model:rows="tab.spec.query" :key-placeholder="t('kv.paramName')" :value-placeholder="t('kv.paramValue')" show-description />
       </div>
 
       <div v-else-if="tab.reqTab === 'headers'">
-        <p class="hint">请求头键值支持 &#123;&#123;变量&#125;&#125;；Content-Type 未手动指定时会按 Body 类型自动补全。</p>
-        <KvEditor v-model:rows="tab.spec.headers" key-placeholder="Header 名称" value-placeholder="Header 值" show-description />
+        <p class="hint">{{ t("req.headersHint") }}</p>
+        <KvEditor v-model:rows="tab.spec.headers" :key-placeholder="t('kv.headerName')" :value-placeholder="t('kv.headerValue')" show-description />
       </div>
 
       <div v-else-if="tab.reqTab === 'cookies'">
-        <p class="hint">启用的 Cookie 会合并为一条 <code>Cookie: k=v; k2=v2</code> 请求头发送。</p>
-        <KvEditor v-model:rows="tab.spec.cookies" key-placeholder="Cookie 名" value-placeholder="Cookie 值" show-description />
+        <p class="hint">{{ t("req.cookiesHint") }}</p>
+        <KvEditor v-model:rows="tab.spec.cookies" :key-placeholder="t('kv.cookieName')" :value-placeholder="t('kv.cookieValue')" show-description />
       </div>
 
       <div v-else-if="tab.reqTab === 'auth'">
@@ -136,62 +137,46 @@ function onKeydown(e: KeyboardEvent) {
 
       <div v-else-if="tab.reqTab === 'body'">
         <div class="row" style="margin-bottom: 8px">
-          <label class="muted small">Body 类型</label>
+          <label class="muted small">{{ t("req.bodyType") }}</label>
           <select v-model="tab.spec.body_type" class="select" style="width: 250px">
-            <option value="none">none（无请求体）</option>
+            <option value="none">{{ t("req.body.none") }}</option>
             <option value="json">application/json</option>
             <option value="xml">application/xml</option>
             <option value="text">text/plain</option>
             <option value="html">text/html</option>
             <option value="form_data">multipart/form-data</option>
             <option value="urlencoded">application/x-www-form-urlencoded</option>
-            <option value="graphql">GraphQL（JSON 体）</option>
-            <option value="binary">binary（文件或原始字节）</option>
+            <option value="graphql">{{ t("req.body.graphql") }}</option>
+            <option value="binary">{{ t("req.body.binary") }}</option>
           </select>
         </div>
-        <p v-if="tab.spec.body_type === 'none'" class="hint">该请求不携带请求体。选择其他类型可编辑请求内容。</p>
+        <p v-if="tab.spec.body_type === 'none'" class="hint">{{ t("req.bodyNoneHint") }}</p>
         <template v-else-if="tab.spec.body_type === 'form_data'">
-          <p class="hint">multipart 表单字段；字段值以 <code>@</code> 开头时按本地文件路径上传，如 <code>@C:\data\a.png</code>。</p>
-          <KvEditor v-model:rows="tab.spec.form_data" key-placeholder="字段名" value-placeholder="字段值（@路径 上传文件）" show-description />
+          <p class="hint">{{ t("req.formHint") }}</p>
+          <KvEditor v-model:rows="tab.spec.form_data" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.formValuePh')" show-description />
         </template>
         <template v-else-if="tab.spec.body_type === 'urlencoded'">
-          <p class="hint">按 application/x-www-form-urlencoded 编码后发送。</p>
-          <KvEditor v-model:rows="tab.spec.urlencoded" key-placeholder="字段名" value-placeholder="字段值" show-description />
+          <p class="hint">{{ t("req.urlencodedHint") }}</p>
+          <KvEditor v-model:rows="tab.spec.urlencoded" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.fieldValue')" show-description />
         </template>
         <template v-else>
           <textarea v-model="tab.spec.body" class="code-area" rows="9" :placeholder="bodyPlaceholder"></textarea>
-          <p v-if="tab.spec.body_type === 'binary'" class="hint">填写本地文件绝对路径时发送文件字节；否则按原始文本发送。</p>
+          <p v-if="tab.spec.body_type === 'binary'" class="hint">{{ t("req.binaryHint") }}</p>
         </template>
       </div>
 
       <div v-else-if="tab.reqTab === 'pre'">
-        <p class="hint">
-          预执行脚本在请求发出前运行（JS 语法），可修改变量、请求头与 URL。可用 API：<code>pm.variables/environment/globals.get/set</code>、<code>pm.request.headers.upsert/add/remove</code>、<code>pm.request.url</code>、<code>console.log</code>。
-        </p>
-        <textarea
-          v-model="tab.spec.pre_script"
-          class="code-area"
-          rows="10"
-          placeholder="// 示例：给所有请求带上动态 token&#10;const token = pm.environment.get('token');&#10;pm.request.headers.upsert('Authorization', 'Bearer ' + token);&#10;console.log('pre script done');"
-        ></textarea>
+        <p class="hint">{{ t("req.preHint") }}</p>
+        <textarea v-model="tab.spec.pre_script" class="code-area" rows="10" :placeholder="t('req.prePh')"></textarea>
       </div>
 
       <div v-else-if="tab.reqTab === 'post'">
-        <p class="hint">
-          后执行脚本在收到响应后运行，可用于提取变量、写测试。可用 API：<code>pm.response.json()/text()/code/status/responseTime/headers.get()</code>、<code>pm.test(name, fn)</code>、<code>pm.expect(...).to.equal/include/be.above/have.property/...</code>、<code>pm.environment.set</code>。
-        </p>
-        <textarea
-          v-model="tab.spec.post_script"
-          class="code-area"
-          rows="10"
-          placeholder="// 示例：断言并保存 token&#10;pm.test('状态码 200', function () { pm.response.to.have.status(200); });&#10;pm.test('code 为 0', function () { pm.expect(pm.response.json().code).to.equal(0); });&#10;pm.environment.set('token', pm.response.json().data.token);"
-        ></textarea>
+        <p class="hint">{{ t("req.postHint") }}</p>
+        <textarea v-model="tab.spec.post_script" class="code-area" rows="10" :placeholder="t('req.postPh')"></textarea>
       </div>
 
       <div v-else>
-        <p class="hint">
-          断言在请求返回后自动执行，适合做状态码、耗时、JSONPath 字段、响应头的基础校验；更复杂的逻辑请写在后执行脚本的 <code>pm.test</code> 里。
-        </p>
+        <p class="hint">{{ t("req.assertHint") }}</p>
         <AssertEditor v-model="tab.spec.assertions" />
       </div>
     </div>
@@ -270,9 +255,9 @@ function onKeydown(e: KeyboardEvent) {
   line-height: 1.6;
 }
 .hint code {
-  background: #eef1f5;
+  background: var(--inline-code-bg);
   padding: 1px 4px;
   border-radius: 3px;
-  color: #334155;
+  color: var(--inline-code-text);
 }
 </style>

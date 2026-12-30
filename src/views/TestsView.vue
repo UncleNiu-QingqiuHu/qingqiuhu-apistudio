@@ -2,6 +2,8 @@
 import { onMounted, ref, watch } from "vue";
 import { api } from "../api";
 import AssertEditor from "../components/AssertEditor.vue";
+import { t } from "../i18n";
+import { deepClone } from "../utils";
 import { errText, useAppStore } from "../stores/app";
 import type { SuiteReport, TestCase, TestCaseResult, TestSuite } from "../types";
 
@@ -54,7 +56,7 @@ watch(
 
 function apiName(id: number): string {
   const a = store.apis.find((x) => x.id === id);
-  return a ? a.name : id ? `#${id}（已删除）` : "未选择接口";
+  return a ? a.name : id ? t("tests.deletedApi", { id }) : t("tests.noApi");
 }
 
 function apiMethod(id: number): string {
@@ -63,13 +65,13 @@ function apiMethod(id: number): string {
 
 function newCase() {
   if (!store.activeProjectId) {
-    store.notify("请先选择项目", "err");
+    store.notify(t("tests.pickProject"), "err");
     return;
   }
   currentCase.value = {
     id: 0,
     project_id: store.activeProjectId,
-    name: "新建测试用例",
+    name: t("tests.newCaseName"),
     api_id: store.apis[0]?.id ?? 0,
     env_id: store.activeEnvId,
     assertions: [],
@@ -81,7 +83,7 @@ function newCase() {
 }
 
 function selectCase(c: TestCase) {
-  currentCase.value = structuredClone(c);
+  currentCase.value = deepClone(c);
   caseResult.value = null;
 }
 
@@ -89,14 +91,14 @@ async function saveCase(): Promise<TestCase | null> {
   const cur = currentCase.value;
   if (!cur) return null;
   if (!cur.name.trim()) {
-    store.notify("用例名称不能为空", "err");
+    store.notify(t("tests.nameRequired"), "err");
     return null;
   }
   try {
     const saved = await api.saveTestCase({ ...cur, name: cur.name.trim() });
-    currentCase.value = structuredClone(saved);
+    currentCase.value = deepClone(saved);
     await load();
-    store.notify("测试用例已保存", "ok");
+    store.notify(t("tests.caseSaved"), "ok");
     return saved;
   } catch (e) {
     store.notify(errText(e), "err");
@@ -105,13 +107,13 @@ async function saveCase(): Promise<TestCase | null> {
 }
 
 async function removeCase(c: TestCase) {
-  const ok = await store.askConfirm(`确认删除测试用例「${c.name}」？`, "删除用例");
+  const ok = await store.askConfirm(t("tests.deleteCaseConfirm", { name: c.name }), t("tests.deleteCaseTitle"));
   if (!ok) return;
   try {
     await api.deleteTestCase(c.id);
     if (currentCase.value?.id === c.id) currentCase.value = null;
     await load();
-    store.notify("用例已删除", "ok");
+    store.notify(t("tests.caseDeleted"), "ok");
   } catch (e) {
     store.notify(errText(e), "err");
   }
@@ -126,7 +128,7 @@ async function runCase(c: TestCase) {
       if (!saved) return;
       id = saved.id;
     } else {
-      store.notify("请先保存用例再运行", "err");
+      store.notify(t("tests.saveFirst"), "err");
       return;
     }
   }
@@ -135,7 +137,12 @@ async function runCase(c: TestCase) {
   try {
     const res = await api.runTestCase(id);
     caseResult.value = res;
-    store.notify(res.passed ? `用例通过（${res.status}，${res.duration_ms}ms）` : `用例失败：${res.error || res.status}`, res.passed ? "ok" : "err");
+    store.notify(
+      res.passed
+        ? t("tests.casePassed", { status: res.status, ms: res.duration_ms })
+        : t("tests.caseFailed", { reason: res.error || res.status }),
+      res.passed ? "ok" : "err",
+    );
     await store.refreshAfterRun();
   } catch (e) {
     store.notify(errText(e), "err");
@@ -146,13 +153,13 @@ async function runCase(c: TestCase) {
 
 function newSuite() {
   if (!store.activeProjectId) {
-    store.notify("请先选择项目", "err");
+    store.notify(t("tests.pickProject"), "err");
     return;
   }
   currentSuite.value = {
     id: 0,
     project_id: store.activeProjectId,
-    name: "新建测试集",
+    name: t("tests.newSuiteName"),
     case_ids: [],
     created_at: "",
     updated_at: "",
@@ -160,7 +167,7 @@ function newSuite() {
 }
 
 function selectSuite(s: TestSuite) {
-  currentSuite.value = structuredClone(s);
+  currentSuite.value = deepClone(s);
 }
 
 function toggleSuiteCase(caseId: number) {
@@ -175,14 +182,14 @@ async function saveSuite(): Promise<TestSuite | null> {
   const cur = currentSuite.value;
   if (!cur) return null;
   if (!cur.name.trim()) {
-    store.notify("测试集名称不能为空", "err");
+    store.notify(t("tests.suiteNameRequired"), "err");
     return null;
   }
   try {
     const saved = await api.saveTestSuite({ ...cur, name: cur.name.trim() });
-    currentSuite.value = structuredClone(saved);
+    currentSuite.value = deepClone(saved);
     await load();
-    store.notify("测试集已保存", "ok");
+    store.notify(t("tests.suiteSaved"), "ok");
     return saved;
   } catch (e) {
     store.notify(errText(e), "err");
@@ -191,13 +198,13 @@ async function saveSuite(): Promise<TestSuite | null> {
 }
 
 async function removeSuite(s: TestSuite) {
-  const ok = await store.askConfirm(`确认删除测试集「${s.name}」？`, "删除测试集");
+  const ok = await store.askConfirm(t("tests.deleteSuiteConfirm", { name: s.name }), t("tests.deleteSuiteTitle"));
   if (!ok) return;
   try {
     await api.deleteTestSuite(s.id);
     if (currentSuite.value?.id === s.id) currentSuite.value = null;
     await load();
-    store.notify("测试集已删除", "ok");
+    store.notify(t("tests.suiteDeleted"), "ok");
   } catch (e) {
     store.notify(errText(e), "err");
   }
@@ -212,7 +219,7 @@ async function runSuite(s: TestSuite) {
       if (!saved) return;
       id = saved.id;
     } else {
-      store.notify("请先保存测试集再运行", "err");
+      store.notify(t("tests.saveSuiteFirst"), "err");
       return;
     }
   }
@@ -221,7 +228,7 @@ async function runSuite(s: TestSuite) {
   try {
     const r = await api.runTestSuite(id);
     report.value = r;
-    store.notify(`测试集完成：通过 ${r.passed} / ${r.total}，失败 ${r.failed}`, r.failed === 0 ? "ok" : "err");
+    store.notify(t("tests.suiteDone", { passed: r.passed, total: r.total, failed: r.failed }), r.failed === 0 ? "ok" : "err");
     await store.refreshAfterRun();
   } catch (e) {
     store.notify(errText(e), "err");
@@ -238,20 +245,22 @@ function formatTime(iso: string): string {
 <template>
   <div class="view">
     <div class="view-head">
-      <h3>自动化测试</h3>
-      <span class="muted small">项目：{{ store.activeProject?.name ?? "未选择" }}，共 {{ cases.length }} 个用例、{{ suites.length }} 个测试集</span>
+      <h3>{{ t("tests.title") }}</h3>
+      <span class="muted small">
+        {{ t("tests.subtitle", { project: store.activeProject?.name ?? t("tests.none"), cases: cases.length, suites: suites.length }) }}
+      </span>
       <span class="spacer"></span>
-      <button class="btn sm" :disabled="loading" @click="load">刷新</button>
-      <button class="btn sm primary" :disabled="!store.activeProjectId" @click="newCase">+ 测试用例</button>
-      <button class="btn sm" :disabled="!store.activeProjectId" @click="newSuite">+ 测试集</button>
+      <button class="btn sm" :disabled="loading" @click="load">{{ t("common.refresh") }}</button>
+      <button class="btn sm primary" :disabled="!store.activeProjectId" @click="newCase">{{ t("tests.newCase") }}</button>
+      <button class="btn sm" :disabled="!store.activeProjectId" @click="newSuite">{{ t("tests.newSuite") }}</button>
     </div>
 
     <div class="grid">
       <!-- 用例列表 -->
       <section class="pane">
-        <div class="pane-head">用例列表</div>
+        <div class="pane-head">{{ t("tests.caseList") }}</div>
         <div class="pane-body">
-          <div v-if="!cases.length" class="empty">暂无测试用例<br />点击右上角「+ 测试用例」创建</div>
+          <div v-if="!cases.length" class="empty">{{ t("tests.casesEmpty") }}</div>
           <div
             v-for="c in cases"
             :key="c.id"
@@ -260,7 +269,7 @@ function formatTime(iso: string): string {
             @click="selectCase(c)"
           >
             <div class="item-main">
-              <span class="pill" :class="c.enabled ? 'ok' : ''">{{ c.enabled ? "启用" : "停用" }}</span>
+              <span class="pill" :class="c.enabled ? 'ok' : ''">{{ c.enabled ? t("tests.enabled") : t("tests.disabled") }}</span>
               <span class="ellipsis" :title="c.name">{{ c.name }}</span>
             </div>
             <div class="item-sub muted small ellipsis">
@@ -268,8 +277,8 @@ function formatTime(iso: string): string {
               {{ apiName(c.api_id) }}
             </div>
             <div class="item-actions" @click.stop>
-              <button class="btn xs" @click="selectCase(c); runCase(c)">运行</button>
-              <button class="btn xs danger" @click="removeCase(c)">删除</button>
+              <button class="btn xs" @click="selectCase(c); runCase(c)">{{ t("tests.run") }}</button>
+              <button class="btn xs danger" @click="removeCase(c)">{{ t("tests.delete") }}</button>
             </div>
           </div>
         </div>
@@ -278,45 +287,45 @@ function formatTime(iso: string): string {
       <!-- 用例编辑 -->
       <section class="pane">
         <div class="pane-head">
-          用例编辑
+          {{ t("tests.caseEdit") }}
           <span class="spacer"></span>
-          <button class="btn sm" :disabled="!currentCase || runningCase" @click="saveCase">保存</button>
+          <button class="btn sm" :disabled="!currentCase || runningCase" @click="saveCase">{{ t("common.save") }}</button>
           <button class="btn sm primary" :disabled="!currentCase || runningCase" @click="currentCase && runCase(currentCase)">
-            {{ runningCase ? "运行中…" : "运行用例" }}
+            {{ runningCase ? t("tests.running") : t("tests.runCase") }}
           </button>
         </div>
         <div class="pane-body pad">
-          <div v-if="!currentCase" class="empty">从左侧选择用例，或新建一个测试用例</div>
+          <div v-if="!currentCase" class="empty">{{ t("tests.pickCase") }}</div>
           <template v-else>
             <div class="form-grid">
               <div class="field">
-                <label>用例名称</label>
-                <input v-model="currentCase.name" class="input" placeholder="用例名称" />
+                <label>{{ t("tests.caseName") }}</label>
+                <input v-model="currentCase.name" class="input" :placeholder="t('tests.caseNamePh')" />
               </div>
               <div class="field">
-                <label>测试接口</label>
+                <label>{{ t("tests.targetApi") }}</label>
                 <select v-model.number="currentCase.api_id" class="select">
-                  <option :value="0">请选择接口</option>
+                  <option :value="0">{{ t("tests.pickApi") }}</option>
                   <option v-for="a in store.apis" :key="a.id" :value="a.id">{{ a.method }} {{ a.name }}</option>
                 </select>
               </div>
               <div class="field">
-                <label>运行环境</label>
+                <label>{{ t("tests.env") }}</label>
                 <select v-model.number="currentCase.env_id" class="select">
-                  <option :value="0">默认（当前激活环境）</option>
+                  <option :value="0">{{ t("tests.envDefault") }}</option>
                   <option v-for="e in store.environments" :key="e.id" :value="e.id">{{ e.name }}</option>
                 </select>
               </div>
               <div class="field">
-                <label>启用状态</label>
+                <label>{{ t("tests.enabledLabel") }}</label>
                 <label class="row" style="height: 28px">
                   <input v-model="currentCase.enabled" type="checkbox" />
-                  <span class="small">参与测试集执行</span>
+                  <span class="small">{{ t("tests.includeInSuite") }}</span>
                 </label>
               </div>
             </div>
             <div class="field">
-              <label>断言（覆盖该接口自身的断言；留空则沿用接口定义里的断言）</label>
+              <label>{{ t("tests.assertionsLabel") }}</label>
               <AssertEditor v-model="currentCase.assertions" />
             </div>
           </template>
@@ -326,11 +335,11 @@ function formatTime(iso: string): string {
       <!-- 测试集 -->
       <section class="pane">
         <div class="pane-head">
-          测试集
+          {{ t("tests.suiteTitle") }}
           <span class="spacer"></span>
-          <button class="btn sm" :disabled="!currentSuite || runningSuite" @click="saveSuite">保存</button>
+          <button class="btn sm" :disabled="!currentSuite || runningSuite" @click="saveSuite">{{ t("common.save") }}</button>
           <button class="btn sm primary" :disabled="!currentSuite || runningSuite" @click="currentSuite && runSuite(currentSuite)">
-            {{ runningSuite ? "运行中…" : "运行测试集" }}
+            {{ runningSuite ? t("tests.running") : t("tests.runSuite") }}
           </button>
         </div>
         <div class="pane-body">
@@ -344,28 +353,28 @@ function formatTime(iso: string): string {
             >
               <div class="item-main">
                 <span class="ellipsis" :title="s.name">{{ s.name }}</span>
-                <span class="muted small">{{ s.case_ids.length }} 个用例</span>
+                <span class="muted small">{{ t("tests.caseCount", { n: s.case_ids.length }) }}</span>
               </div>
               <div class="item-actions" @click.stop>
-                <button class="btn xs" @click="selectSuite(s); runSuite(s)">运行</button>
-                <button class="btn xs danger" @click="removeSuite(s)">删除</button>
+                <button class="btn xs" @click="selectSuite(s); runSuite(s)">{{ t("tests.run") }}</button>
+                <button class="btn xs danger" @click="removeSuite(s)">{{ t("tests.delete") }}</button>
               </div>
             </div>
-            <div v-if="!suites.length" class="empty">暂无测试集</div>
+            <div v-if="!suites.length" class="empty">{{ t("tests.noSuites") }}</div>
           </div>
           <div v-if="currentSuite" class="suite-edit">
             <div class="field">
-              <label>测试集名称</label>
-              <input v-model="currentSuite.name" class="input" placeholder="测试集名称" />
+              <label>{{ t("tests.suiteName") }}</label>
+              <input v-model="currentSuite.name" class="input" :placeholder="t('tests.suiteName')" />
             </div>
             <div class="field">
-              <label>包含的用例</label>
+              <label>{{ t("tests.includedCases") }}</label>
               <div class="check-list">
                 <label v-for="c in cases" :key="c.id" class="check-row">
                   <input type="checkbox" :checked="currentSuite.case_ids.includes(c.id)" @change="toggleSuiteCase(c.id)" />
                   <span class="ellipsis">{{ c.name }}</span>
                 </label>
-                <div v-if="!cases.length" class="muted small">暂无可选用例</div>
+                <div v-if="!cases.length" class="muted small">{{ t("tests.noCasesToPick") }}</div>
               </div>
             </div>
           </div>
@@ -376,25 +385,25 @@ function formatTime(iso: string): string {
     <!-- 单用例结果 -->
     <section v-if="caseResult" class="panel result-panel">
       <div class="result-head">
-        <span class="pill" :class="caseResult.passed ? 'ok' : 'err'">{{ caseResult.passed ? "通过" : "失败" }}</span>
+        <span class="pill" :class="caseResult.passed ? 'ok' : 'err'">{{ caseResult.passed ? t("tests.pass") : t("tests.fail") }}</span>
         <strong>{{ caseResult.name }}</strong>
         <span class="method" :class="`m-${caseResult.method}`">{{ caseResult.method }}</span>
         <span class="mono small ellipsis" style="max-width: 420px">{{ caseResult.url }}</span>
-        <span class="muted small">状态 {{ caseResult.status }} · {{ caseResult.duration_ms }}ms · {{ caseResult.size_bytes }}B</span>
+        <span class="muted small">{{ t("tests.statusPrefix") }} {{ caseResult.status }} · {{ caseResult.duration_ms }}ms · {{ caseResult.size_bytes }}B</span>
         <span class="spacer"></span>
-        <button class="btn xs" @click="caseResult = null">关闭</button>
+        <button class="btn xs" @click="caseResult = null">{{ t("tests.close") }}</button>
       </div>
       <div class="result-body">
-        <p v-if="caseResult.error" class="err-line">请求错误：{{ caseResult.error }}</p>
-        <div v-for="(t, i) in caseResult.results" :key="i" class="test-row">
-          <span class="pill" :class="t.passed ? 'ok' : 'err'">{{ t.passed ? "PASS" : "FAIL" }}</span>
-          <span>{{ t.name }}</span>
-          <span class="muted small">{{ t.message }}</span>
-          <span v-if="!t.passed && (t.expected || t.actual)" class="muted small mono">期望 {{ t.expected }} / 实际 {{ t.actual }}</span>
+        <p v-if="caseResult.error" class="err-line">{{ t("tests.requestError", { error: caseResult.error }) }}</p>
+        <div v-for="(tr, i) in caseResult.results" :key="i" class="test-row">
+          <span class="pill" :class="tr.passed ? 'ok' : 'err'">{{ tr.passed ? "PASS" : "FAIL" }}</span>
+          <span>{{ tr.name }}</span>
+          <span class="muted small">{{ tr.message }}</span>
+          <span v-if="!tr.passed && (tr.expected || tr.actual)" class="muted small mono">{{ t("tests.expectedActual", { expected: tr.expected ?? "", actual: tr.actual ?? "" }) }}</span>
         </div>
-        <div v-if="!caseResult.results.length && !caseResult.error" class="muted small">该用例没有断言，仅完成请求发送。</div>
+        <div v-if="!caseResult.results.length && !caseResult.error" class="muted small">{{ t("tests.noAssertions") }}</div>
         <details v-if="caseResult.body_preview" class="body-preview">
-          <summary class="small">响应预览</summary>
+          <summary class="small">{{ t("tests.bodyPreview") }}</summary>
           <pre>{{ caseResult.body_preview }}</pre>
         </details>
       </div>
@@ -403,28 +412,30 @@ function formatTime(iso: string): string {
     <!-- 测试集报告 -->
     <section v-if="report" class="panel result-panel">
       <div class="result-head">
-        <span class="pill" :class="report.failed === 0 ? 'ok' : 'err'">{{ report.failed === 0 ? "全部通过" : `${report.failed} 个失败` }}</span>
+        <span class="pill" :class="report.failed === 0 ? 'ok' : 'err'">{{ report.failed === 0 ? t("tests.allPassed") : t("tests.failedCount", { n: report.failed }) }}</span>
         <strong>{{ report.suite_name }}</strong>
-        <span class="muted small">环境：{{ report.env_name || "默认" }} · 通过 {{ report.passed }} / {{ report.total }} · 总耗时 {{ report.duration_ms }}ms · {{ formatTime(report.started_at) }}</span>
+        <span class="muted small">
+          {{ t("tests.reportMeta", { env: report.env_name || t("common.default"), passed: report.passed, total: report.total, ms: report.duration_ms, time: formatTime(report.started_at) }) }}
+        </span>
         <span class="spacer"></span>
-        <button class="btn xs" @click="report = null">关闭</button>
+        <button class="btn xs" @click="report = null">{{ t("tests.close") }}</button>
       </div>
       <div class="result-body">
         <table class="tbl">
           <thead>
             <tr>
-              <th>结果</th>
-              <th>用例</th>
-              <th>接口</th>
-              <th>状态</th>
-              <th>耗时</th>
-              <th>断言</th>
-              <th>说明</th>
+              <th>{{ t("tests.col.result") }}</th>
+              <th>{{ t("tests.col.case") }}</th>
+              <th>{{ t("tests.col.api") }}</th>
+              <th>{{ t("tests.col.status") }}</th>
+              <th>{{ t("tests.col.duration") }}</th>
+              <th>{{ t("tests.col.assertions") }}</th>
+              <th>{{ t("tests.col.note") }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="c in report.cases" :key="c.case_id">
-              <td><span class="pill" :class="c.passed ? 'ok' : 'err'">{{ c.passed ? "通过" : "失败" }}</span></td>
+              <td><span class="pill" :class="c.passed ? 'ok' : 'err'">{{ c.passed ? t("tests.pass") : t("tests.fail") }}</span></td>
               <td>{{ c.name }}</td>
               <td>
                 <span class="method" :class="`m-${c.method}`">{{ c.method }}</span>
@@ -432,11 +443,11 @@ function formatTime(iso: string): string {
               </td>
               <td class="mono">{{ c.status || "—" }}</td>
               <td>{{ c.duration_ms }}ms</td>
-              <td>{{ c.results.filter((t) => t.passed).length }} / {{ c.results.length }}</td>
+              <td>{{ c.results.filter((x) => x.passed).length }} / {{ c.results.length }}</td>
               <td class="small">
                 <span v-if="c.error" style="color: var(--danger)">{{ c.error }}</span>
-                <span v-for="(t, i) in c.results.filter((x) => !x.passed)" :key="i" style="color: var(--danger)">
-                  {{ t.name }}：{{ t.message }}<br />
+                <span v-for="(tr, i) in c.results.filter((x) => !x.passed)" :key="i" style="color: var(--danger)">
+                  {{ tr.name }}：{{ tr.message }}<br />
                 </span>
               </td>
             </tr>
@@ -511,11 +522,11 @@ function formatTime(iso: string): string {
   border: 1px solid transparent;
 }
 .item:hover {
-  background: #f3f6fa;
+  background: var(--item-hover);
 }
 .item.active {
   background: var(--primary-soft);
-  border-color: #c7d8fb;
+  border-color: var(--primary-border);
 }
 .item-main {
   display: flex;

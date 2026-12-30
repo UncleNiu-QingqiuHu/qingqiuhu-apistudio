@@ -42,6 +42,11 @@ export function prettyJson(body: string): string {
   }
 }
 
+/** 深拷贝纯 JSON 数据；JSON 往返可安全处理 Vue 响应式 Proxy（structuredClone 对 Proxy 会抛 DataCloneError）。 */
+export function deepClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
 export function uid(prefix = "id"): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }

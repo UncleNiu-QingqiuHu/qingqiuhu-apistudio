@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
 import type { HistoryItem } from "../types";
 import { statusClass } from "../utils";
@@ -47,28 +48,28 @@ function formatTime(iso: string): string {
 <template>
   <div class="view">
     <div class="view-head">
-      <h3>请求历史</h3>
-      <span class="muted small">保留最近 {{ store.settings.history_limit }} 条请求记录，点击「打开」可回到工作台重放</span>
+      <h3>{{ t("history.title") }}</h3>
+      <span class="muted small">{{ t("history.subtitle", { n: store.settings.history_limit }) }}</span>
       <span class="spacer"></span>
-      <input v-model="keyword" class="input search" placeholder="按名称、方法或 URL 过滤" />
-      <button class="btn sm" :disabled="loading" @click="refresh">刷新</button>
-      <button class="btn sm danger" :disabled="!store.history.length" @click="store.clearHistory">清空历史</button>
+      <input v-model="keyword" class="input search" :placeholder="t('history.searchPh')" />
+      <button class="btn sm" :disabled="loading" @click="refresh">{{ t("common.refresh") }}</button>
+      <button class="btn sm danger" :disabled="!store.history.length" @click="store.clearHistory">{{ t("history.clear") }}</button>
     </div>
     <section class="panel body">
       <div v-if="!filtered.length" class="empty">
-        {{ store.history.length ? "没有匹配的历史记录" : "暂无请求历史，发送一次请求后这里会出现记录" }}
+        {{ store.history.length ? t("history.emptyFiltered") : t("history.empty") }}
       </div>
       <table v-else class="tbl">
         <thead>
           <tr>
-            <th style="width: 150px">时间</th>
-            <th style="width: 78px">方法</th>
-            <th style="width: 180px">名称</th>
-            <th>URL</th>
-            <th style="width: 70px">状态</th>
-            <th style="width: 80px">耗时</th>
-            <th style="width: 82px">大小</th>
-            <th style="width: 70px">操作</th>
+            <th style="width: 150px">{{ t("history.col.time") }}</th>
+            <th style="width: 78px">{{ t("history.col.method") }}</th>
+            <th style="width: 180px">{{ t("history.col.name") }}</th>
+            <th>{{ t("history.col.url") }}</th>
+            <th style="width: 70px">{{ t("history.col.status") }}</th>
+            <th style="width: 80px">{{ t("history.col.duration") }}</th>
+            <th style="width: 82px">{{ t("history.col.size") }}</th>
+            <th style="width: 70px">{{ t("history.col.action") }}</th>
           </tr>
         </thead>
         <tbody>
@@ -81,7 +82,7 @@ function formatTime(iso: string): string {
             <td class="small">{{ h.duration_ms }} ms</td>
             <td class="small">{{ h.size_bytes }} B</td>
             <td>
-              <button class="btn xs" :disabled="opening === h.id" @click="open(h)">{{ opening === h.id ? "…" : "打开" }}</button>
+              <button class="btn xs" :disabled="opening === h.id" @click="open(h)">{{ opening === h.id ? t("history.opening") : t("history.open") }}</button>
             </td>
           </tr>
         </tbody>

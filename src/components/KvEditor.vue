@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "../i18n";
 import type { KV } from "../types";
 
 const props = withDefaults(
@@ -54,18 +55,18 @@ function onField(i: number, field: "key" | "value" | "description", e: Event) {
       <span></span>
       <span>{{ keyPlaceholder }}</span>
       <span>{{ valuePlaceholder }}</span>
-      <span v-if="showDescription">描述</span>
+      <span v-if="showDescription">{{ t("kv.description") }}</span>
       <span></span>
     </div>
     <div v-for="(r, i) in rows" :key="i" class="kv-row" :class="{ 'with-desc': showDescription }">
       <input type="checkbox" :checked="r.enabled" @change="onCheck(i, $event)" />
       <input :value="r.key" :placeholder="keyPlaceholder" @input="onField(i, 'key', $event)" />
       <input :value="r.value" :placeholder="valuePlaceholder" @input="onField(i, 'value', $event)" />
-      <input v-if="showDescription" :value="r.description ?? ''" placeholder="说明" @input="onField(i, 'description', $event)" />
-      <button class="icon-btn" title="删除该行" @click="remove(i)">×</button>
+      <input v-if="showDescription" :value="r.description ?? ''" :placeholder="t('kv.descPlaceholder')" @input="onField(i, 'description', $event)" />
+      <button class="icon-btn" :title="t('kv.deleteRowTitle')" @click="remove(i)">×</button>
     </div>
     <div>
-      <button class="btn sm" @click="add">+ 添加一行</button>
+      <button class="btn sm" @click="add">{{ t("kv.addRow") }}</button>
     </div>
   </div>
 </template>

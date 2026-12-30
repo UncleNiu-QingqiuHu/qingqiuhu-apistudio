@@ -1,30 +1,38 @@
 <script setup lang="ts">
+import { computed } from "vue";
+import { t } from "../i18n";
 import type { Assertion } from "../types";
 
 const props = defineProps<{ modelValue: Assertion[] }>();
 const emit = defineEmits<{ "update:modelValue": [value: Assertion[]] }>();
 
-const sources = [
-  { value: "status_code", label: "状态码" },
-  { value: "response_time", label: "响应耗时(ms)" },
-  { value: "jsonpath", label: "JSONPath" },
-  { value: "body", label: "响应体文本" },
-  { value: "header", label: "响应头" },
-];
-const operators = [
-  { value: "eq", label: "等于 eq" },
-  { value: "neq", label: "不等于 neq" },
-  { value: "contains", label: "包含 contains" },
-  { value: "not_contains", label: "不包含 not_contains" },
-  { value: "regex", label: "正则匹配 regex" },
-  { value: "gt", label: "大于 gt" },
-  { value: "lt", label: "小于 lt" },
-  { value: "gte", label: "大于等于 gte" },
-  { value: "lte", label: "小于等于 lte" },
-  { value: "exists", label: "存在 exists" },
-  { value: "not_exists", label: "不存在 not_exists" },
-  { value: "is_json", label: "是合法 JSON" },
-];
+const sources = computed<{ value: string; label: string }[]>(() => [
+  { value: "status_code", label: t("assert.src.status_code") },
+  { value: "response_time", label: t("assert.src.response_time") },
+  { value: "jsonpath", label: t("assert.src.jsonpath") },
+  { value: "body", label: t("assert.src.body") },
+  { value: "header", label: t("assert.src.header") },
+]);
+const operators = computed<{ value: string; label: string }[]>(() => [
+  { value: "eq", label: t("assert.op.eq") },
+  { value: "neq", label: t("assert.op.neq") },
+  { value: "contains", label: t("assert.op.contains") },
+  { value: "not_contains", label: t("assert.op.not_contains") },
+  { value: "regex", label: t("assert.op.regex") },
+  { value: "gt", label: t("assert.op.gt") },
+  { value: "lt", label: t("assert.op.lt") },
+  { value: "gte", label: t("assert.op.gte") },
+  { value: "lte", label: t("assert.op.lte") },
+  { value: "exists", label: t("assert.op.exists") },
+  { value: "not_exists", label: t("assert.op.not_exists") },
+  { value: "is_json", label: t("assert.op.is_json") },
+]);
+
+function placeholderFor(a: Assertion): string {
+  if (a.source === "jsonpath") return t("assert.targetPhJson");
+  if (a.source === "header") return t("assert.targetPhHeader");
+  return t("assert.targetPhNone");
+}
 
 function needsTarget(source: string): boolean {
   return source === "jsonpath" || source === "header";
@@ -70,35 +78,35 @@ function onCheck(i: number, e: Event) {
 <template>
   <div class="assert-editor">
     <div v-if="props.modelValue.length === 0" class="empty" style="padding: 18px">
-      暂无断言。断言会在每次请求（以及自动化测试、流程测试）后自动执行，决定用例是否通过。
+      {{ t("assert.empty") }}
     </div>
     <div v-for="(a, i) in props.modelValue" :key="i" class="assert-row">
-      <input type="checkbox" :checked="a.enabled" title="启用" @change="onCheck(i, $event)" />
-      <select class="select" :value="a.source" title="断言来源" @change="onSelect(i, 'source', $event)">
+      <input type="checkbox" :checked="a.enabled" :title="t('assert.enableTitle')" @change="onCheck(i, $event)" />
+      <select class="select" :value="a.source" :title="t('assert.sourceTitle')" @change="onSelect(i, 'source', $event)">
         <option v-for="s in sources" :key="s.value" :value="s.value">{{ s.label }}</option>
       </select>
       <input
         class="input"
         :value="a.target"
         :disabled="!needsTarget(a.source)"
-        :placeholder="a.source === 'jsonpath' ? '$.data.id' : a.source === 'header' ? '响应头名称，如 Content-Type' : '无需填写'"
+        :placeholder="placeholderFor(a)"
         @input="onText(i, 'target', $event)"
       />
-      <select class="select" :value="a.operator" title="比较方式" @change="onSelect(i, 'operator', $event)">
+      <select class="select" :value="a.operator" :title="t('assert.operatorTitle')" @change="onSelect(i, 'operator', $event)">
         <option v-for="o in operators" :key="o.value" :value="o.value">{{ o.label }}</option>
       </select>
       <input
         class="input"
         :value="a.value"
         :disabled="!needsValue(a.operator)"
-        :placeholder="needsValue(a.operator) ? '期望值' : '无需填写'"
+        :placeholder="needsValue(a.operator) ? t('assert.valuePh') : t('assert.targetPhNone')"
         @input="onText(i, 'value', $event)"
       />
-      <input class="input" :value="a.name" placeholder="断言名称（可选）" @input="onText(i, 'name', $event)" />
-      <button class="btn xs danger" title="删除断言" @click="removeRow(i)">删除</button>
+      <input class="input" :value="a.name" :placeholder="t('assert.namePh')" @input="onText(i, 'name', $event)" />
+      <button class="btn xs danger" :title="t('assert.deleteTitle')" @click="removeRow(i)">{{ t("assert.deleteBtn") }}</button>
     </div>
     <div>
-      <button class="btn sm" @click="addRow">+ 添加断言</button>
+      <button class="btn sm" @click="addRow">{{ t("assert.add") }}</button>
     </div>
   </div>
 </template>

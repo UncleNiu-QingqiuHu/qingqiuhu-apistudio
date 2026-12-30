@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="青丘湖 API Studio">
+  <defs>
+    <!-- 与 qingqiuhu-linkforge 同一套图标语言：渐变圆角底板铺满画布 + 左上高光 + 右下品牌辉光 -->
+    <linearGradient id="tileBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#263e96" />
+      <stop offset="0.55" stop-color="#141d54" />
+      <stop offset="1" stop-color="#0b1028" />
+    </linearGradient>
+    <radialGradient id="tileGlow" gradientUnits="userSpaceOnUse" cx="112" cy="92" r="380">
+      <stop offset="0" stop-color="#8ef4ff" stop-opacity="0.32" />
+      <stop offset="1" stop-color="#8ef4ff" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="tileGlowPink" gradientUnits="userSpaceOnUse" cx="432" cy="444" r="360">
+      <stop offset="0" stop-color="#ff5fd2" stop-opacity="0.24" />
+      <stop offset="1" stop-color="#ff5fd2" stop-opacity="0" />
+    </radialGradient>
+    <!-- 左弧：青 → 蓝 → 紫；右弧：粉 → 玫红；中心四角星：青蓝 → 紫 -->
+    <linearGradient id="swooshLeft" x1="186" y1="60" x2="146" y2="452" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2ef2f2" />
+      <stop offset="0.5" stop-color="#4d8dff" />
+      <stop offset="1" stop-color="#a13cf0" />
+    </linearGradient>
+    <linearGradient id="swooshRight" x1="392" y1="52" x2="360" y2="460" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff6fb4" />
+      <stop offset="0.55" stop-color="#ff4fc8" />
+      <stop offset="1" stop-color="#e63cf0" />
+    </linearGradient>
+    <linearGradient id="starFill" x1="256" y1="194" x2="256" y2="318" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3fe6f5" />
+      <stop offset="0.55" stop-color="#4f9dff" />
+      <stop offset="1" stop-color="#9a4cf5" />
+    </linearGradient>
+    <filter id="glyphShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#03061a" flood-opacity="0.45" />
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#tileBg)" />
+  <rect width="512" height="512" rx="112" fill="url(#tileGlow)" />
+  <rect width="512" height="512" rx="112" fill="url(#tileGlowPink)" />
+
+  <!-- 双弧合围成环，与中心四角星共同构成 API Studio 标识 -->
+  <g filter="url(#glyphShadow)">
+    <path d="M256 60 A196 196 0 0 0 256 452 A229.8 229.8 0 0 1 256 60 Z" fill="url(#swooshLeft)" />
+    <path d="M256 60 A196 196 0 0 1 256 452 A229.8 229.8 0 0 0 256 60 Z" fill="url(#swooshRight)" />
+    <path
+      d="M256 194 C262 234 274 246 310 256 C274 266 262 278 256 318 C250 278 238 266 202 256 C238 246 250 234 256 194 Z"
+      fill="url(#starFill)"
+    />
+  </g>
+</svg>
