@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use crate::runtime::{data_info, default_db_path};
 
-pub const APP_NAME: &str = "青丘湖 API Studio";
+pub const APP_NAME: &str = "青丘湖 ApiStudio";
 pub const APP_NAME_EN: &str = "qingqiuhu-apistudio";
 pub const AUTHOR_NAME: &str = "Mr. Z";
 pub const AUTHOR_EMAIL: &str = "bob@qingqiuhu.com";

@@ -356,7 +356,7 @@ fn render_markdown(data: &DocData) -> String {
         out.push_str(&format!("> {}\n\n", data.project.description.trim()));
     }
     out.push_str(&format!(
-        "- 生成时间：{}\n- 生成工具：青丘湖 API Studio v{}\n- 接口数量：{} 个（目录 {} 个）\n",
+        "- 生成时间：{}\n- 生成工具：青丘湖 ApiStudio v{}\n- 接口数量：{} 个（目录 {} 个）\n",
         data.generated_at,
         data.version,
         data.apis.len(),
@@ -715,7 +715,7 @@ fn render_openapi(data: &DocData) -> Result<String, String> {
     info.insert("version".into(), json!("1.0.0"));
     info.insert(
         "x-generated-by".into(),
-        json!(format!("青丘湖 API Studio v{} · {}", data.version, data.generated_at)),
+        json!(format!("青丘湖 ApiStudio v{} · {}", data.version, data.generated_at)),
     );
     doc.insert("info".into(), Value::Object(info));
     if !data.base_url.is_empty() {
@@ -830,7 +830,7 @@ fn render_html(data: &DocData) -> String {
     }
     body.push_str("<div class=\"meta\">");
     body.push_str(&format!("<span>生成时间：{}</span>", esc(&data.generated_at)));
-    body.push_str(&format!("<span>生成工具：青丘湖 API Studio v{}</span>", esc(&data.version)));
+    body.push_str(&format!("<span>生成工具：青丘湖 ApiStudio v{}</span>", esc(&data.version)));
     body.push_str(&format!(
         "<span>接口 {} 个 · 目录 {} 个</span>",
         data.apis.len(),
@@ -948,7 +948,7 @@ fn render_html(data: &DocData) -> String {
             body.push_str("</section>");
         }
     }
-    body.push_str("<footer>由 青丘湖 API Studio 生成</footer></main>");
+    body.push_str("<footer>由 青丘湖 ApiStudio 生成</footer></main>");
 
     format!(
         "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n<title>{} · API 文档</title>\n<style>{}</style>\n</head>\n<body>\n<div class=\"layout\">{}</div>\n</body>\n</html>\n",

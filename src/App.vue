@@ -27,9 +27,9 @@ const store = useAppStore();
 const importOpen = ref(false);
 const exportOpen = ref(false);
 const booted = ref(false);
-// 左侧接口树侧栏可收起 / 展开，状态写入 localStorage 持久化
-const SIDEBAR_KEY = "apistudio.sidebarOpen";
-const sidebarOpen = ref(readSidebarOpen());
+// 左侧导航栏（接口调试 / 文档 / 协作…）可收起 / 展开，状态写入 localStorage 持久化
+const RAIL_KEY = "apistudio.railCollapsed";
+const railCollapsed = ref(readRailCollapsed());
 // 右侧 AI Agent 面板默认收起，点右侧竖条或标题栏按钮展开
 const aiOpen = ref(false);
 const aiWidth = ref(readAiWidth());
@@ -38,6 +38,9 @@ const aiDragging = ref(false);
 const closeDialog = ref(false);
 const closeRemember = ref(true);
 let unlistenClose: UnlistenFn | null = null;
+// 接口树头部「新建」下拉菜单（新建接口 / 新建目录）
+const newMenuOpen = ref(false);
+const sideNewRef = ref<HTMLElement | null>(null);
 
 const NAV: { key: ViewKey; labelKey: Parameters<typeof t>[0]; icon: string }[] = [
   { key: "workbench", labelKey: "nav.workbench", icon: "⚡" },
@@ -47,8 +50,12 @@ const NAV: { key: ViewKey; labelKey: Parameters<typeof t>[0]; icon: string }[] =
   { key: "flows", labelKey: "nav.flows", icon: "⇉" },
   { key: "mock", labelKey: "nav.mock", icon: "◍" },
   { key: "history", labelKey: "nav.history", icon: "◷" },
-  { key: "environments", labelKey: "nav.environments", icon: "⚙" },
-  { key: "settings", labelKey: "nav.settings", icon: "☰" },
+  { key: "environments", labelKey: "nav.environments", icon: "{}" },
+];
+
+// 设置 / 关于 / 许可放在主区域底部状态栏右侧
+const FOOT_NAV: { key: ViewKey; labelKey: Parameters<typeof t>[0]; icon: string }[] = [
+  { key: "settings", labelKey: "nav.settings", icon: "⚙" },
   { key: "about", labelKey: "nav.about", icon: "ⓘ" },
   { key: "license", labelKey: "nav.license", icon: "§" },
 ];
@@ -58,27 +65,30 @@ const AI_WIDTH_DEFAULT = 420;
 const AI_WIDTH_MIN = 320;
 const AI_WIDTH_MAX = 680;
 const AI_MAIN_MIN = 420;
-const RAIL_SIDEBAR_WIDTH = 92 + 304;
+const RAIL_WIDTH = 92;
+const RAIL_WIDTH_COLLAPSED = 56;
+const SIDEBAR_WIDTH = 304;
 
 function clampAiWidth(value: number): number {
-  const viewportMax = Math.max(AI_WIDTH_MIN, window.innerWidth - RAIL_SIDEBAR_WIDTH - AI_MAIN_MIN);
+  const rail = railCollapsed.value ? RAIL_WIDTH_COLLAPSED : RAIL_WIDTH;
+  const viewportMax = Math.max(AI_WIDTH_MIN, window.innerWidth - rail - SIDEBAR_WIDTH - AI_MAIN_MIN);
   return Math.min(Math.min(AI_WIDTH_MAX, viewportMax), Math.max(AI_WIDTH_MIN, Math.round(value)));
 }
 
-function readSidebarOpen(): boolean {
+function readRailCollapsed(): boolean {
   try {
-    return localStorage.getItem(SIDEBAR_KEY) !== "0";
+    return localStorage.getItem(RAIL_KEY) === "1";
   } catch {
-    return true;
+    return false;
   }
 }
 
-function toggleSidebar() {
-  sidebarOpen.value = !sidebarOpen.value;
+function toggleRail() {
+  railCollapsed.value = !railCollapsed.value;
   try {
-    localStorage.setItem(SIDEBAR_KEY, sidebarOpen.value ? "1" : "0");
+    localStorage.setItem(RAIL_KEY, railCollapsed.value ? "1" : "0");
   } catch {
-    /* 存储不可用只影响下次是否记住收起状态 */
+    /* 存储不可用只影响下次是否记住折叠状态 */
   }
 }
 
@@ -92,6 +102,10 @@ function readAiWidth(): number {
   }
 }
 
+const currentViewLabel = computed(() => {
+  const item = [...NAV, ...FOOT_NAV].find((n) => n.key === store.currentView);
+  return item ? t(item.labelKey) : "";
+});
 const rootFolders = computed(() => store.folders.filter((f) => f.parent_id === 0));
 const rootApis = computed(() => store.apis.filter((a) => a.folder_id === 0));
 const version = computed(() => store.appInfo?.version ?? "0.0.0");
@@ -123,11 +137,32 @@ onMounted(async () => {
   }
   await store.bootstrap();
   booted.value = true;
+  document.title = `青丘湖 ApiStudio v${version.value}`;
+  document.addEventListener("pointerdown", onDocPointerDown, true);
 });
 
 onUnmounted(() => {
   unlistenClose?.();
+  document.removeEventListener("pointerdown", onDocPointerDown, true);
 });
+
+function toggleNewMenu() {
+  if (!store.activeProject) return;
+  newMenuOpen.value = !newMenuOpen.value;
+}
+
+/** 菜单打开时，点击菜单区域外的任意位置关闭（捕获阶段判断，避免与冒泡顺序耦合）。 */
+function onDocPointerDown(e: PointerEvent) {
+  if (!newMenuOpen.value) return;
+  const el = sideNewRef.value;
+  if (el && !el.contains(e.target as Node)) newMenuOpen.value = false;
+}
+
+function pickNew(kind: "api" | "folder") {
+  newMenuOpen.value = false;
+  if (kind === "api") newRootApi();
+  else void newRootFolder();
+}
 
 async function chooseClose(action: "tray" | "exit") {
   try {
@@ -260,171 +295,191 @@ function quickStart() {
 
 <template>
   <div class="shell">
-    <header class="topbar">
-      <div class="brand">
-        <button
-          class="btn sm icon-toggle side-toggle"
-          type="button"
-          :title="sidebarOpen ? t('top.collapseSide') : t('top.expandSide')"
-          :aria-label="sidebarOpen ? t('top.collapseSide') : t('top.expandSide')"
-          :aria-expanded="sidebarOpen"
-          @click="toggleSidebar"
-        >
-          <span>{{ sidebarOpen ? "«" : "»" }}</span>
-        </button>
-        <img class="logo" src="/logo.svg" alt="青丘湖 API Studio" />
-        <span class="brand-name">青丘湖 API Studio</span>
-        <span class="pill info">v{{ version }}</span>
-      </div>
-      <div class="top-ctl">
-        <div class="top-ctl-inner">
-        <select class="select proj-select" :value="store.activeProjectId" :title="t('top.projectPrefix', { name: store.activeProject?.name ?? '' })" @change="onProjectChange">
-          <option v-if="!store.projects.length" :value="0">{{ t("top.noProject") }}</option>
-          <option v-for="p in store.projects" :key="p.id" :value="p.id">{{ t("top.projectPrefix", { name: p.name }) }}</option>
-        </select>
-        <button class="btn sm" :title="t('top.newProject')" @click="newProject">+ {{ t("top.newProjectBtn") }}</button>
-        <button class="btn sm" :title="t('top.renameProject')" :disabled="!store.activeProject" @click="renameCurrentProject">{{ t("top.rename") }}</button>
-        <button class="btn sm danger" :title="t('top.deleteProject')" :disabled="!store.activeProject" @click="deleteCurrentProject">{{ t("common.delete") }}</button>
-        <span class="divider"></span>
-        <select class="select env-top" :value="store.activeEnvId" :title="t('top.envPrefix', { name: store.activeEnv?.name ?? '' })" @change="onEnvChange">
-          <option v-if="!store.environments.length" :value="0">{{ t("top.noEnv") }}</option>
-          <option v-for="e in store.environments" :key="e.id" :value="e.id">{{ t("top.envPrefix", { name: e.name }) }}</option>
-        </select>
-        <span class="pill" :class="store.mockStatus.running ? 'ok' : ''" :title="t('top.mockStatusTitle')">
-          Mock {{ store.mockStatus.running ? `:${store.mockStatus.port}` : t("top.mockNotRunning") }}
-        </span>
-        <span class="divider"></span>
-        <button class="btn sm" @click="importOpen = true">{{ t("top.import") }}</button>
-        <button class="btn sm" :disabled="!store.activeProject" @click="exportOpen = true">{{ t("top.export") }}</button>
-        </div>
-      </div>
-      <div class="row top-end">
-        <button
-          v-if="updateNotice"
-          class="upd-pill"
-          :class="updateStatus.phase"
-          type="button"
-          :title="t('update.pillTitle')"
-          :aria-label="updateNotice"
-          @click="switchView('about')"
-        >
-          <span v-if="aiBusy" class="upd-pill-spin"></span>
-          <span v-else class="upd-pill-dot" aria-hidden="true"></span>
-          <span class="upd-pill-text">{{ updateNotice }}</span>
-        </button>
-        <button class="btn sm icon-toggle" :title="themeTitle" :aria-label="themeTitle" @click="toggleTheme">
-          <span>{{ theme === "dark" ? "☀" : "☾" }}</span>
-        </button>
-        <button class="btn sm lang-toggle" :title="t('top.langTitle')" :aria-label="t('top.langTitle')" @click="toggleLocale">
-          {{ locale === "en" ? "中" : "EN" }}
-        </button>
-      </div>
-    </header>
-
-    <div class="body">
-      <nav class="rail">
+    <nav class="rail" :class="{ collapsed: railCollapsed }" :aria-label="t('nav.title')">
+      <div class="rail-scroll">
         <button
           v-for="n in NAV"
           :key="n.key"
           class="rail-item"
           :class="{ active: store.currentView === n.key }"
           :title="t(n.labelKey)"
+          :aria-label="t(n.labelKey)"
+          :aria-current="store.currentView === n.key ? 'page' : undefined"
           @click="switchView(n.key)"
         >
           <span class="rail-icon">{{ n.icon }}</span>
           <span class="rail-label">{{ t(n.labelKey) }}</span>
         </button>
-      </nav>
+      </div>
+      <button
+        class="rail-item rail-toggle"
+        type="button"
+        :title="railCollapsed ? t('top.expandSide') : t('top.collapseSide')"
+        :aria-label="railCollapsed ? t('top.expandSide') : t('top.collapseSide')"
+        :aria-expanded="!railCollapsed"
+        @click="toggleRail"
+      >
+        <span class="rail-icon">{{ railCollapsed ? "»" : "«" }}</span>
+        <span class="rail-label">{{ railCollapsed ? t("rail.expand") : t("rail.collapse") }}</span>
+      </button>
+    </nav>
 
-      <aside class="sidebar" :class="{ collapsed: !sidebarOpen }" :aria-hidden="!sidebarOpen">
-        <div class="side-head">
-          <span class="ellipsis side-title" :title="store.activeProject?.name ?? t('side.noProject')">
-            {{ store.activeProject?.name ?? t("side.noProject") }}
-          </span>
-          <button class="btn xs" :title="t('side.newApiTitle')" :disabled="!store.activeProject" @click="newRootApi">+ {{ t("side.btnApi") }}</button>
-          <button class="btn xs" :title="t('side.newFolderTitle')" :disabled="!store.activeProject" @click="newRootFolder">+ {{ t("side.btnFolder") }}</button>
-        </div>
-        <div class="side-scroll">
-          <template v-if="store.activeProject">
-            <FolderNode v-for="f in rootFolders" :key="f.id" :folder="f" :depth="0" />
-            <div v-for="api in rootApis" :key="api.id" class="root-api" @click="openApiRow(api)">
-              <span class="method" :class="`m-${api.method}`">{{ api.method }}</span>
-              <span class="ellipsis api-name" :title="api.url">{{ api.name }}</span>
-              <button class="mini-danger" :title="t('side.deleteApiTitle')" @click.stop="store.deleteApi(api)">×</button>
-            </div>
-            <div v-if="!rootFolders.length && !rootApis.length" class="empty side-empty">
-              <span>{{ t("side.projectEmpty") }}</span>
-              <button class="btn sm" @click="newRootApi">{{ t("side.firstApi") }}</button>
-            </div>
-          </template>
-          <div v-else class="empty side-empty">
-            <span>{{ t("side.noProjects") }}</span>
-            <button class="btn sm primary" @click="newProject">{{ t("top.newProject") }}</button>
+    <aside class="sidebar">
+      <div class="side-head">
+        <span class="ellipsis side-title" :title="store.activeProject?.name ?? t('side.noProject')">
+          {{ store.activeProject?.name ?? t("side.noProject") }}
+        </span>
+        <div ref="sideNewRef" class="side-new">
+          <button
+            class="btn xs"
+            type="button"
+            :title="t('side.newMenuTitle')"
+            :aria-label="t('side.newMenuTitle')"
+            :aria-expanded="newMenuOpen"
+            :disabled="!store.activeProject"
+            @click="toggleNewMenu"
+          >
+            + {{ t("side.newBtn") }} ▾
+          </button>
+          <div v-if="newMenuOpen" class="side-new-menu" role="menu">
+            <button type="button" role="menuitem" @click="pickNew('api')">{{ t("side.newApiTitle") }}</button>
+            <button type="button" role="menuitem" @click="pickNew('folder')">{{ t("side.newFolderTitle") }}</button>
           </div>
         </div>
-        <div class="side-foot">
-          <span class="muted small">{{ t("side.foot", { apis: store.apis.length, folders: store.folders.length }) }}</span>
-        </div>
-      </aside>
-
-      <main class="main">
-        <template v-if="store.currentView === 'workbench'">
-          <div class="tabbar">
-            <div class="tabbar-scroll">
-              <div
-                v-for="tk in store.tabs"
-                :key="tk.key"
-                class="ttab"
-                :class="{ active: tk.key === store.activeTabKey }"
-                :title="tk.name"
-                @click="store.activeTabKey = tk.key"
-                @auxclick.middle.prevent="store.closeTabGuarded(tk.key)"
-              >
-                <span class="method" :class="`m-${tk.spec.method}`">{{ tk.spec.method }}</span>
-                <span class="ttab-name ellipsis">{{ tk.name }}</span>
-                <span v-if="tk.dirty" class="dot" :title="t('tab.unsavedTitle')"></span>
-                <span class="ttab-close" :title="t('tab.closeTitle')" @click.stop="store.closeTabGuarded(tk.key)">×</span>
-              </div>
-            </div>
-            <button class="btn ghost sm" :title="t('tab.newRequest')" @click="quickStart">+ {{ t("tab.newRequest") }}</button>
+      </div>
+      <div class="side-scroll">
+        <template v-if="store.activeProject">
+          <FolderNode v-for="f in rootFolders" :key="f.id" :folder="f" :depth="0" />
+          <div v-for="api in rootApis" :key="api.id" class="root-api" @click="openApiRow(api)">
+            <span class="method" :class="`m-${api.method}`">{{ api.method }}</span>
+            <span class="ellipsis api-name" :title="api.url">{{ api.name }}</span>
+            <button class="mini-danger" :title="t('side.deleteApiTitle')" @click.stop="store.deleteApi(api)">×</button>
           </div>
-          <div class="workbench-body">
-            <RequestTab v-if="store.activeTab" :key="store.activeTab.key" :tab="store.activeTab" />
-            <div v-else class="empty welcome">
-              <h3>{{ t("welcome.title") }}</h3>
-              <p>{{ t("welcome.desc") }}</p>
-              <div class="row">
-                <button class="btn primary" @click="quickStart">{{ t("app.newRequest") }}</button>
-                <button class="btn" @click="importOpen = true">{{ t("welcome.import") }}</button>
-              </div>
-            </div>
+          <div v-if="!rootFolders.length && !rootApis.length" class="empty side-empty">
+            <span>{{ t("side.projectEmpty") }}</span>
+            <button class="btn sm" @click="newRootApi">{{ t("side.firstApi") }}</button>
           </div>
         </template>
-        <DocsView v-else-if="store.currentView === 'docs'" />
-        <CollabView v-else-if="store.currentView === 'collab'" />
-        <TestsView v-else-if="store.currentView === 'tests'" />
-        <FlowsView v-else-if="store.currentView === 'flows'" />
-        <MockView v-else-if="store.currentView === 'mock'" />
-        <HistoryView v-else-if="store.currentView === 'history'" />
-        <EnvironmentsView v-else-if="store.currentView === 'environments'" />
-        <AboutView v-else-if="store.currentView === 'about'" />
-        <LicenseView v-else-if="store.currentView === 'license'" />
-        <SettingsView v-else />
-      </main>
+        <div v-else class="empty side-empty">
+          <span>{{ t("side.noProjects") }}</span>
+          <button class="btn sm primary" @click="newProject">{{ t("top.newProject") }}</button>
+        </div>
+      </div>
+      <div class="side-foot">
+        <span class="muted small">{{ t("side.foot", { apis: store.apis.length, folders: store.folders.length }) }}</span>
+      </div>
+    </aside>
 
-      <div class="ai-wrap" :class="{ open: aiOpen }" :style="{ '--ai-w': `${aiWidth}px` }">
-        <div
-          v-if="aiOpen"
-          class="ai-resizer"
-          :class="{ dragging: aiDragging }"
-          role="separator"
-          aria-orientation="vertical"
-          :aria-label="t('ai.resizeTitle')"
-          :title="t('ai.resizeTitle')"
-          @pointerdown="startAiResize"
-          @dblclick="resetAiWidth"
-        ></div>
-        <AiPanel :collapsed="!aiOpen" @toggle="toggleAi" />
+    <div class="work">
+      <header class="topbar">
+        <div class="top-ctl">
+          <div class="top-ctl-inner">
+          <select class="select proj-select" :value="store.activeProjectId" :title="t('top.projectPrefix', { name: store.activeProject?.name ?? '' })" @change="onProjectChange">
+            <option v-if="!store.projects.length" :value="0">{{ t("top.noProject") }}</option>
+            <option v-for="p in store.projects" :key="p.id" :value="p.id">{{ t("top.projectPrefix", { name: p.name }) }}</option>
+          </select>
+          <button class="btn sm" :title="t('top.newProject')" @click="newProject">+ {{ t("top.newProjectBtn") }}</button>
+          <button class="btn sm" :title="t('top.renameProject')" :disabled="!store.activeProject" @click="renameCurrentProject">{{ t("top.rename") }}</button>
+          <button class="btn sm danger" :title="t('top.deleteProject')" :disabled="!store.activeProject" @click="deleteCurrentProject">{{ t("common.delete") }}</button>
+          <span class="divider"></span>
+          <select class="select env-top" :value="store.activeEnvId" :title="t('top.envPrefix', { name: store.activeEnv?.name ?? '' })" @change="onEnvChange">
+            <option v-if="!store.environments.length" :value="0">{{ t("top.noEnv") }}</option>
+            <option v-for="e in store.environments" :key="e.id" :value="e.id">{{ t("top.envPrefix", { name: e.name }) }}</option>
+          </select>
+          <span class="pill" :class="store.mockStatus.running ? 'ok' : ''" :title="t('top.mockStatusTitle')">
+            Mock {{ store.mockStatus.running ? `:${store.mockStatus.port}` : t("top.mockNotRunning") }}
+          </span>
+          <span class="divider"></span>
+          <button class="btn sm" @click="importOpen = true">{{ t("top.import") }}</button>
+          <button class="btn sm" :disabled="!store.activeProject" @click="exportOpen = true">{{ t("top.export") }}</button>
+          </div>
+        </div>
+        <div class="row top-end">
+          <button
+            v-if="updateNotice"
+            class="upd-pill"
+            :class="updateStatus.phase"
+            type="button"
+            :title="t('update.pillTitle')"
+            :aria-label="updateNotice"
+            @click="switchView('about')"
+          >
+            <span v-if="aiBusy" class="upd-pill-spin"></span>
+            <span v-else class="upd-pill-dot" aria-hidden="true"></span>
+            <span class="upd-pill-text">{{ updateNotice }}</span>
+          </button>
+          <button class="btn sm icon-toggle" :title="themeTitle" :aria-label="themeTitle" @click="toggleTheme">
+            <span>{{ theme === "dark" ? "☀" : "☾" }}</span>
+          </button>
+          <button class="btn sm lang-toggle" :title="t('top.langTitle')" :aria-label="t('top.langTitle')" @click="toggleLocale">
+            {{ locale === "en" ? "中" : "EN" }}
+          </button>
+        </div>
+      </header>
+
+      <div class="body">
+        <main class="main">
+          <template v-if="store.currentView === 'workbench'">
+            <div class="workbench-body">
+              <RequestTab v-if="store.activeTab" :key="store.activeTab.key" :tab="store.activeTab" />
+              <div v-else class="empty welcome">
+                <h3>{{ t("welcome.title") }}</h3>
+                <p>{{ t("welcome.desc") }}</p>
+                <div class="row">
+                  <button class="btn primary" @click="quickStart">{{ t("app.newRequest") }}</button>
+                  <button class="btn" @click="importOpen = true">{{ t("welcome.import") }}</button>
+                </div>
+              </div>
+            </div>
+          </template>
+          <DocsView v-else-if="store.currentView === 'docs'" />
+          <CollabView v-else-if="store.currentView === 'collab'" />
+          <TestsView v-else-if="store.currentView === 'tests'" />
+          <FlowsView v-else-if="store.currentView === 'flows'" />
+          <MockView v-else-if="store.currentView === 'mock'" />
+          <HistoryView v-else-if="store.currentView === 'history'" />
+          <EnvironmentsView v-else-if="store.currentView === 'environments'" />
+          <AboutView v-else-if="store.currentView === 'about'" />
+          <LicenseView v-else-if="store.currentView === 'license'" />
+          <SettingsView v-else />
+          <footer class="statusbar">
+            <span class="status-view">{{ currentViewLabel }}</span>
+            <span class="status-sep" aria-hidden="true">·</span>
+            <span class="status-project ellipsis" :title="store.activeProject?.name ?? ''">
+              {{ store.activeProject?.name ?? t("side.noProject") }}
+            </span>
+            <span class="status-spacer"></span>
+            <button
+              v-for="n in FOOT_NAV"
+              :key="n.key"
+              class="status-link"
+              :class="{ active: store.currentView === n.key }"
+              type="button"
+              :title="t(n.labelKey)"
+              :aria-label="t(n.labelKey)"
+              :aria-current="store.currentView === n.key ? 'page' : undefined"
+              @click="switchView(n.key)"
+            >
+              <span class="status-ico" aria-hidden="true">{{ n.icon }}</span>
+              <span>{{ t(n.labelKey) }}</span>
+            </button>
+          </footer>
+        </main>
+
+        <div class="ai-wrap" :class="{ open: aiOpen }" :style="{ '--ai-w': `${aiWidth}px` }">
+          <div
+            v-if="aiOpen"
+            class="ai-resizer"
+            :class="{ dragging: aiDragging }"
+            role="separator"
+            aria-orientation="vertical"
+            :aria-label="t('ai.resizeTitle')"
+            :title="t('ai.resizeTitle')"
+            @pointerdown="startAiResize"
+            @dblclick="resetAiWidth"
+          ></div>
+          <AiPanel :collapsed="!aiOpen" @toggle="toggleAi" />
+        </div>
       </div>
     </div>
 
@@ -490,9 +545,16 @@ function quickStart() {
 <style scoped>
 .shell {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   height: 100%;
   background: var(--bg);
+}
+.work {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .topbar {
   height: 54px;
@@ -504,25 +566,6 @@ function quickStart() {
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   overflow: hidden;
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex: none;
-}
-.logo {
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-  display: block;
-  flex: none;
-}
-.brand-name {
-  font-weight: 700;
-  font-size: 16px;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
 }
 .top-ctl {
   flex: 1;
@@ -559,11 +602,6 @@ function quickStart() {
 }
 .env-top {
   width: 160px;
-}
-@media (max-width: 1380px) {
-  .brand-name {
-    display: none;
-  }
 }
 .divider {
   width: 1px;
@@ -703,10 +741,41 @@ function quickStart() {
   border-right: 1px solid var(--rail-border);
   display: flex;
   flex-direction: column;
-  padding: 8px 6px;
+  padding: 8px 6px 6px;
+  overflow: hidden;
+  transition: width 0.18s ease, background 0.15s, border-color 0.15s;
+}
+.rail-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   gap: 2px;
   overflow-y: auto;
-  transition: background 0.15s, border-color 0.15s;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+.rail.collapsed {
+  width: 56px;
+  padding-left: 5px;
+  padding-right: 5px;
+}
+.rail.collapsed .rail-label {
+  display: none;
+}
+.rail.collapsed .rail-item {
+  padding: 10px 0;
+}
+.rail-toggle {
+  flex: none;
+  margin-top: 6px;
+  color: var(--muted);
+  border-top: 1px solid var(--rail-border);
+  border-radius: 0 0 8px 8px;
+  padding-top: 9px;
+}
+.rail-toggle:hover {
+  color: var(--rail-hover-text);
 }
 .rail-item {
   display: flex;
@@ -746,17 +815,10 @@ function quickStart() {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  transition: width 0.18s ease, background 0.15s, border-color 0.15s;
+  transition: background 0.15s, border-color 0.15s;
 }
 .sidebar > * {
   min-width: 304px;
-}
-.sidebar.collapsed {
-  width: 0;
-  border-right-width: 0;
-}
-.side-toggle {
-  margin-right: 2px;
 }
 .side-head {
   display: flex;
@@ -772,6 +834,42 @@ function quickStart() {
   font-weight: 650;
   font-size: 14px;
 }
+.side-new {
+  position: relative;
+  flex: none;
+}
+.side-new-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 50;
+  min-width: 120px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--modal-shadow);
+}
+.side-new-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.side-new-menu button:hover {
+  background: var(--row-hover);
+}
 .side-scroll {
   flex: 1;
   overflow: auto;
@@ -779,9 +877,69 @@ function quickStart() {
   min-height: 0;
 }
 .side-foot {
-  padding: 8px 14px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
   border-top: 1px solid var(--sidebar-border);
   flex: none;
+}
+.statusbar {
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 16px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.status-view {
+  color: var(--text-2);
+  font-weight: 600;
+  flex: none;
+}
+.status-sep {
+  flex: none;
+}
+.status-project {
+  min-width: 0;
+  max-width: 280px;
+}
+.status-spacer {
+  flex: 1;
+}
+.status-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  flex: none;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.status-link:hover {
+  background: var(--row-hover);
+  color: var(--text);
+}
+.status-link.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+.status-ico {
+  font-size: 15px;
+  line-height: 1;
 }
 .side-empty {
   padding: 30px 12px;
@@ -832,71 +990,6 @@ function quickStart() {
   display: flex;
   flex-direction: column;
   background: var(--panel);
-}
-.tabbar {
-  height: 42px;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px 0 0;
-  background: var(--tabbar-bg);
-  border-bottom: 1px solid var(--border);
-}
-.tabbar-scroll {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: stretch;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-.ttab {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px 0 12px;
-  border-right: 1px solid var(--border);
-  background: transparent;
-  cursor: pointer;
-  font-size: 13.5px;
-  color: var(--text-2);
-  max-width: 240px;
-  flex: none;
-  user-select: none;
-}
-.ttab:hover {
-  background: var(--ttab-hover);
-}
-.ttab.active {
-  background: var(--panel);
-  color: var(--text);
-  font-weight: 600;
-  box-shadow: inset 0 2px 0 var(--primary);
-}
-.ttab .method {
-  font-size: 11.5px;
-}
-.ttab-name {
-  max-width: 150px;
-}
-.dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--warn);
-  flex: none;
-}
-.ttab-close {
-  color: var(--muted);
-  padding: 0 3px;
-  border-radius: 4px;
-  font-size: 15px;
-  line-height: 1;
-}
-.ttab-close:hover {
-  color: var(--danger);
-  background: var(--danger-soft);
 }
 .workbench-body {
   flex: 1;

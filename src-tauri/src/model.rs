@@ -1,4 +1,4 @@
-//! 青丘湖 API Studio 的全部领域模型。
+//! 青丘湖 ApiStudio 的全部领域模型。
 //! 这些结构同时用于 SQLite 持久化、Tauri IPC 与 MCP 工具输出，字段统一采用 snake_case。
 
 use serde::{Deserialize, Serialize};

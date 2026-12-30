@@ -30,7 +30,7 @@ fn err_response(id: Value, code: i64, message: impl Into<String>) -> Value {
 
 fn instructions() -> String {
     format!(
-        "青丘湖 API Studio 的 MCP 工具集（v{}）。可以管理项目与接口、按环境变量发送 HTTP 请求、运行自动化测试集与流程测试、导入 OpenAPI/Postman、生成调用代码、启停本地 Mock 服务。数据保存在本机 SQLite，与桌面端共用同一个库。",
+        "青丘湖 ApiStudio 的 MCP 工具集（v{}）。可以管理项目与接口、按环境变量发送 HTTP 请求、运行自动化测试集与流程测试、导入 OpenAPI/Postman、生成调用代码、启停本地 Mock 服务。数据保存在本机 SQLite，与桌面端共用同一个库。",
         server_version()
     )
 }
@@ -190,7 +190,7 @@ pub fn run_stdio_from_env() {
         }
     };
     eprintln!(
-        "[apistudio-mcp] 青丘湖 API Studio MCP stdio 服务已启动，数据库: {}",
+        "[apistudio-mcp] 青丘湖 ApiStudio MCP stdio 服务已启动，数据库: {}",
         db_path.display()
     );
     if let Err(e) = rt.block_on(serve_stdio(core)) {

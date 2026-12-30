@@ -1,4 +1,4 @@
-//! 青丘湖 API Studio（Rust + Tauri 2 后端库入口）。
+//! 青丘湖 ApiStudio（Rust + Tauri 2 后端库入口）。
 
 pub mod about;
 pub mod agent;
@@ -46,6 +46,11 @@ pub fn run() {
             updater::spawn(app.handle().clone());
             app.manage(tray::TrayState::new());
             tray::setup(app.handle())?;
+            // 窗口标题带上版本号：青丘湖 ApiStudio vX.Y.Z（版本来自 Cargo.toml，由 version:sync 同步）
+            if let Some(window) = app.get_webview_window("main") {
+                let title = format!("{} v{}", about::APP_NAME, app.package_info().version);
+                let _ = window.set_title(&title);
+            }
             Ok(())
         })
         .on_window_event(|window, event| tray::on_window_event(window, event))

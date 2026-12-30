@@ -1,8 +1,8 @@
-# 青丘湖 API Studio（qingqiuhu-apistudio）
+# 青丘湖 ApiStudio（qingqiuhu-apistudio）
 
 **简体中文** | [English](README.en.md)
 
-基于 Rust + Tauri 2 + Vue 3 的本地 API 调试与协作工作台，按 ApiPost 的核心工作流 1:1 复刻（项目 / 目录 / 接口树、多标签请求编辑、环境变量、脚本与断言、自动化测试、流程测试、Mock、历史、导入导出与代码生成），并额外内置 **API Agent** 与 **MCP 服务（仅 stdio，不监听任何 HTTP 端口）**。
+基于 Rust + Tauri 2 + Vue 3 的本地 API 调试与协作工作台，按 ApiPost 的核心工作流 1:1 复刻（项目 / 目录 / 接口树、请求编辑、环境变量、脚本与断言、自动化测试、流程测试、Mock、历史、导入导出与代码生成），并额外内置 **API Agent** 与 **MCP 服务（仅 stdio，不监听任何 HTTP 端口）**。
 
 ## 为什么自己写
 
@@ -17,12 +17,12 @@ ApiPost 是 Electron 壳：内置 Chromium + Node.js，长时间运行后渲染�
 
 | 模块 | 能力 |
 |---|---|
-| 项目与接口树 | 多项目、无限级目录、接口树拖不动的稳定排序；新建 / 重命名 / 删除，删除有二次确认 |
+| 项目与接口树 | 多项目、无限级目录、接口树拖不动的稳定排序；新建 / 重命名 / 删除，删除有二次确认；接口树头部以单个「+ 新建 ▾」下拉菜单提供「新建接口 / 新建目录」 |
 | 内置示例接口 | 首次启动（新建数据库）时在「默认项目 → 示例接口」下自动写入 6 个示例接口（用户列表、用户详情、创建用户、更新用户、删除用户、当前登录用户）与 6 条同名 Mock 规则，默认环境附带 `baseUrl=http://127.0.0.1:3658` 与 `token=demo-token` 两个变量；示例全部指向内置 Mock 服务，启动 Mock 后无需外网即可直接发送并验证断言，用户删除后重启不会再次写入；在设置里修改 Mock 端口时，环境变量与全局变量中指向 `http://127.0.0.1:<旧端口>` 或 `http://localhost:<旧端口>` 的地址会自动改到新端口 |
 | 接口文档 | 「文档」视图按项目生成 Markdown、OpenAPI 3.0 JSON 与自包含静态 HTML 三种格式：Markdown 含目录、接口分组、参数表、请求体、认证、断言与脚本；OpenAPI 3 含 `paths` / `parameters` / `requestBody` / `securitySchemes` / `responses` 与 `x-assertions` 等扩展；HTML 为单文件内联样式，可直接发给同事打开；支持复制全文与导出文件（写入数据目录 `exports/`，可在文件夹中显示或打开导出目录）；认证头等敏感值自动脱敏，模板变量（如 `{{token}}`）原样保留 |
 | 团队协作（本地文件级） | 「协作」视图不依赖服务端：导出带元信息（导出人、时间、应用版本、FNV-1a 校验和）的分享包（含项目、目录、接口、Mock 规则、测试用例 / 用例集、流程与激活或用例引用的环境），可复制或保存为文件；导入合并先预览新增 / 冲突 / 相同项与校验和，校验和不匹配直接拒绝，冲突策略可选跳过保留本地、用分享包覆盖本地、两者都保留（分享包项加「(导入)」后缀），合并自动重映射接口 / 环境 / 用例引用并记录一条合并日志；变更记录自动记录本机对接口、目录、环境、Mock 规则、测试用例 / 用例集、流程的增删改与合并，操作人取系统用户名（可用 `APISTUDIO_ACTOR` 指定） |
-| 侧栏与布局 | 左侧接口树侧栏支持收起 / 展开（顶栏折叠按钮，状态写入 `localStorage` 持久化），右侧 AI 面板默认收起并可拖动调宽，两栏收起后主区自动让出空间 |
-| 请求编辑 | 多标签页；7 种方法；URL、Params、Headers、Cookies（逐行启停 + 描述）、Auth（none / Bearer / Basic / API Key / OAuth2）、9 种 Body（none / json / xml / text / html / form-data / urlencoded / GraphQL / binary）、预执行脚本、后执行脚本、断言 |
+| 导航栏与布局 | 最左侧主导航栏（接口调试 / 文档 / 协作 / 自动化测试 / 流程测试 / Mock 服务 / 历史记录 / 环境变量）支持收起 / 展开：折叠按钮固定在导航栏底部，收起后缩为 56px 仅保留图标、悬停有名称提示，状态写入 `localStorage` 持久化；主区域底部新增 36px 状态栏，与左侧接口树底部「接口 N 个 · 目录 M 个」同高，左侧显示当前视图与项目名，右侧为「设置 / 关于 / 许可」三个入口并高亮当前项；右侧 AI 面板默认收起并可拖动调宽 |
+| 请求编辑 | 7 种方法；URL、Params、Headers、Cookies（逐行启停 + 描述）、Auth（none / Bearer / Basic / API Key / OAuth2）、9 种 Body（none / json / xml / text / html / form-data / urlencoded / GraphQL / binary）、预执行脚本、后执行脚本、断言 |
 | 变量系统 | 优先级：全局变量 < 环境变量 < 运行时变量；`{{key}}` 支持 URL、Params、Headers、Cookies、Auth、Body、脚本；内置 `{{$timestamp}}`、`{{$isoTimestamp}}`、`{{$randomInt}}`、`{{$uuid}}`、`{{$randomString}}` |
 | 脚本与断言 | 兼容 Postman / ApiPost 风格的 `pm.*`（`pm.variables / environment / globals`、`pm.request.*`、`pm.response.*`、`pm.test`、`pm.expect` 链式断言、`console.log`）；声明式断言支持状态码、耗时、响应体、JSONPath、响应头 |
 | 响应查看 | 状态码 / 耗时 / 大小 / 截断标记 / 实际发出的请求；Pretty、原始文本、HTML 预览（沙箱 iframe）、响应头表格、Set-Cookie 解析、测试结果、控制台日志 |
@@ -34,10 +34,10 @@ ApiPost 是 Electron 壳：内置 Chromium + Node.js，长时间运行后渲染�
 | cURL 解析与代码生成 | 解析 `curl` 命令为请求；把当前请求生成 curl / fetch / axios / Python requests / Rust reqwest / Go 代码（按当前环境变量替换） |
 | API Agent | 兼容 OpenAI Chat Completions 协议（OpenAI、DeepSeek、通义千问兼容模式、Ollama、vLLM 等），工具调用循环 + 实时事件流（`assistant_text` / `tool_call` / `tool_result` / `assistant`）；常驻右侧面板且默认收起，展开后可拖动分隔条调宽（320–680px，宽度持久化到 `localStorage`），对话状态在收起 / 展开之间保留 |
 | MCP 服务 | JSON-RPC 2.0 over stdio（换行分隔，支持批量请求与通知），实现 `initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`prompts/list`；与 Agent 共用同一套 20 个工具 |
-| 外观与语言 | 浅色 / 深色两套主题由 CSS 变量全量驱动，顶部工作区、标签栏、左侧导航 rail 与侧栏均随主题切换（浅色下 rail 为 `#f4f6fa`、侧栏为白色，深色下为 `#0b0f15` 与 `#131820`），支持顶栏一键切换与设置页「外观」卡片选择，初次启动跟随系统 `prefers-color-scheme`，选择写入 `localStorage` 持久化；中英文界面由 `src/i18n.ts` 约 550 条词条覆盖全部视图、组件、对话框与 store 提示，顶栏 EN / 中 按钮与设置页卡片均可切换，并同步 `<html lang>` 且持久化 |
-| 界面布局 | 根字号 14px，按钮 / 输入控件统一 34px 高、13.5px 字，页签 14px；左侧导航 rail 92px、侧栏 304px、顶栏 54px、标签栏 42px，各视图栅格使用 `minmax()` 弹性列并支持窄宽度换行；环境变量视图为左侧环境列表 + 右侧环境编辑 / 全局变量上下两栏；主窗口默认 1600×1000、最小 1360×760、启动居中 |
+| 外观与语言 | 浅色 / 深色两套主题由 CSS 变量全量驱动，顶部工作区、左侧导航 rail 与侧栏均随主题切换（浅色下 rail 为 `#f4f6fa`、侧栏为白色，深色下为 `#0b0f15` 与 `#131820`），支持顶栏一键切换与设置页「外观」卡片选择，初次启动跟随系统 `prefers-color-scheme`，选择写入 `localStorage` 持久化；中英文界面由 `src/i18n.ts` 约 550 条词条覆盖全部视图、组件、对话框与 store 提示，顶栏 EN / 中 按钮与设置页卡片均可切换，并同步 `<html lang>` 且持久化 |
+| 界面布局 | 根字号 14px，按钮 / 输入控件统一 34px 高、13.5px 字，页签 14px；左侧导航 rail 92px（折叠 56px）、侧栏 304px 均为窗口全高，顶栏 54px 仅覆盖主区域上方，版本号显示在窗口标题栏（「青丘湖 ApiStudio vX.Y.Z」），主区域顶部不再有标签栏，各视图栅格使用 `minmax()` 弹性列并支持窄宽度换行；环境变量视图为左侧环境列表 + 右侧环境编辑 / 全局变量上下两栏；主窗口默认 1600×1000、最小 1360×760、启动居中 |
 | 品牌图标 | `public/logo.svg` 采用 512×512 圆角 112 渐变底板、左上高光、右下辉光与主体投影的统一图标语言，保留双弧合围与中心四角星标识，深蓝渐变底板配青蓝 / 粉紫双色弧线，既作为页面 favicon 与顶栏 Logo，也经由 `pnpm tauri icon` 派生 `src-tauri/icons` 下的 Windows / macOS 全套图标 |
-| 关于与许可 | 左侧导航新增「关于」与「许可」：关于页展示 Logo、版本、平台、作者联系方式（可点击打开邮箱 / 官网 / 社区 / 仓库）、数据目录（可一键打开文件夹）、版权声明与在线更新卡片；许可页展示编译期嵌入的 MIT 许可全文并支持一键复制 |
+| 关于与许可 | 底部状态栏右侧提供「关于」与「许可」入口：关于页展示 Logo、版本、平台、作者联系方式（可点击打开邮箱 / 官网 / 社区 / 仓库）、数据目录（可一键打开文件夹）、版权声明与在线更新卡片；许可页展示编译期嵌入的 MIT 许可全文并支持一键复制 |
 | 关闭行为与系统托盘 | 点击窗口关闭按钮时按偏好处理：默认「每次询问」弹出选择对话框（最小化到系统托盘 / 直接退出 / 取消，可勾选记住选择），选择最小化后每次关闭直接隐藏到托盘；托盘左键恢复并置前主窗口，右键菜单提供「显示主窗口」与「退出」；关闭行为保存在数据目录 `window.json`，可在「设置 → 窗口与托盘」中随时切换 |
 | 在线更新 | 复用官方 `tauri-plugin-updater`：启动后延迟 8 秒首轮检查、此后每 6 小时复查，发现新版本默认后台自动下载并完成 minisign 验签，下载完成停在「待安装」由用户确认后安装重启；支持自动检查 / 自动下载开关（写入数据目录 `update.json`）、手动检查、重试下载、下载进度与更新说明展示，顶栏在发现新版本 / 下载中 / 待安装时显示提示胶囊并跳转「关于」页 |
 
@@ -108,7 +108,7 @@ MCP 工具清单：`list_projects`、`create_project`、`list_tree`、`get_api`�
 
 ```
 src/                     Vue 3 前端
-  App.vue                顶栏、导航、集合树、标签栏与全局弹窗
+  App.vue                顶栏、导航、集合树与全局弹窗
   api.ts                 所有 Tauri 命令的类型化封装
   types.ts               与 Rust 模型一一对应的类型
   i18n.ts                中英文词条字典与 t() / locale 切换

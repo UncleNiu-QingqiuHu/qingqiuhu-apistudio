@@ -56,7 +56,7 @@ fn parse_share(content: &str) -> Result<ShareData, String> {
     let format = value["format"].as_str().unwrap_or("");
     if format != SHARE_FORMAT {
         return Err(format!(
-            "不是青丘湖 API Studio 分享包（format 应为 {SHARE_FORMAT}，实际为 \"{format}\"）"
+            "不是青丘湖 ApiStudio 分享包（format 应为 {SHARE_FORMAT}，实际为 \"{format}\"）"
         ));
     }
     let stored = value["checksum"].as_str().unwrap_or("").to_string();

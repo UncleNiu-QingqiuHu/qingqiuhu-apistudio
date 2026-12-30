@@ -902,7 +902,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     // ---- 关于 / 许可 / 在线更新
     case "about_info": {
       const info: AboutInfo = {
-        name: "青丘湖 API Studio",
+        name: "青丘湖 ApiStudio",
         name_en: "qingqiuhu-apistudio",
         version: "0.5.0-dev",
         platform_display: "Windows · x86_64",
@@ -969,7 +969,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         const rows = apis
           .map((a) => `<section class="api"><span class="method m-${a.method}">${a.method}</span><b>${a.name}</b><code class="api-url">${a.method} ${a.url}</code></section>`)
           .join("");
-        return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><title>${name} · API 文档</title><style>body{font-family:sans-serif;padding:24px;background:#f6f8fb;color:#1f2937}.api{background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px 18px;margin-bottom:12px}.method{display:inline-block;padding:2px 8px;border-radius:6px;color:#fff;background:#2563eb;font-size:12px;margin-right:8px}.api-url{display:block;margin-top:8px;background:#f3f4f6;border-radius:6px;padding:6px 10px;font-size:13px}</style></head><body><h1>${name}</h1><p>生成工具：青丘湖 API Studio v0.5.0-dev</p>${rows}</body></html>`;
+        return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><title>${name} · API 文档</title><style>body{font-family:sans-serif;padding:24px;background:#f6f8fb;color:#1f2937}.api{background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px 18px;margin-bottom:12px}.method{display:inline-block;padding:2px 8px;border-radius:6px;color:#fff;background:#2563eb;font-size:12px;margin-right:8px}.api-url{display:block;margin-top:8px;background:#f3f4f6;border-radius:6px;padding:6px 10px;font-size:13px}</style></head><body><h1>${name}</h1><p>生成工具：青丘湖 ApiStudio v0.5.0-dev</p>${rows}</body></html>`;
       }
       const lines = [`# ${name}`, "", `- 接口数量：${apis.length} 个`, ""];
       for (const a of apis) {
