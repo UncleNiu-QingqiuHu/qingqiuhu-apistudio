@@ -93,10 +93,10 @@ function mergeSharedLayers(chain: SharedParams[], kind: SharedKind, own: KV[]): 
       if (!key) continue;
       const pos = out.findIndex((r) => same(r.key.trim(), key));
       if (pos >= 0) {
-        if (item.enabled) out[pos] = { key: out[pos].key, value: item.value, enabled: true, description: item.description ?? "" };
+        if (item.enabled) out[pos] = { ...item, key: out[pos].key, value: item.value, enabled: true, description: item.description ?? "" };
         else out.splice(pos, 1);
       } else if (item.enabled) {
-        out.push({ key, value: item.value, enabled: true, description: item.description ?? "" });
+        out.push({ ...item, key, value: item.value, enabled: true, description: item.description ?? "" });
       }
     }
   };

@@ -139,6 +139,8 @@ export const api = {
   // 关于 / 许可
   aboutInfo: () => invoke<AboutInfo>("about_info"),
   licenseText: () => invoke<string>("license_text"),
+  // 打开应用自己的受控目录（data = 数据目录根，exports = 数据目录下的导出子目录）
+  openAppFolder: (kind: "data" | "exports") => invoke<void>("open_app_folder", { kind }),
 
   // 在线更新
   updateStatus: () => invoke<UpdateStatus>("update_status"),

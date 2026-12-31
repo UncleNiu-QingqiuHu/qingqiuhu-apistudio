@@ -2,12 +2,19 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
-## [未发布]
+## [0.6.2] - 2026-12-31
 
 ### 新增
 
+- 接口参数数据类型选择：Query、Header、Cookie 与 Body 的 form-data / urlencoded 字段行在参数名输入框后新增数据类型选择器（`KvEditor.vue` 新增 `show-type` 开关并接入调试页 `RequestTab.vue`、设计页 `DesignPanel.vue` 与统一参数编辑器 `SharedParamsEditor.vue`，新增 `KvTypeSelect.vue` 以彩色文字显示当前类型并弹出挂到 body 的固定定位菜单，支持 string / number / integer / boolean / object / array / null / any 八种类型与浅深主题各自的八色着色、方向键及 Home/End 移动焦点、Esc 或点击外部收起并把焦点还给触发按钮，菜单下方空间不足时自动向上翻转），`KV` 与 Rust `KeyValue` 新增 `type` 字段且默认值为 `string` 并在序列化时省略默认值以保持旧数据与 MCP 输出不变，统一参数继承覆盖时同步携带并更新该类型（Rust `inherit.rs` 与 mock `mergeSharedLayers` 同步处理），类型仅作为接口文档标注、不改变实际发送的值，`i18n.ts` 补充 `kv.type` 与 `kv.typeTitle` 中英文文案，并新增 `key_value_type_defaults_to_string_and_default_is_not_serialized` 与 `apply_layer_carries_and_overrides_value_type` 两项单元测试。
 - 请求体 JSON 语法高亮：新增 `JsonCodeEditor.vue`，采用透明文字的 textarea 叠在着色镜像层上方的实现保留原生输入、撤销、选区与光标，按行调用 `tokenizeJsonLine` 为键、字符串、数字、布尔、null 与结构符号着色并复用主题 `--json-*` 变量（原 `ResponsePane.vue` 内的 `.tk-*` 样式上移至 `styles.css` 供响应美化与请求体共用），调试与设计两种模式下 Body 类型为 `json` 或 `graphql` 时启用该编辑器、其余类型仍用原 `.code-area` 文本框，镜像层与输入层保持相同字体、行高、内边距并同步滚动位置，聚焦态、占位符与超过 2000 行退化为纯文本的保护一并处理。
 - 接口标签页选择所属目录：`RequestTab.vue` 在功能区接口状态与接口名之间新增目录选择胶囊按钮（所属目录显示完整路径、在根目录时显示短标签「根目录」并在悬停提示给出完整路径，过长自动省略，按钮固定横向排列并收紧内边距避免被全局 `.empty` 样式误伤或挤压变形，下拉菜单按目录树深度缩进列出「项目根目录」与当前项目全部目录并高亮带对勾的当前项，支持点击外部、按 Esc、切换标签或在打开状态下拉时收起），对已保存且无未保存改动的接口切换目录时立即调用 `store.saveTab` 落库并刷新侧栏接口树（与右键「移动至」效果一致），新建标签或存在其它未保存改动时只更新 `tab.folder_id` 并标记未保存、随「保存」或多标签「保存所有标签」一并提交，菜单底部「新建目录…」以当前所选目录为父目录通过 `store.askText` 输入名称并经 `store.createFolder` 创建后自动归属到新目录，`i18n.ts` 补充 `req.folder.*` 中英文文案。
+
+### 修复
+
+- 设置页测试连接与刷新模型兼容性：`agent.rs` 的 `test_connection` 不再发送 `max_tokens`（gpt-5 / o 系列等新模型会直接以 400 拒绝该参数，而部分厂商又不识别 `max_completion_tokens`，省略 token 上限是兼容面最广的写法），并将客户端统一为连接超时 20 秒、测试连接整体 120 秒、模型列表 60 秒（与对话的 240 秒同源，抽为 `model_client`），同时补上模型名称为空校验、401/403 提示检查 API Key、404 提示检查 Base URL 版本路径，报错信息附带实际请求的方法与完整端点；`list_models` 支持 `data[].name`、`models[]`、顶层数组、字符串数组与 UTF-8 BOM 等非标准响应，404/405/501 时明确提示服务商未提供模型列表接口并引导手动填写模型名；新增 `agent_http.rs` 集成测试用本地 mock 服务覆盖端点拼接、鉴权头、不发送 `max_tokens`、非标准模型列表与错误提示，并补充端点变体与模型列表解析的单元测试。
+
+- 关于页打开数据目录报 ACL 拒绝：原先 `AboutView.vue`、`DocsView.vue` 与 `CollabView.vue` 直接调用前端 `plugin:opener|open_path`，而 `opener:default` 仅放行 `open_url`、`reveal_item_in_dir` 与默认外链，`open_path` 又需要静态路径作用域、覆盖不了便携模式（程序同目录）、用户目录回退与 `APISTUDIO_DB` 自定义路径三种数据目录落点；现改为新增 Rust 命令 `open_app_folder`（`kind` 仅接受白名单 `data` 与 `exports`，与 `about_info` 的 `data_root` 及导出文件共用 `data_base_dir()` 解析数据目录，目录不存在时自动创建，由 Rust 侧直接调用 `tauri_plugin_opener::open_path` 不受 ACL 作用域约束），前端改经 `api.openAppFolder` 调用，并把 `opener:default` 权限保持为最小集合、不再放开任意路径；补充 `app_folder_path_whitelists_data_and_exports` 与 `app_folder_path_rejects_unknown_kind` 两项单元测试。
 
 ### 变更
 

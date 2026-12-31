@@ -304,12 +304,14 @@ fn seed_defaults(conn: &Connection, with_examples: bool) -> Result<()> {
                     value: format!("http://127.0.0.1:{}", AppSettings::default().mock_port),
                     enabled: true,
                     description: "内置 Mock 服务地址，启动 Mock 服务后示例接口可直接发送".into(),
+                    ..Default::default()
                 },
                 KeyValue {
                     key: "token".into(),
                     value: "demo-token".into(),
                     enabled: true,
                     description: "示例登录态令牌，供「当前登录用户」示例接口引用".into(),
+                    ..Default::default()
                 },
             ]
         } else {
@@ -581,7 +583,7 @@ fn ensure_example_env_vars(conn: &Connection) -> Result<()> {
         ("token", "demo-token".to_string(), "示例登录态令牌，供「当前登录用户」示例接口引用"),
     ] {
         if !vars.iter().any(|v| v.key == key) {
-            vars.push(KeyValue { key: key.into(), value, enabled: true, description: description.into() });
+            vars.push(KeyValue { key: key.into(), value, enabled: true, description: description.into(), ..Default::default() });
             changed = true;
         }
     }

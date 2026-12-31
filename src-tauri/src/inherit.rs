@@ -33,6 +33,7 @@ fn apply_layer(out: &mut Vec<KeyValue>, layer: &[KeyValue], case_insensitive: bo
                     value: item.value.clone(),
                     enabled: true,
                     description: item.description.clone(),
+                    value_type: item.value_type.clone(),
                 };
             }
             (Some(i), false) => {
@@ -43,6 +44,7 @@ fn apply_layer(out: &mut Vec<KeyValue>, layer: &[KeyValue], case_insensitive: bo
                 value: item.value.clone(),
                 enabled: true,
                 description: item.description.clone(),
+                value_type: item.value_type.clone(),
             }),
             (None, false) => {}
         }
@@ -129,7 +131,7 @@ mod tests {
     }
 
     fn kv_off(key: &str) -> KeyValue {
-        KeyValue { key: key.into(), value: String::new(), enabled: false, description: String::new() }
+        KeyValue { key: key.into(), value: String::new(), enabled: false, description: String::new(), ..Default::default() }
     }
 
     #[test]
@@ -142,7 +144,7 @@ mod tests {
                 kv("accept", "text/plain"),
                 kv("X-Trace", "1"),
                 kv_off("authorization"),
-                KeyValue { key: "  ".into(), value: "ignored".into(), enabled: true, description: String::new() },
+                KeyValue { key: "  ".into(), value: "ignored".into(), enabled: true, description: String::new(), ..Default::default() },
             ],
             true,
         );
@@ -156,6 +158,32 @@ mod tests {
         apply_layer(&mut out, &[kv("Page", "2"), kv("page", "3")], false);
         let pairs: Vec<(&str, &str)> = out.iter().map(|x| (x.key.as_str(), x.value.as_str())).collect();
         assert_eq!(pairs, vec![("page", "3"), ("Page", "2")]);
+    }
+
+    #[test]
+    fn apply_layer_carries_and_overrides_value_type() {
+        let mut out = vec![KeyValue {
+            key: "page".into(),
+            value: "1".into(),
+            enabled: true,
+            description: String::new(),
+            value_type: "integer".into(),
+        }];
+        apply_layer(
+            &mut out,
+            &[KeyValue {
+                key: "PAGE".into(),
+                value: "2".into(),
+                enabled: true,
+                description: String::new(),
+                value_type: "number".into(),
+            }],
+            true,
+        );
+        assert_eq!(out[0].value, "2");
+        assert_eq!(out[0].value_type, "number", "高层同名项覆盖时类型一并更新");
+        apply_layer(&mut out, &[KeyValue::new("q", "x")], false);
+        assert_eq!(out[1].value_type, "string", "新增继承项默认 string");
     }
 
     #[test]

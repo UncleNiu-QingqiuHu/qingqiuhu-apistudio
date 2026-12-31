@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { isTauri } from "@tauri-apps/api/core";
-import { openPath, openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
 import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
@@ -40,7 +40,8 @@ async function openDataDir() {
     return;
   }
   try {
-    await openPath(info.value.data_root);
+    // 由 Rust 侧按白名单解析数据目录并调用系统文件管理器，避免前端 open_path 受 ACL 路径作用域限制
+    await api.openAppFolder("data");
   } catch (e) {
     store.notify(t("about.openFailed", { err: errText(e) }), "err");
   }

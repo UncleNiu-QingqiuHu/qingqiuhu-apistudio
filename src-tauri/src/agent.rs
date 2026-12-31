@@ -136,17 +136,58 @@ fn trim_to_budget(messages: &[Value], budget_tokens: usize) -> Vec<Value> {
     out
 }
 
-/// 解析 OpenAI 兼容 /models 响应中的模型 id 列表（去重并排序）。
+/// 构造调用模型服务商的 HTTP 客户端：连接超时统一 20 秒，整体超时由调用方按场景指定。
+fn model_client(total_secs: u64) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(total_secs))
+        .build()
+        .map_err(|e| format!("初始化模型客户端失败: {e}"))
+}
+
+/// Chat Completions 端点：Base URL 已写到 `/chat/completions` 时原样使用，否则追加。
+fn chat_endpoint(base_url: &str) -> String {
+    let base = base_url.trim().trim_end_matches('/');
+    if base.ends_with("/chat/completions") { base.to_string() } else { format!("{base}/chat/completions") }
+}
+
+/// 模型列表端点：兼容 Base URL 写成 `/chat/completions` 或 `/models` 的情况。
+fn models_endpoint(base_url: &str) -> String {
+    let base_raw = base_url.trim().trim_end_matches('/');
+    let base = base_raw.strip_suffix("/chat/completions").unwrap_or(base_raw).trim_end_matches('/');
+    if base.ends_with("/models") { base.to_string() } else { format!("{base}/models") }
+}
+
+/// 解析 OpenAI 兼容 `/models` 响应中的模型 id 列表（去重并排序）。
+///
+/// 除标准的 `data[].id` 外，兼容部分服务商返回的 `data[].name`、`models[]`、顶层数组以及字符串数组。
 fn parse_model_ids(data: &Value) -> Vec<String> {
-    let mut ids: Vec<String> = data["data"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|m| m["id"].as_str().map(|s| s.trim().to_string()))
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
+    fn collect(arr: &[Value], out: &mut Vec<String>) {
+        for item in arr {
+            let id = match item {
+                Value::String(s) => Some(s.trim().to_string()),
+                Value::Object(m) => m
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| m.get("name").and_then(|v| v.as_str()))
+                    .map(|s| s.trim().to_string()),
+                _ => None,
+            };
+            if let Some(id) = id.filter(|s| !s.is_empty()) {
+                out.push(id);
+            }
+        }
+    }
+    let mut ids = Vec::new();
+    if let Some(arr) = data.as_array() {
+        collect(arr, &mut ids);
+    } else {
+        for key in ["data", "models"] {
+            if let Some(arr) = data.get(key).and_then(|v| v.as_array()) {
+                collect(arr, &mut ids);
+            }
+        }
+    }
     ids.sort();
     ids.dedup();
     ids
@@ -168,13 +209,9 @@ pub async fn chat(
     if cfg.api_key.trim().is_empty() && !local {
         return Err("尚未配置模型 API Key，请在「设置 → API Agent」中填写（本地 Ollama 服务可留空）".into());
     }
-    let endpoint = if base.ends_with("/chat/completions") { base.clone() } else { format!("{base}/chat/completions") };
+    let endpoint = chat_endpoint(&cfg.base_url);
 
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(240))
-        .build()
-        .map_err(|e| format!("初始化模型客户端失败: {e}"))?;
+    let client = model_client(240)?;
 
     let tool_defs: Vec<Value> = tools::specs()
         .iter()
@@ -273,31 +310,46 @@ pub async fn chat(
 }
 
 /// 测试模型连通性：发送一条极短的对话请求。
+///
+/// 与对话共用端点规则与客户端超时设置；请求体不附带 `max_tokens` / `max_completion_tokens`，因为新模型
+/// （gpt-5、o 系列等）已不再接受 `max_tokens`，而部分厂商又不识别 `max_completion_tokens`，省略 token 上限
+/// 是兼容面最广的写法，ping 的回复本身也很短。
 pub async fn test_connection(cfg: &AgentConfig) -> Result<String, String> {
     let base = cfg.base_url.trim().trim_end_matches('/');
     if base.is_empty() {
         return Err("Base URL 不能为空".into());
     }
-    let endpoint = if base.ends_with("/chat/completions") { base.to_string() } else { format!("{base}/chat/completions") };
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).build().map_err(|e| e.to_string())?;
+    let model = cfg.model.trim();
+    if model.is_empty() {
+        return Err("请先填写模型名称".into());
+    }
+    let endpoint = chat_endpoint(&cfg.base_url);
+    let client = model_client(120)?;
     let body = json!({
-        "model": cfg.model,
+        "model": model,
         "messages": [{ "role": "user", "content": "ping" }],
-        "max_tokens": 8,
         "stream": false
     });
     let mut req = client.post(&endpoint).header("Content-Type", "application/json").json(&body);
     if !cfg.api_key.trim().is_empty() {
         req = req.bearer_auth(cfg.api_key.trim());
     }
-    let resp = req.send().await.map_err(|e| format!("连接失败: {e}"))?;
+    let resp = req.send().await.map_err(|e| format!("连接失败（POST {endpoint}）: {e}"))?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if status.is_success() {
-        let model = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["model"].as_str().map(|s| s.to_string())).unwrap_or_else(|| cfg.model.clone());
+        let model = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}'))
+            .ok()
+            .and_then(|v| v["model"].as_str().map(|s| s.to_string()))
+            .unwrap_or_else(|| cfg.model.clone());
         Ok(format!("连接成功，模型: {model}"))
     } else {
-        Err(format!("模型接口返回 {}: {}", status.as_u16(), truncate_chars(&text, 300)))
+        let hint = match status.as_u16() {
+            401 | 403 => "，请检查 API Key 是否正确",
+            404 => "，请检查 Base URL 是否包含正确的版本路径（例如 /v1）",
+            _ => "",
+        };
+        Err(format!("模型接口返回 {}（POST {endpoint}）{hint}: {}", status.as_u16(), truncate_chars(&text, 300)))
     }
 }
 
@@ -312,26 +364,31 @@ pub async fn list_models(cfg: &AgentConfig) -> Result<Vec<String>, String> {
     if cfg.api_key.trim().is_empty() && !local {
         return Err("请先填写 API Key".into());
     }
-    let endpoint = if base.ends_with("/models") { base.to_string() } else { format!("{base}/models") };
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| format!("初始化模型客户端失败: {e}"))?;
+    let endpoint = models_endpoint(&cfg.base_url);
+    let client = model_client(60)?;
     let mut req = client.get(&endpoint).header("Accept", "application/json");
     if !cfg.api_key.trim().is_empty() {
         req = req.bearer_auth(cfg.api_key.trim());
     }
-    let resp = req.send().await.map_err(|e| format!("获取模型列表失败: {e}"))?;
+    let resp = req.send().await.map_err(|e| format!("获取模型列表失败（GET {endpoint}）: {e}"))?;
     let status = resp.status();
-    let text = resp.text().await.map_err(|e| format!("读取模型列表响应失败: {e}"))?;
+    let text = resp.text().await.map_err(|e| format!("读取模型列表响应失败（GET {endpoint}）: {e}"))?;
     if !status.is_success() {
-        return Err(format!("模型接口返回 {}: {}", status.as_u16(), truncate_chars(&text, 300)));
+        let code = status.as_u16();
+        if matches!(code, 404 | 405 | 501) {
+            return Err(format!(
+                "服务商未提供模型列表接口（GET {endpoint} 返回 {code}），请直接在「模型」输入框中手动填写模型名"
+            ));
+        }
+        return Err(format!("模型接口返回 {code}（GET {endpoint}）: {}", truncate_chars(&text, 300)));
     }
-    let data: Value = serde_json::from_str(&text).map_err(|e| format!("模型列表响应不是合法 JSON: {e}"))?;
+    let data: Value =
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("模型列表响应不是合法 JSON（GET {endpoint}）: {e}"))?;
     let models = parse_model_ids(&data);
     if models.is_empty() {
-        return Err("模型接口未返回任何可用模型".into());
+        return Err(format!(
+            "模型接口未返回任何可用模型（GET {endpoint}），请确认该服务商支持 /models 或直接在「模型」输入框中手动填写模型名"
+        ));
     }
     Ok(models)
 }
@@ -426,5 +483,32 @@ mod tests {
         ]});
         assert_eq!(parse_model_ids(&data), vec!["gpt-4o".to_string(), "qwen-plus".to_string()]);
         assert!(parse_model_ids(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn endpoints_accept_base_variants() {
+        assert_eq!(chat_endpoint("https://api.example.com/v1"), "https://api.example.com/v1/chat/completions");
+        assert_eq!(chat_endpoint("https://api.example.com/v1/"), "https://api.example.com/v1/chat/completions");
+        assert_eq!(
+            chat_endpoint("https://api.example.com/v1/chat/completions"),
+            "https://api.example.com/v1/chat/completions"
+        );
+        assert_eq!(models_endpoint("https://api.example.com/v1"), "https://api.example.com/v1/models");
+        assert_eq!(models_endpoint("https://api.example.com/v1/"), "https://api.example.com/v1/models");
+        assert_eq!(
+            models_endpoint("https://api.example.com/v1/chat/completions"),
+            "https://api.example.com/v1/models"
+        );
+        assert_eq!(models_endpoint("https://api.example.com/v1/models/"), "https://api.example.com/v1/models");
+    }
+
+    #[test]
+    fn parse_model_ids_accepts_provider_variants() {
+        let by_name = json!({ "data": [{ "name": "m1" }, { "id": "m2" }, " m1 "] });
+        assert_eq!(parse_model_ids(&by_name), vec!["m1".to_string(), "m2".to_string()]);
+        let models_key = json!({ "models": [{ "name": "a" }, { "id": "b" }] });
+        assert_eq!(parse_model_ids(&models_key), vec!["a".to_string(), "b".to_string()]);
+        let top = json!(["x", { "id": "y" }]);
+        assert_eq!(parse_model_ids(&top), vec!["x".to_string(), "y".to_string()]);
     }
 }

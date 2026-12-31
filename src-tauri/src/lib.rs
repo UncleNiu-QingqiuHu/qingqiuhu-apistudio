@@ -120,6 +120,7 @@ pub fn run() {
             commands::export_docs_file,
             commands::export_share,
             commands::export_share_file,
+            commands::open_app_folder,
             commands::preview_merge,
             commands::apply_merge,
             commands::list_changelog,

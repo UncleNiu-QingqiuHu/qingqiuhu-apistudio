@@ -73,6 +73,7 @@ function setAuth(value: AuthConfig) {
         :key-placeholder="t('kv.headerName')"
         :value-placeholder="t('kv.headerValue')"
         show-description
+        show-type
         @update:rows="(rows: KV[]) => setRows('headers', rows)"
       />
       <KvEditor
@@ -81,6 +82,7 @@ function setAuth(value: AuthConfig) {
         :key-placeholder="t('kv.paramName')"
         :value-placeholder="t('kv.paramValue')"
         show-description
+        show-type
         @update:rows="(rows: KV[]) => setRows('query', rows)"
       />
       <KvEditor
@@ -89,6 +91,7 @@ function setAuth(value: AuthConfig) {
         :key-placeholder="t('kv.cookieName')"
         :value-placeholder="t('kv.cookieValue')"
         show-description
+        show-type
         @update:rows="(rows: KV[]) => setRows('cookies', rows)"
       />
       <AuthEditor v-else :model-value="auth" @update:model-value="setAuth" />

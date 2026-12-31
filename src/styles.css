@@ -48,6 +48,15 @@
   --json-boolean: #7c3aed;
   --json-null: #7c3aed;
   --json-punct: #64748b;
+  /* 参数数据类型着色（KV 编辑器类型选择） */
+  --kv-type-string: #ea580c;
+  --kv-type-number: #dc2626;
+  --kv-type-integer: #16a34a;
+  --kv-type-boolean: #ca8a04;
+  --kv-type-object: #2563eb;
+  --kv-type-array: #9333ea;
+  --kv-type-null: #64748b;
+  --kv-type-any: #0d9488;
   --table-row-border: #edf0f4;
   --table-hover: #f7f9fc;
   --fail-bg: #fffafa;
@@ -134,6 +143,14 @@
   --json-boolean: #c4b5fd;
   --json-null: #c4b5fd;
   --json-punct: #94a3b8;
+  --kv-type-string: #fb923c;
+  --kv-type-number: #f87171;
+  --kv-type-integer: #4ade80;
+  --kv-type-boolean: #facc15;
+  --kv-type-object: #60a5fa;
+  --kv-type-array: #c084fc;
+  --kv-type-null: #94a3b8;
+  --kv-type-any: #2dd4bf;
   --table-row-border: #222a35;
   --table-hover: rgba(255, 255, 255, 0.04);
   --fail-bg: rgba(248, 113, 113, 0.06);
@@ -613,6 +630,12 @@ code {
 .kv-row.with-desc {
   grid-template-columns: 26px 1fr 1.2fr 0.8fr 30px;
 }
+.kv-row.with-type {
+  grid-template-columns: 26px 1fr 92px 1.4fr 30px;
+}
+.kv-row.with-desc.with-type {
+  grid-template-columns: 26px 1fr 92px 1.1fr 0.8fr 30px;
+}
 .kv-row input[type="text"],
 .kv-row input:not([type]) {
   height: 32px;
@@ -674,6 +697,117 @@ code {
 .kv-row .icon-btn:hover {
   color: var(--danger);
   background: var(--danger-soft);
+}
+
+/* 参数数据类型选择：行内显示彩色类型名，点击弹出类型列表 */
+.kv-type-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 7px 0 9px;
+  border: 1px solid var(--input-border-soft);
+  border-radius: 5px;
+  background: var(--input-bg);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s, background 0.12s;
+}
+.kv-type-btn:hover {
+  border-color: var(--input-border-soft-hover);
+}
+.kv-type-btn:focus-visible,
+.kv-type-btn[aria-expanded="true"] {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+.kv-type-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.kv-type-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kv-type-caret {
+  flex: none;
+  opacity: 0.7;
+  transition: transform 0.12s;
+}
+.kv-type-btn[aria-expanded="true"] .kv-type-caret {
+  transform: rotate(180deg);
+}
+.kv-type-menu {
+  position: fixed;
+  z-index: 3000;
+  width: 132px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: 0 10px 28px var(--modal-shadow), 0 2px 6px rgba(15, 23, 42, 0.08);
+  max-height: min(320px, calc(100vh - 16px));
+  overflow-y: auto;
+}
+.kv-type-opt {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+}
+.kv-type-opt:hover,
+.kv-type-opt:focus-visible {
+  background: var(--item-hover);
+}
+.kv-type-opt.selected {
+  background: var(--pill-bg);
+  font-weight: 600;
+}
+.kv-t-string {
+  color: var(--kv-type-string);
+}
+.kv-t-number {
+  color: var(--kv-type-number);
+}
+.kv-t-integer {
+  color: var(--kv-type-integer);
+}
+.kv-t-boolean {
+  color: var(--kv-type-boolean);
+}
+.kv-t-object {
+  color: var(--kv-type-object);
+}
+.kv-t-array {
+  color: var(--kv-type-array);
+}
+.kv-t-null {
+  color: var(--kv-type-null);
+}
+.kv-t-any {
+  color: var(--kv-type-any);
 }
 
 /* ---------- 标签页 ---------- */

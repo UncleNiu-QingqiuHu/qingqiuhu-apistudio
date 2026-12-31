@@ -94,6 +94,7 @@ pub fn substitute_rows(rows: &[KeyValue], vars: &[KeyValue]) -> Vec<KeyValue> {
             value: substitute(&kv.value, vars),
             enabled: kv.enabled,
             description: kv.description.clone(),
+            value_type: kv.value_type.clone(),
         })
         .collect()
 }
@@ -106,7 +107,7 @@ mod tests {
     fn substitutes_enabled_vars_only() {
         let vars = vec![
             KeyValue::new("host", "example.com"),
-            KeyValue { key: "off".into(), value: "nope".into(), enabled: false, description: String::new() },
+            KeyValue { key: "off".into(), value: "nope".into(), enabled: false, description: String::new(), ..Default::default() },
         ];
         assert_eq!(substitute("https://{{host}}/{{ off }}/{{missing}}", &vars), "https://example.com/{{ off }}/{{missing}}");
     }

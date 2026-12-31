@@ -95,6 +95,7 @@ function statusLabel(value: string): string {
             :key-placeholder="t('kv.headerName')"
             :value-placeholder="t('kv.headerValue')"
             show-description
+            show-type
           />
         </template>
         <template v-else-if="designTab === 'query'">
@@ -103,6 +104,7 @@ function statusLabel(value: string): string {
             :key-placeholder="t('kv.paramName')"
             :value-placeholder="t('kv.paramValue')"
             show-description
+            show-type
           />
         </template>
         <template v-else-if="designTab === 'body'">
@@ -122,10 +124,10 @@ function statusLabel(value: string): string {
           </div>
           <p v-if="tab.spec.body_type === 'none'" class="hint">{{ t("design.bodyNone") }}</p>
           <template v-else-if="tab.spec.body_type === 'form_data'">
-            <KvEditor v-model:rows="tab.spec.form_data" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.formValuePh')" show-description />
+            <KvEditor v-model:rows="tab.spec.form_data" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.formValuePh')" show-description show-type />
           </template>
           <template v-else-if="tab.spec.body_type === 'urlencoded'">
-            <KvEditor v-model:rows="tab.spec.urlencoded" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.fieldValue')" show-description />
+            <KvEditor v-model:rows="tab.spec.urlencoded" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.fieldValue')" show-description show-type />
           </template>
           <JsonCodeEditor
             v-else-if="tab.spec.body_type === 'json' || tab.spec.body_type === 'graphql'"

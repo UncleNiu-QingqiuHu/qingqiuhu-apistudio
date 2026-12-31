@@ -1143,6 +1143,7 @@ fn walk_postman(conn: &Connection, project_id: i64, parent_folder: i64, items: &
                                 value: row["value"].as_str().unwrap_or("").to_string(),
                                 enabled: !row["disabled"].as_bool().unwrap_or(false),
                                 description: String::new(),
+                                ..Default::default()
                             });
                         }
                     }
@@ -1158,6 +1159,7 @@ fn walk_postman(conn: &Connection, project_id: i64, parent_folder: i64, items: &
                         value: h["value"].as_str().unwrap_or("").to_string(),
                         enabled: !h["disabled"].as_bool().unwrap_or(false),
                         description: h["description"].as_str().unwrap_or("").to_string(),
+                        ..Default::default()
                     });
                 }
             }
@@ -1197,6 +1199,7 @@ fn walk_postman(conn: &Connection, project_id: i64, parent_folder: i64, items: &
                                 value: row["value"].as_str().unwrap_or("").to_string(),
                                 enabled: !row["disabled"].as_bool().unwrap_or(false),
                                 description: String::new(),
+                                ..Default::default()
                             });
                         }
                     }
@@ -1215,6 +1218,7 @@ fn walk_postman(conn: &Connection, project_id: i64, parent_folder: i64, items: &
                                 value,
                                 enabled: !row["disabled"].as_bool().unwrap_or(false),
                                 description: String::new(),
+                                ..Default::default()
                             });
                         }
                     }
@@ -1304,6 +1308,7 @@ fn import_postman(conn: &Connection, value: &Value) -> Result<ImportSummary, Str
                     value: v["value"].as_str().unwrap_or("").to_string(),
                     enabled: !v["disabled"].as_bool().unwrap_or(false),
                     description: String::new(),
+                    ..Default::default()
                 })
             })
             .collect();

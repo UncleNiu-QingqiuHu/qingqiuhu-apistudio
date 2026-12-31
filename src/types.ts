@@ -1,10 +1,18 @@
 // 与 Rust 后端 serde 结构一一对应的类型定义（字段统一 snake_case）。
 
+/** 接口参数可标注的数据类型（仅用于接口文档说明，不改变实际发送的值） */
+export const KV_TYPES = ["string", "number", "integer", "boolean", "object", "array", "null", "any"] as const;
+export type KvType = (typeof KV_TYPES)[number];
+/** 未显式指定类型时统一按 string 处理 */
+export const DEFAULT_KV_TYPE: KvType = "string";
+
 export interface KV {
   key: string;
   value: string;
   enabled: boolean;
   description?: string;
+  /** 参数数据类型；旧数据缺省时按 string 展示与保存 */
+  type?: KvType;
 }
 
 /** 项目 / 目录级统一参数：接口未覆盖的同名 Key 按 接口 > 目录（就近优先）> 项目 继承。 */

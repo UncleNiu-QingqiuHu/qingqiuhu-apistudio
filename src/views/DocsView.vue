@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import type { Marked } from "marked";
 import { isTauri } from "@tauri-apps/api/core";
-import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
 import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
@@ -126,7 +126,7 @@ async function openDir(dir: string) {
     return;
   }
   try {
-    await openPath(dir);
+    await api.openAppFolder("exports");
   } catch (e) {
     store.notify(t("docs.openFailed", { err: errText(e) }), "err");
   }

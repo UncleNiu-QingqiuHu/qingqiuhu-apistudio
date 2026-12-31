@@ -8,6 +8,15 @@ fn default_true() -> bool {
     true
 }
 
+/// 参数数据类型的默认值：接口参数行未显式指定类型时一律按 string 处理。
+pub fn default_kv_type() -> String {
+    "string".to_string()
+}
+
+fn is_default_kv_type(t: &str) -> bool {
+    t.is_empty() || t == "string"
+}
+
 /// 键值行，用于 query / headers / cookies / form-data / urlencoded / 变量表。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct KeyValue {
@@ -19,17 +28,33 @@ pub struct KeyValue {
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// 数据类型标注（string / number / integer / boolean / object / array / null / any），仅用于接口文档说明，
+    /// 不改变实际发送的值；默认 string 且不写出到 JSON，保持旧数据与 MCP 输出结构不变。
+    #[serde(rename = "type", default = "default_kv_type", skip_serializing_if = "is_default_kv_type")]
+    pub value_type: String,
 }
 
 impl Default for KeyValue {
     fn default() -> Self {
-        Self { key: String::new(), value: String::new(), enabled: true, description: String::new() }
+        Self {
+            key: String::new(),
+            value: String::new(),
+            enabled: true,
+            description: String::new(),
+            value_type: default_kv_type(),
+        }
     }
 }
 
 impl KeyValue {
     pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
-        Self { key: key.into(), value: value.into(), enabled: true, description: String::new() }
+        Self {
+            key: key.into(),
+            value: value.into(),
+            enabled: true,
+            description: String::new(),
+            value_type: default_kv_type(),
+        }
     }
 }
 
@@ -853,3 +878,23 @@ pub const DEFAULT_ENV_NAME: &str = "默认环境";
 pub const DEFAULT_PROJECT_NAME: &str = "默认项目";
 /// 响应体入内存上限（2MB），超出部分只计数。
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_value_type_defaults_to_string_and_default_is_not_serialized() {
+        let kv = KeyValue::new("page", "1");
+        assert_eq!(kv.value_type, "string");
+        let v = serde_json::to_value(&kv).unwrap();
+        assert!(v.get("type").is_none(), "默认 string 不应写出 type 字段: {v}");
+        // 旧数据不含 type 字段时反序列化回落为 string
+        let back: KeyValue = serde_json::from_value(v).unwrap();
+        assert_eq!(back.value_type, "string");
+        // 显式标注的类型正常往返
+        let typed: KeyValue = serde_json::from_value(serde_json::json!({"key": "page", "value": "1", "type": "integer"})).unwrap();
+        assert_eq!(typed.value_type, "integer");
+        assert_eq!(serde_json::to_value(&typed).unwrap()["type"], "integer");
+    }
+}

@@ -301,7 +301,7 @@ fn parse_kv_list(v: &Value) -> Option<Vec<KeyValue>> {
                         Some(other) => other.to_string(),
                     };
                     let enabled = item.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true);
-                    Some(KeyValue { key: key.to_string(), value, enabled, description: String::new() })
+                    Some(KeyValue { key: key.to_string(), value, enabled, description: String::new(), ..Default::default() })
                 })
                 .collect(),
         ),

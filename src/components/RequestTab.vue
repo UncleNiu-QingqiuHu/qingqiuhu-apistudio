@@ -586,12 +586,12 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
         </div>
         <div v-if="tab.reqTab === 'headers'">
           <p class="hint">{{ t("req.headersHint") }}</p>
-          <KvEditor v-model:rows="tab.spec.headers" :key-placeholder="t('kv.headerName')" :value-placeholder="t('kv.headerValue')" show-description />
+          <KvEditor v-model:rows="tab.spec.headers" :key-placeholder="t('kv.headerName')" :value-placeholder="t('kv.headerValue')" show-description show-type />
         </div>
 
         <div v-else-if="tab.reqTab === 'params'">
           <p class="hint">{{ t("req.paramsHint") }}</p>
-          <KvEditor v-model:rows="tab.spec.query" :key-placeholder="t('kv.paramName')" :value-placeholder="t('kv.paramValue')" show-description />
+          <KvEditor v-model:rows="tab.spec.query" :key-placeholder="t('kv.paramName')" :value-placeholder="t('kv.paramValue')" show-description show-type />
         </div>
 
         <div v-else-if="tab.reqTab === 'body'">
@@ -612,11 +612,11 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
           <p v-if="tab.spec.body_type === 'none'" class="hint">{{ t("req.bodyNoneHint") }}</p>
           <template v-else-if="tab.spec.body_type === 'form_data'">
             <p class="hint">{{ t("req.formHint") }}</p>
-            <KvEditor v-model:rows="tab.spec.form_data" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.formValuePh')" show-description />
+            <KvEditor v-model:rows="tab.spec.form_data" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.formValuePh')" show-description show-type />
           </template>
           <template v-else-if="tab.spec.body_type === 'urlencoded'">
             <p class="hint">{{ t("req.urlencodedHint") }}</p>
-            <KvEditor v-model:rows="tab.spec.urlencoded" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.fieldValue')" show-description />
+            <KvEditor v-model:rows="tab.spec.urlencoded" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.fieldValue')" show-description show-type />
           </template>
           <template v-else-if="tab.spec.body_type === 'json' || tab.spec.body_type === 'graphql'">
             <JsonCodeEditor v-model="tab.spec.body" :placeholder="bodyPlaceholder" :rows="9" />
@@ -641,7 +641,7 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
 
         <div v-else-if="tab.reqTab === 'cookies'">
           <p class="hint">{{ t("req.cookiesHint") }}</p>
-          <KvEditor v-model:rows="tab.spec.cookies" :key-placeholder="t('kv.cookieName')" :value-placeholder="t('kv.cookieValue')" show-description />
+          <KvEditor v-model:rows="tab.spec.cookies" :key-placeholder="t('kv.cookieName')" :value-placeholder="t('kv.cookieValue')" show-description show-type />
         </div>
 
         <div v-else-if="tab.reqTab === 'pre'">
