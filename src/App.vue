@@ -20,6 +20,7 @@ import FlowsView from "./views/FlowsView.vue";
 import HistoryView from "./views/HistoryView.vue";
 import LicenseView from "./views/LicenseView.vue";
 import MockView from "./views/MockView.vue";
+import QuickStartView from "./views/QuickStartView.vue";
 import SettingsView from "./views/SettingsView.vue";
 import TestsView from "./views/TestsView.vue";
 import TrashView from "./views/TrashView.vue";
@@ -72,12 +73,102 @@ const AI_WIDTH_MAX = 680;
 const AI_MAIN_MIN = 420;
 const RAIL_WIDTH = 92;
 const RAIL_WIDTH_COLLAPSED = 56;
-const SIDEBAR_WIDTH = 304;
+// 接口树侧栏宽度支持用户拖拉调整，宽度写入 localStorage 持久化（双击分隔条复位）
+const SIDEBAR_KEY = "apistudio.sidebarWidth";
+const SIDEBAR_WIDTH_DEFAULT = 304;
+const SIDEBAR_WIDTH_MIN = 220;
+const SIDEBAR_WIDTH_MAX = 560;
+const sidebarWidth = ref(readSidebarWidth());
+const sideDragging = ref(false);
+// 置顶示例接口分组默认展开
+const examplesOpen = ref(true);
 
 function clampAiWidth(value: number): number {
   const rail = railCollapsed.value ? RAIL_WIDTH_COLLAPSED : RAIL_WIDTH;
-  const viewportMax = Math.max(AI_WIDTH_MIN, window.innerWidth - rail - SIDEBAR_WIDTH - AI_MAIN_MIN);
+  const viewportMax = Math.max(AI_WIDTH_MIN, window.innerWidth - rail - sidebarWidth.value - AI_MAIN_MIN);
   return Math.min(Math.min(AI_WIDTH_MAX, viewportMax), Math.max(AI_WIDTH_MIN, Math.round(value)));
+}
+
+function clampSidebarWidth(value: number): number {
+  const rail = railCollapsed.value ? RAIL_WIDTH_COLLAPSED : RAIL_WIDTH;
+  const ai = aiOpen.value ? aiWidth.value : 46;
+  const viewportMax = Math.max(SIDEBAR_WIDTH_MIN, window.innerWidth - rail - ai - AI_MAIN_MIN);
+  return Math.min(Math.min(SIDEBAR_WIDTH_MAX, viewportMax), Math.max(SIDEBAR_WIDTH_MIN, Math.round(value)));
+}
+
+function readSidebarWidth(): number {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_KEY);
+    const n = raw ? Number(raw) : NaN;
+    return Number.isFinite(n) ? clampSidebarWidth(n) : clampSidebarWidth(SIDEBAR_WIDTH_DEFAULT);
+  } catch {
+    return SIDEBAR_WIDTH_DEFAULT;
+  }
+}
+
+/** 拖动侧栏右侧分隔条调整接口树宽度：向右拖变宽，松手后写入本地存储。 */
+function startSideResize(e: PointerEvent) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const startX = e.clientX;
+  const startW = sidebarWidth.value;
+  sideDragging.value = true;
+  document.body.classList.add("col-resizing");
+  const onMove = (ev: PointerEvent) => {
+    sidebarWidth.value = clampSidebarWidth(startW + (ev.clientX - startX));
+  };
+  const onUp = () => {
+    sideDragging.value = false;
+    document.body.classList.remove("col-resizing");
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onUp);
+    try {
+      localStorage.setItem(SIDEBAR_KEY, String(sidebarWidth.value));
+    } catch {
+      /* 存储不可用只影响下次是否记住宽度 */
+    }
+  };
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onUp);
+}
+
+function resetSidebarWidth() {
+  sidebarWidth.value = clampSidebarWidth(SIDEBAR_WIDTH_DEFAULT);
+  try {
+    localStorage.setItem(SIDEBAR_KEY, String(sidebarWidth.value));
+  } catch {
+    /* 同上 */
+  }
+}
+
+// 置顶示例接口：目录来自后端的 examples_info，再从对应项目的树快照里取出目录与接口
+const examplesFolder = computed(() => {
+  const ex = store.examples;
+  if (!ex) return null;
+  const tree = store.trees[ex.project_id];
+  const folders = ex.project_id === store.activeProjectId ? store.folders : (tree?.folders ?? []);
+  return folders.find((f) => f.id === ex.folder_id) ?? null;
+});
+const examplesApis = computed(() => {
+  const ex = store.examples;
+  if (!ex) return [];
+  const tree = store.trees[ex.project_id];
+  const apis = ex.project_id === store.activeProjectId ? store.apis : (tree?.apis ?? []);
+  return apis.filter((a) => a.folder_id === ex.folder_id);
+});
+
+/** 当前项目的目录清单：示例目录已置顶展示，从项目树里剔除以免重复。 */
+const currentFolders = computed(() => {
+  const ex = store.examples;
+  return store.folders.filter((f) => !(ex && ex.project_id === store.activeProjectId && f.id === ex.folder_id));
+});
+const rootFolders = computed(() => currentFolders.value.filter((f) => f.parent_id === 0));
+const rootApis = computed(() => store.apis.filter((a) => a.folder_id === 0));
+
+function openQuickstart() {
+  store.goto("quickstart");
 }
 
 function readRailCollapsed(): boolean {
@@ -108,11 +199,10 @@ function readAiWidth(): number {
 }
 
 const currentViewLabel = computed(() => {
+  if (store.currentView === "quickstart") return t("quick.title");
   const item = [...NAV, ...FOOT_NAV].find((n) => n.key === store.currentView);
   return item ? t(item.labelKey) : "";
 });
-const rootFolders = computed(() => store.folders.filter((f) => f.parent_id === 0));
-const rootApis = computed(() => store.apis.filter((a) => a.folder_id === 0));
 const version = computed(() => store.appInfo?.version ?? "0.0.0");
 const themeTitle = computed(() =>
   t("top.toggleThemeTitle", { theme: theme.value === "dark" ? t("top.themeDark") : t("top.themeLight") }),
@@ -290,10 +380,14 @@ async function deleteCurrentProject() {
 }
 
 async function newRootFolder() {
+  if (!store.activeProject) {
+    store.notify(t("store.needProject"), "err");
+    return;
+  }
   const name = await store.askText(t("app.newFolderTitle"), t("app.newFolderPrompt"), t("app.newFolderDefault"));
   if (!name || !name.trim()) return;
   try {
-    await store.createFolder(0, name.trim());
+    await store.createFolder(store.activeProjectId, 0, name.trim());
   } catch (err) {
     store.notify(errText(err), "err");
   }
@@ -304,7 +398,12 @@ function newRootApi() {
 }
 
 function openApiRow(apiDoc: ApiDoc) {
-  store.openApi(apiDoc);
+  void store.openApi(apiDoc);
+}
+
+/** 当前打开的请求对应的接口行高亮为激活态。 */
+function isActiveApi(apiDoc: ApiDoc): boolean {
+  return store.activeTab?.api_id === apiDoc.id;
 }
 
 function onImported(projectId: number) {
@@ -399,7 +498,7 @@ function quickStart() {
       </div>
     </div>
 
-    <aside class="sidebar">
+    <aside class="sidebar" :style="{ width: `${sidebarWidth}px` }">
       <div class="side-head">
         <span class="ellipsis side-title" :title="store.activeProject?.name ?? t('side.noProject')">
           {{ store.activeProject?.name ?? t("side.noProject") }}
@@ -423,12 +522,64 @@ function quickStart() {
         </div>
       </div>
       <div class="side-scroll">
+        <button
+          type="button"
+          class="qs-entry"
+          :class="{ active: store.currentView === 'quickstart' }"
+          :title="t('quick.entry')"
+          @click="openQuickstart"
+        >
+          <span class="qs-ico" aria-hidden="true">?</span>
+          <span class="ellipsis qs-entry-text">{{ t("quick.entry") }}</span>
+        </button>
+
+        <div v-if="examplesFolder" class="examples-block">
+          <div class="tree-row examples-head" @click="examplesOpen = !examplesOpen">
+            <span class="caret">{{ examplesOpen ? "▾" : "▸" }}</span>
+            <span class="tree-name ellipsis" :title="t('side.examplesTitle')">{{ t("side.examplesTitle") }}</span>
+          </div>
+          <template v-if="examplesOpen">
+            <div
+              v-for="api in examplesApis"
+              :key="api.id"
+              class="tree-row api-row examples-api"
+              :class="{ active: isActiveApi(api) }"
+              @click="openApiRow(api)"
+            >
+              <span class="method" :class="`m-${api.method}`">{{ api.method }}</span>
+              <span class="tree-name ellipsis" :title="api.url">{{ api.name }}</span>
+              <span class="tree-actions" @click.stop>
+                <button class="mini danger" :title="t('node.deleteApiTitle')" @click="store.deleteApi(api)">{{ t("node.btnDelete") }}</button>
+              </span>
+            </div>
+            <div v-if="!examplesApis.length" class="tree-empty">{{ t("side.examplesEmpty") }}</div>
+          </template>
+        </div>
+
+        <div class="tree-sep" aria-hidden="true"></div>
+
         <template v-if="store.activeProject">
-          <FolderNode v-for="f in rootFolders" :key="f.id" :folder="f" :depth="0" />
-          <div v-for="api in rootApis" :key="api.id" class="root-api" @click="openApiRow(api)">
+          <FolderNode
+            v-for="f in rootFolders"
+            :key="f.id"
+            :folder="f"
+            :depth="0"
+            :project-id="store.activeProjectId"
+            :folders="currentFolders"
+            :apis="store.apis"
+          />
+          <div
+            v-for="api in rootApis"
+            :key="api.id"
+            class="tree-row api-row root-api"
+            :class="{ active: isActiveApi(api) }"
+            @click="openApiRow(api)"
+          >
             <span class="method" :class="`m-${api.method}`">{{ api.method }}</span>
-            <span class="ellipsis api-name" :title="api.url">{{ api.name }}</span>
-            <button class="mini-danger" :title="t('side.deleteApiTitle')" @click.stop="store.deleteApi(api)">×</button>
+            <span class="tree-name ellipsis" :title="api.url">{{ api.name }}</span>
+            <span class="tree-actions" @click.stop>
+              <button class="mini danger" :title="t('node.deleteApiTitle')" @click="store.deleteApi(api)">{{ t("node.btnDelete") }}</button>
+            </span>
           </div>
           <div v-if="!rootFolders.length && !rootApis.length" class="empty side-empty">
             <span>{{ t("side.projectEmpty") }}</span>
@@ -444,6 +595,16 @@ function quickStart() {
         <span class="muted small">{{ t("side.foot", { apis: store.apis.length, folders: store.folders.length }) }}</span>
       </div>
     </aside>
+    <div
+      class="side-resizer"
+      :class="{ dragging: sideDragging }"
+      role="separator"
+      aria-orientation="vertical"
+      :aria-label="t('side.resizeTitle')"
+      :title="t('side.resizeTitle')"
+      @pointerdown="startSideResize"
+      @dblclick="resetSidebarWidth"
+    ></div>
 
     <div class="work">
       <header class="topbar">
@@ -453,7 +614,7 @@ function quickStart() {
             <option v-if="!store.projects.length" :value="0">{{ t("top.noProject") }}</option>
             <option v-for="p in store.projects" :key="p.id" :value="p.id">{{ t("top.projectPrefix", { name: p.name }) }}</option>
           </select>
-          <button class="btn sm" :title="t('top.newProject')" @click="newProject">+ {{ t("top.newProjectBtn") }}</button>
+          <button class="btn sm" :title="t('top.newProject')" @click="newProject">{{ t("top.newProject") }}</button>
           <button class="btn sm" :title="t('top.renameProject')" :disabled="!store.activeProject" @click="renameCurrentProject">{{ t("top.rename") }}</button>
           <button class="btn sm danger" :title="t('top.deleteProject')" :disabled="!store.activeProject" @click="deleteCurrentProject">{{ t("common.delete") }}</button>
           <span class="divider"></span>
@@ -507,6 +668,7 @@ function quickStart() {
               </div>
             </div>
           </template>
+          <QuickStartView v-else-if="store.currentView === 'quickstart'" />
           <DocsView v-else-if="store.currentView === 'docs'" />
           <CollabView v-else-if="store.currentView === 'collab'" />
           <TestsView v-else-if="store.currentView === 'tests'" />
@@ -996,7 +1158,30 @@ function quickStart() {
   transition: background 0.15s, border-color 0.15s;
 }
 .sidebar > * {
-  min-width: 304px;
+  min-width: 0;
+}
+.side-resizer {
+  position: relative;
+  flex: none;
+  width: 8px;
+  margin: 0 -4px;
+  z-index: 40;
+  cursor: col-resize;
+  touch-action: none;
+}
+.side-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.15s;
+}
+.side-resizer:hover::after,
+.side-resizer.dragging::after {
+  background: var(--primary);
 }
 .side-head {
   display: flex;
@@ -1050,9 +1235,11 @@ function quickStart() {
 }
 .side-scroll {
   flex: 1;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 8px 6px;
   min-height: 0;
+  min-width: 0;
 }
 .side-foot {
   height: 36px;
@@ -1130,44 +1317,129 @@ function quickStart() {
 .side-empty {
   padding: 30px 12px;
 }
-.root-api {
+.qs-entry {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   height: 34px;
-  padding: 0 8px 0 10px;
+  padding: 0 8px 0 6px;
+  margin-bottom: 6px;
+  border: none;
   border-radius: 6px;
+  background: transparent;
+  color: var(--primary);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
   cursor: pointer;
 }
-.root-api:hover {
+.qs-entry:hover {
   background: var(--row-hover);
 }
-.root-api .method {
-  width: 48px;
+.qs-entry.active {
+  background: var(--row-hover);
+  color: var(--primary);
+}
+.qs-ico {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.qs-entry-text {
+  flex: 1;
+  min-width: 0;
+}
+.examples-block {
+  margin-top: 6px;
+}
+.tree-sep {
+  height: 1px;
+  margin: 8px 6px;
+  background: var(--sidebar-border);
+}
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+  min-width: 0;
+}
+.tree-row:hover {
+  background: var(--row-hover);
+}
+.caret {
+  width: 14px;
+  flex: none;
+  color: var(--muted);
   font-size: 12px;
 }
-.api-name {
+.tree-name {
   flex: 1;
-  font-size: 13.5px;
+  font-size: 14px;
 }
-.mini-danger {
+.tree-actions {
   display: none;
+  gap: 4px;
+  flex: none;
+}
+.tree-row:hover .tree-actions {
+  display: flex;
+}
+.mini {
   border: none;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
+  background: var(--btn-bg);
   border-radius: 4px;
-  font-size: 15px;
-  line-height: 1;
+  font-size: 11.5px;
   padding: 2px 6px;
+  cursor: pointer;
+  color: var(--text-2);
+  box-shadow: 0 0 0 1px var(--border);
 }
-.root-api:hover .mini-danger {
-  display: inline-block;
+.mini:hover {
+  color: var(--primary);
 }
-.mini-danger:hover {
+.mini.danger:hover {
   color: var(--danger);
-  background: var(--danger-soft);
+}
+.tree-empty {
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 4px 0 4px 22px;
+}
+.examples-head .tree-name {
+  font-weight: 600;
+}
+.api-row {
+  padding-left: 10px;
+}
+.api-row.active,
+.api-row.active:hover {
+  background: var(--primary-soft);
+}
+.api-row.active .tree-name {
+  color: var(--primary);
+  font-weight: 600;
+}
+.examples-api {
+  padding-left: 22px;
+}
+.api-row .method {
+  flex: none;
+  width: 46px;
+  font-size: 12px;
 }
 .main {
   flex: 1;
@@ -1203,7 +1475,7 @@ function quickStart() {
   z-index: 200;
   padding: 10px 18px;
   border-radius: 8px;
-  background: var(--toast-bg);
+  background: var(--toast-info);
   color: #fff;
   font-size: 13.5px;
   box-shadow: 0 8px 24px var(--modal-shadow);
@@ -1211,6 +1483,9 @@ function quickStart() {
 }
 .toast.ok {
   background: var(--toast-ok);
+}
+.toast.warn {
+  background: var(--toast-err);
 }
 .toast.err {
   background: var(--toast-err);

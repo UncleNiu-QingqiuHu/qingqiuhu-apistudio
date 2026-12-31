@@ -34,3 +34,6 @@ dist-ssr
 
 # 更新签名私钥（仅本机与 CI Secret 保存，禁止入库）
 .keys/
+
+# 本地工作记忆日志
+/.workbuddy/

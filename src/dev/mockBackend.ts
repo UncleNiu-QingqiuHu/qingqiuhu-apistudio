@@ -16,6 +16,7 @@ import type {
   Assertion,
   CloseAction,
   Environment,
+  ExamplesInfo,
   ExecuteOutcome,
   Flow,
   FlowReport,
@@ -106,11 +107,17 @@ function emptySpec(): RequestSpec {
 
 function seed() {
   const t0 = isoAt(300);
-  const projects: Project[] = [{ id: 1, name: "示例项目", description: "用于自测的演示项目", created_at: t0, updated_at: t0 }];
-  const folders: Folder[] = [
-    { id: 11, project_id: 1, parent_id: 0, name: "用户中心", sort_order: 0, created_at: t0, updated_at: t0 },
-    { id: 12, project_id: 1, parent_id: 11, name: "认证", sort_order: 0, created_at: t0, updated_at: t0 },
+  const projects: Project[] = [
+    { id: 1, name: "默认项目", description: "首次启动时自动创建，内置一组可直接运行的示例接口", created_at: t0, updated_at: t0 },
+    { id: 2, name: "项目一", description: "演示多项目分层的第二个项目", created_at: t0, updated_at: isoAt(180) },
   ];
+  const folders: Folder[] = [
+    { id: 10, project_id: 1, parent_id: 0, name: "示例接口", sort_order: 0, created_at: t0, updated_at: t0 },
+    { id: 11, project_id: 1, parent_id: 0, name: "用户中心", sort_order: 1, created_at: t0, updated_at: t0 },
+    { id: 12, project_id: 1, parent_id: 11, name: "认证", sort_order: 0, created_at: t0, updated_at: t0 },
+    { id: 21, project_id: 2, parent_id: 0, name: "订单管理", sort_order: 0, created_at: t0, updated_at: t0 },
+  ];
+  const examples: ExamplesInfo = { project_id: 1, folder_id: 10 };
   const api = (over: Partial<ApiDoc>): ApiDoc => ({
     ...emptySpec(),
     id: nextId(),
@@ -123,6 +130,7 @@ function seed() {
     updated_at: t0,
     ...over,
   });
+  const exampleDesc = "内置示例：启动 Mock 服务（默认端口 3658）后可直接发送，演示环境变量、断言与增删改查。";
   const apis: ApiDoc[] = [
     api({
       id: nextId(),
@@ -144,6 +152,17 @@ function seed() {
       headers: [kv("Content-Type", "application/json", true)],
     }),
     api({ id: nextId(), name: "健康检查", method: "GET", url: "{{baseUrl}}/health" }),
+    // 置顶「示例接口」分组下的 6 个示例接口（与桌面端首次建库种子一致）
+    api({ folder_id: 10, name: "用户列表", description: exampleDesc, method: "GET", url: "{{baseUrl}}/api/users", sort_order: 0 }),
+    api({ folder_id: 10, name: "用户详情", description: exampleDesc, method: "GET", url: "{{baseUrl}}/api/users/1", sort_order: 1 }),
+    api({ folder_id: 10, name: "创建用户", description: exampleDesc, method: "POST", url: "{{baseUrl}}/api/users", body_type: "json", body: '{"name":"牛叔","role":"admin"}', sort_order: 2 }),
+    api({ folder_id: 10, name: "更新用户", description: exampleDesc, method: "PUT", url: "{{baseUrl}}/api/users/1", body_type: "json", body: '{"name":"牛叔","role":"reviewer"}', sort_order: 3 }),
+    api({ folder_id: 10, name: "删除用户", description: exampleDesc, method: "DELETE", url: "{{baseUrl}}/api/users/1", sort_order: 4 }),
+    api({ folder_id: 10, name: "当前登录用户", description: exampleDesc, method: "GET", url: "{{baseUrl}}/api/me", headers: [kv("Authorization", "Bearer {{token}}", true)], sort_order: 5 }),
+    // 第二个项目「项目一」下的接口
+    api({ project_id: 2, folder_id: 21, name: "查询订单列表", method: "GET", url: "{{baseUrl}}/orders?page=1", sort_order: 0 }),
+    api({ project_id: 2, folder_id: 21, name: "创建订单", method: "POST", url: "{{baseUrl}}/orders", body_type: "json", body: '{"sku":"A-001","count":1}', sort_order: 1 }),
+    api({ project_id: 2, folder_id: 0, name: "订单服务健康检查", method: "GET", url: "{{baseUrl}}/orders/health", sort_order: 2 }),
   ];
   const environments: Environment[] = [
     {
@@ -247,7 +266,7 @@ function seed() {
     },
   ];
   const mockStatus: MockStatus = { running: false, port: 3658, url: "", rule_count: mockRules.length, logs: [] };
-  return { projects, folders, apis, environments, settings, history, cases, suites, flows, mockRules, mockStatus };
+  return { projects, folders, apis, examples, environments, settings, history, cases, suites, flows, mockRules, mockStatus };
 }
 
 // ---------------------------------------------------------------- 假请求执行
@@ -498,6 +517,7 @@ interface MockState {
   projects: Project[];
   folders: Folder[];
   apis: ApiDoc[];
+  examples: ExamplesInfo | null;
   environments: Environment[];
   settings: AppSettings;
   history: HistoryItem[];
@@ -611,6 +631,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
 
     // ---- 项目 / 目录 / 接口
+    case "examples_info": {
+      const ex = s.examples;
+      if (!ex) return null;
+      const alive = s.projects.some((p) => p.id === ex.project_id) && s.folders.some((f) => f.id === ex.folder_id);
+      return alive ? JSON.parse(JSON.stringify(ex)) : null;
+    }
     case "list_projects":
       return JSON.parse(JSON.stringify(s.projects));
     case "save_project": {
@@ -636,6 +662,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       s.cases = s.cases.filter((c) => c.project_id !== id);
       s.suites = s.suites.filter((c) => c.project_id !== id);
       s.flows = s.flows.filter((c) => c.project_id !== id);
+      if (s.examples?.project_id === id) s.examples = null;
       void folderIds;
       return null;
     }
@@ -673,6 +700,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       }
       s.folders = s.folders.filter((f) => !ids.includes(f.id));
       s.apis = s.apis.filter((a) => !ids.includes(a.folder_id));
+      if (s.examples && ids.includes(s.examples.folder_id)) s.examples = null;
       return null;
     }
     case "list_apis":

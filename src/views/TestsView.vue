@@ -113,7 +113,7 @@ async function removeCase(c: TestCase) {
     await api.deleteTestCase(c.id);
     if (currentCase.value?.id === c.id) currentCase.value = null;
     await load();
-    store.notify(t("tests.caseDeleted"), "ok");
+    store.notify(t("tests.caseDeleted"), "warn");
   } catch (e) {
     store.notify(errText(e), "err");
   }
@@ -204,7 +204,7 @@ async function removeSuite(s: TestSuite) {
     await api.deleteTestSuite(s.id);
     if (currentSuite.value?.id === s.id) currentSuite.value = null;
     await load();
-    store.notify(t("tests.suiteDeleted"), "ok");
+    store.notify(t("tests.suiteDeleted"), "warn");
   } catch (e) {
     store.notify(errText(e), "err");
   }

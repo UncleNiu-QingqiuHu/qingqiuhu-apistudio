@@ -10,6 +10,27 @@ use crate::model::*;
 
 const SCHEMA_VERSION: i64 = 4;
 
+/// 内置示例接口的目录名与 meta 标记键。
+///
+/// `examples_seeded` 记录示例是否已经处理过（新建库时随示例写入、旧库升级时补记），
+/// 用于保证「已有项目的老库只补种一次示例，用户删除示例后重启不会再生成」；
+/// `examples_folder_id` 记录置顶展示的示例目录 id，前端据此把该目录从项目树中抽出置顶。
+const EXAMPLES_FOLDER_NAME: &str = "示例接口";
+const META_EXAMPLES_FOLDER_ID: &str = "examples_folder_id";
+const META_EXAMPLES_SEEDED: &str = "examples_seeded";
+
+fn meta_get(conn: &Connection, key: &str) -> Result<Option<String>> {
+    conn.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| r.get(0)).optional()
+}
+
+fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
 pub fn now() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
@@ -161,7 +182,6 @@ fn create_schema(conn: &Connection) -> Result<()> {
             deleted_at  TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_apis_project ON apis(project_id, folder_id);
-        CREATE INDEX IF NOT EXISTS idx_apis_deleted ON apis(deleted_at);
         CREATE TABLE IF NOT EXISTS environments (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
             name        TEXT NOT NULL UNIQUE,
@@ -236,6 +256,13 @@ fn create_schema(conn: &Connection) -> Result<()> {
             updated_at  TEXT NOT NULL
         );",
     )?;
+    // schema v4：旧库的 apis 表可能缺少 deleted_at 列（软删除 / 回收站）。
+    // 必须先补列再建索引：CREATE TABLE IF NOT EXISTS 不会给已存在的旧表加列，
+    // 直接 CREATE INDEX 会因 no such column 而让整个事务失败、应用无法启动。
+    if !has_column(conn, "apis", "deleted_at")? {
+        conn.execute("ALTER TABLE apis ADD COLUMN deleted_at TEXT", [])?;
+    }
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_apis_deleted ON apis(deleted_at)", [])?;
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
 }
@@ -290,8 +317,9 @@ fn seed_defaults(conn: &Connection, with_examples: bool) -> Result<()> {
 fn seed_examples(conn: &Connection, project_id: i64) -> Result<()> {
     let folder = save_folder(
         conn,
-        &Folder { project_id, parent_id: 0, name: "示例接口".into(), sort_order: 0, ..Default::default() },
+        &Folder { project_id, parent_id: 0, name: EXAMPLES_FOLDER_NAME.into(), sort_order: 0, ..Default::default() },
     )?;
+    meta_set(conn, META_EXAMPLES_FOLDER_ID, &folder.id.to_string())?;
 
     let status_ok = |code: &str| Assertion {
         name: format!("状态码 {code}"),
@@ -490,7 +518,81 @@ fn seed_examples(conn: &Connection, project_id: i64) -> Result<()> {
             },
         )?;
     }
+    meta_set(conn, META_EXAMPLES_SEEDED, "1")?;
     Ok(())
+}
+
+/// 旧库升级：还没有示例标记的数据库补种一次示例——已有「示例接口」根目录时登记它，
+/// 否则给第一个项目写入示例接口与配套 Mock 规则，并补齐示例依赖的默认环境变量。
+/// 已有标记的库（含用户已删除示例的库）直接跳过，不重复写入。
+fn ensure_examples(conn: &Connection) -> Result<()> {
+    if meta_get(conn, META_EXAMPLES_SEEDED)?.is_some() {
+        return Ok(());
+    }
+    let existing: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT f.project_id, f.id FROM folders f JOIN projects p ON p.id = f.project_id
+             WHERE f.parent_id = 0 AND f.name = ?1 ORDER BY f.id ASC LIMIT 1",
+            params![EXAMPLES_FOLDER_NAME],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((_, folder_id)) = existing {
+        meta_set(conn, META_EXAMPLES_FOLDER_ID, &folder_id.to_string())?;
+    } else {
+        let project_id: Option<i64> = conn
+            .query_row("SELECT id FROM projects ORDER BY id ASC LIMIT 1", [], |r| r.get(0))
+            .optional()?;
+        if let Some(project_id) = project_id {
+            seed_examples(conn, project_id)?;
+            ensure_example_env_vars(conn)?;
+        }
+    }
+    meta_set(conn, META_EXAMPLES_SEEDED, "1")?;
+    Ok(())
+}
+
+/// 旧库补种示例时，保证默认环境里存在示例接口引用的 `baseUrl` 与 `token` 变量（缺哪个补哪个）。
+fn ensure_example_env_vars(conn: &Connection) -> Result<()> {
+    let Some((env_id, raw)) = conn
+        .query_row("SELECT id, vars FROM environments ORDER BY id ASC LIMIT 1", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .optional()?
+    else {
+        return Ok(());
+    };
+    let mut vars: Vec<KeyValue> = from_json(&raw);
+    let mut changed = false;
+    for (key, value, description) in [
+        ("baseUrl", format!("http://127.0.0.1:{}", AppSettings::default().mock_port), "内置 Mock 服务地址，启动 Mock 服务后示例接口可直接发送"),
+        ("token", "demo-token".to_string(), "示例登录态令牌，供「当前登录用户」示例接口引用"),
+    ] {
+        if !vars.iter().any(|v| v.key == key) {
+            vars.push(KeyValue { key: key.into(), value, enabled: true, description: description.into() });
+            changed = true;
+        }
+    }
+    if changed {
+        let t = now();
+        conn.execute("UPDATE environments SET vars = ?1, updated_at = ?2 WHERE id = ?3", params![to_json(&vars), t, env_id])?;
+    }
+    Ok(())
+}
+
+/// 置顶示例目录所属的项目与目录 id：`(project_id, folder_id)`。
+/// 目录被删除（或库内没有示例）时返回 `None`，前端据此隐藏置顶示例区。
+pub fn examples_folder_info(conn: &Connection) -> Result<Option<(i64, i64)>> {
+    let Some(raw) = meta_get(conn, META_EXAMPLES_FOLDER_ID)? else {
+        return Ok(None);
+    };
+    let Ok(folder_id) = raw.parse::<i64>() else {
+        return Ok(None);
+    };
+    conn.query_row(
+        "SELECT f.project_id, f.id FROM folders f JOIN projects p ON p.id = f.project_id WHERE f.id = ?1",
+        params![folder_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
 }
 
 fn migrate_legacy(conn: &Connection, legacy: LegacyData) -> Result<()> {
@@ -551,15 +653,13 @@ pub fn init(path: &Path) -> Result<Connection> {
     match legacy {
         Some(data) => migrate_legacy(&conn, data)?,
         None => write_tx(&conn, |tx| {
+            // create_schema 内部已对旧库补齐 apis.deleted_at 列并建立回收站索引
             create_schema(tx)?;
-            // schema v4：旧库的 apis 表补 deleted_at 列（软删除 / 回收站）
-            if !has_column(tx, "apis", "deleted_at")? {
-                tx.execute("ALTER TABLE apis ADD COLUMN deleted_at TEXT", [])?;
-                tx.execute("CREATE INDEX IF NOT EXISTS idx_apis_deleted ON apis(deleted_at)", [])?;
-            }
             seed_defaults(tx, true)
         })?,
     }
+    // 旧库升级：尚未有示例标记的数据库补种一次示例并登记置顶示例目录
+    write_tx(&conn, |tx| ensure_examples(tx))?;
     // 启动时顺带清理回收站中超过保留期的接口
     let _ = purge_expired_trash(&conn, TRASH_RETENTION_DAYS);
     Ok(conn)
@@ -1613,6 +1713,8 @@ mod tests {
         let apis = list_apis(&conn, project_id).unwrap();
         assert_eq!(apis.len(), 6);
         assert!(apis.iter().all(|a| a.folder_id == folders[0].id));
+        let (ex_pid, ex_folder) = examples_folder_info(&conn).unwrap().expect("新建库应登记置顶示例目录");
+        assert_eq!((ex_pid, ex_folder), (project_id, folders[0].id));
         assert!(apis.iter().all(|a| a.spec.url.starts_with("{{baseUrl}}/api/")));
         assert!(apis.iter().any(|a| a.name == "用户列表" && a.spec.method == "GET" && !a.spec.assertions.is_empty()));
         assert!(apis.iter().any(|a| a.name == "创建用户" && a.spec.method == "POST" && a.spec.body_type == "json"));
@@ -1732,10 +1834,11 @@ mod tests {
     }
 
     #[test]
-    fn existing_project_does_not_get_examples() {
+    fn old_database_gets_examples_once_and_deleted_examples_stay_deleted() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("legacy.db");
         {
+            // 模拟升级前的老库：已有项目与环境，但没有示例目录与示例标记
             let conn = Connection::open(&path).unwrap();
             create_schema(&conn).unwrap();
             let t = now();
@@ -1744,12 +1847,33 @@ mod tests {
                 params!["老项目", t],
             )
             .unwrap();
+            conn.execute(
+                "INSERT INTO environments (name, vars, created_at, updated_at) VALUES ('默认环境', '[]', ?1, ?1)",
+                params![t],
+            )
+            .unwrap();
         }
         let conn = init(&path).unwrap();
         let project_id = list_projects(&conn).unwrap()[0].id;
+        let apis = list_apis(&conn, project_id).unwrap();
+        assert_eq!(apis.len(), 6, "老库升级后应补种 6 个示例接口");
+        assert_eq!(list_mock_rules(&conn, project_id).unwrap().len(), 6);
+        let (ex_pid, ex_folder) = examples_folder_info(&conn).unwrap().expect("应登记置顶示例目录");
+        assert_eq!(ex_pid, project_id);
+        assert_eq!(get_folder(&conn, ex_folder).unwrap().unwrap().name, "示例接口");
+        assert!(apis.iter().all(|a| a.folder_id == ex_folder));
+        let env = list_environments(&conn).unwrap().remove(0);
+        assert!(env.vars.iter().any(|v| v.key == "baseUrl"), "补种示例时应补齐 baseUrl 环境变量");
+        assert!(env.vars.iter().any(|v| v.key == "token"), "补种示例时应补齐 token 环境变量");
+
+        // 用户删除全部示例接口后重启，不再补种，示例目录仍可供置顶区展示（为空）
+        for api in apis {
+            delete_api(&conn, api.id).unwrap();
+        }
+        drop(conn);
+        let conn = init(&path).unwrap();
         assert!(list_apis(&conn, project_id).unwrap().is_empty());
-        assert!(list_mock_rules(&conn, project_id).unwrap().is_empty());
-        assert!(list_environments(&conn).unwrap()[0].vars.is_empty());
+        assert_eq!(examples_folder_info(&conn).unwrap(), Some((project_id, ex_folder)));
     }
     #[test]
     fn deleted_api_goes_to_trash_and_can_be_restored() {
@@ -1848,6 +1972,44 @@ mod tests {
         assert_eq!(purge_expired_trash(&conn, TRASH_RETENTION_DAYS).unwrap(), 1);
         let after_purge = list_test_cases(&conn, project_id).unwrap();
         assert_eq!(after_purge.iter().find(|c| c.id == case.id).unwrap().api_id, 0);
+    }
+
+    #[test]
+    fn upgrade_v3_database_without_deleted_at_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v3.db");
+        {
+            // 模拟 schema v3 旧库：apis 表已存在但没有 deleted_at 列
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+                 CREATE TABLE folders (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, parent_id INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+                 CREATE TABLE apis (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, folder_id INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', sort_order INTEGER NOT NULL DEFAULT 0, spec TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+                 INSERT INTO projects (name, description, created_at, updated_at) VALUES ('老项目', '', '2026-01-01 00:00:00', '2026-01-01 00:00:00');
+                 INSERT INTO apis (project_id, name, spec, created_at, updated_at) VALUES (1, '旧接口', '{\"method\":\"GET\",\"url\":\"https://example.com\"}', '2026-01-01 00:00:00', '2026-01-01 00:00:00');
+                 PRAGMA user_version = 3;",
+            )
+            .unwrap();
+        }
+        let conn = init(&path).unwrap();
+        assert!(has_column(&conn, "apis", "deleted_at").unwrap());
+        let idx: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_apis_deleted'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+        assert_eq!(idx, 1);
+        let apis = list_apis(&conn, 1).unwrap();
+        // 升级时旧接口原样保留，同时按新规则为老库补种 6 个示例接口
+        assert_eq!(apis.len(), 7);
+        assert!(apis.iter().any(|a| a.name == "旧接口"));
+        drop(conn);
+        // 再次打开不应报错（补列与建索引均幂等，且示例不重复写入）
+        let conn = init(&path).unwrap();
+        assert!(has_column(&conn, "apis", "deleted_at").unwrap());
+        assert_eq!(list_apis(&conn, 1).unwrap().len(), 7);
     }
 
 }

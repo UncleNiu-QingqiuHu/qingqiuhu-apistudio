@@ -2,20 +2,27 @@
 import { computed, ref } from "vue";
 import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
-import type { Folder } from "../types";
+import type { ApiDoc, Folder } from "../types";
 
-const props = defineProps<{ folder: Folder; depth: number }>();
+// 目录节点：folders / apis 由上层按当前项目传入（置顶示例接口也从同一套清单里渲染）
+const props = defineProps<{
+  folder: Folder;
+  depth: number;
+  projectId: number;
+  folders: Folder[];
+  apis: ApiDoc[];
+}>();
 const store = useAppStore();
 const collapsed = ref(false);
 
-const childFolders = computed(() => store.folders.filter((f) => f.parent_id === props.folder.id));
-const folderApis = computed(() => store.apis.filter((a) => a.folder_id === props.folder.id));
+const childFolders = computed(() => props.folders.filter((f) => f.parent_id === props.folder.id));
+const folderApis = computed(() => props.apis.filter((a) => a.folder_id === props.folder.id));
 
 async function addSubFolder() {
   const name = await store.askText(t("folder.newTitle"), t("folder.newPrompt"), t("folder.newDefault"));
   if (!name || !name.trim()) return;
   try {
-    await store.createFolder(props.folder.id, name.trim());
+    await store.createFolder(props.projectId, props.folder.id, name.trim());
     collapsed.value = false;
   } catch (e) {
     store.notify(errText(e), "err");
@@ -34,15 +41,34 @@ async function rename() {
 
 async function remove() {
   try {
-    await store.deleteFolder(props.folder.id);
+    await store.deleteFolder(props.folder);
   } catch (e) {
     store.notify(errText(e), "err");
   }
 }
 
-function newApi() {
+async function newApi() {
+  // 在非当前项目的目录里新建接口时先切到该项目，保证顶部项目、环境与保存位置一致
+  if (props.projectId !== store.activeProjectId) {
+    try {
+      await store.selectProject(props.projectId);
+    } catch (e) {
+      store.notify(errText(e), "err");
+      return;
+    }
+  }
   store.createTab({ folderId: props.folder.id });
 }
+
+function openApi(apiDoc: ApiDoc) {
+  void store.openApi(apiDoc);
+}
+
+function removeApi(apiDoc: ApiDoc) {
+  void store.deleteApi(apiDoc);
+}
+
+const apiPad = computed(() => `${props.depth * 14 + 16}px`);
 </script>
 
 <template>
@@ -58,12 +84,27 @@ function newApi() {
       </span>
     </div>
     <div v-show="!collapsed">
-      <FolderNode v-for="f in childFolders" :key="f.id" :folder="f" :depth="props.depth + 1" />
-      <div v-for="api in folderApis" :key="api.id" class="tree-row api-row" @click="store.openApi(api)">
+      <FolderNode
+        v-for="f in childFolders"
+        :key="f.id"
+        :folder="f"
+        :depth="props.depth + 1"
+        :project-id="props.projectId"
+        :folders="props.folders"
+        :apis="props.apis"
+      />
+      <div
+        v-for="api in folderApis"
+        :key="api.id"
+        class="tree-row api-row"
+        :class="{ active: store.activeTab?.api_id === api.id }"
+        :style="{ paddingLeft: apiPad }"
+        @click="openApi(api)"
+      >
         <span class="method" :class="`m-${api.method}`">{{ api.method }}</span>
         <span class="tree-name ellipsis" :title="api.url">{{ api.name }}</span>
         <span class="tree-actions" @click.stop>
-          <button class="mini danger" :title="t('node.deleteApiTitle')" @click="store.deleteApi(api)">{{ t("node.btnDelete") }}</button>
+          <button class="mini danger" :title="t('node.deleteApiTitle')" @click="removeApi(api)">{{ t("node.btnDelete") }}</button>
         </span>
       </div>
       <div v-if="!childFolders.length && !folderApis.length" class="tree-empty" :style="{ paddingLeft: `${props.depth * 14 + 20}px` }">
@@ -83,6 +124,7 @@ function newApi() {
   border-radius: 6px;
   cursor: pointer;
   user-select: none;
+  min-width: 0;
 }
 .tree-row:hover {
   background: var(--row-hover);
@@ -121,8 +163,13 @@ function newApi() {
 .mini.danger:hover {
   color: var(--danger);
 }
-.api-row {
-  padding-left: 24px;
+.api-row.active,
+.api-row.active:hover {
+  background: var(--primary-soft);
+}
+.api-row.active .tree-name {
+  color: var(--primary);
+  font-weight: 600;
 }
 .api-row .method {
   width: 46px;

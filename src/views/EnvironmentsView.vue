@@ -77,7 +77,7 @@ async function removeEnv(e: Environment) {
       const first = store.environments[0];
       if (first) await store.selectEnv(first.id);
     }
-    store.notify(t("env.deleted"), "ok");
+    store.notify(t("env.deleted"), "warn");
   } catch (err) {
     store.notify(errText(err), "err");
   }

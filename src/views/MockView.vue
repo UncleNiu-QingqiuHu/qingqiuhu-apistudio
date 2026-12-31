@@ -117,7 +117,7 @@ async function removeRule(r: MockRule) {
     if (current.value?.id === r.id) current.value = null;
     await load();
     await refreshStatus();
-    store.notify(t("mock.deleted"), "ok");
+    store.notify(t("mock.deleted"), "warn");
   } catch (e) {
     store.notify(errText(e), "err");
   }

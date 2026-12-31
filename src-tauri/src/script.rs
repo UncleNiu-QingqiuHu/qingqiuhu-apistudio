@@ -1,4 +1,4 @@
-//! 脚本沙箱：在 Rust 内嵌的 Boa（纯 Rust JS 引擎）里执行 ApiPost/Postman 风格的预执行、后执行脚本。
+//! 脚本沙箱：在 Rust 内嵌的 Boa（纯 Rust JS 引擎）里执行 Postman 风格的预执行、后执行脚本。
 //!
 //! 支持的主要 API（`pm` 与别名 `apt` 等价）：
 //! - `pm.variables.get/set/unset/has/toObject`

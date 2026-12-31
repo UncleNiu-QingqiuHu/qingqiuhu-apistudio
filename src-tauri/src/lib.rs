@@ -71,6 +71,7 @@ pub fn run() {
             commands::save_settings,
             commands::test_agent_connection,
             commands::list_projects,
+            commands::examples_info,
             commands::save_project,
             commands::delete_project,
             commands::list_folders,

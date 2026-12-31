@@ -12,6 +12,7 @@ import type {
   AppInfo,
   AppSettings,
   Environment,
+  ExamplesInfo,
   ExecuteOutcome,
   ExportFile,
   Flow,
@@ -43,6 +44,7 @@ export const api = {
   testAgentConnection: (cfg: AgentConfig) => invoke<string>("test_agent_connection", { cfg }),
 
   // 项目 / 目录 / 接口
+  examplesInfo: () => invoke<ExamplesInfo | null>("examples_info"),
   listProjects: () => invoke<Project[]>("list_projects"),
   saveProject: (project: Project) => invoke<Project>("save_project", { project }),
   deleteProject: (id: number) => invoke<void>("delete_project", { id }),

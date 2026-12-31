@@ -52,7 +52,7 @@
   --rail-active-text: #ffffff;
   --sidebar-bg: #ffffff;
   --sidebar-border: #e2e6ec;
-  --toast-bg: #1e293b;
+  --toast-info: #2563eb;
   --toast-ok: #166534;
   --toast-err: #b91c1c;
   --boot-mask: rgba(238, 241, 245, 0.86);
@@ -127,7 +127,7 @@
   --rail-active-text: #ffffff;
   --sidebar-bg: #131820;
   --sidebar-border: #222a36;
-  --toast-bg: #2b3442;
+  --toast-info: #2f66d0;
   --toast-ok: #166534;
   --toast-err: #b91c1c;
   --boot-mask: rgba(14, 17, 22, 0.88);

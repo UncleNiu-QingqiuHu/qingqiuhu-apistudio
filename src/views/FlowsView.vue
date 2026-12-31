@@ -96,7 +96,7 @@ async function removeFlow(f: Flow) {
     await api.deleteFlow(f.id);
     if (current.value?.id === f.id) current.value = null;
     await load();
-    store.notify(t("flows.deleted"), "ok");
+    store.notify(t("flows.deleted"), "warn");
   } catch (e) {
     store.notify(errText(e), "err");
   }

@@ -372,7 +372,14 @@ export type ViewKey =
   | "settings"
   | "about"
   | "license"
-  | "trash";
+  | "trash"
+  | "quickstart";
+
+/** 置顶示例接口目录所属的项目与目录（`examples_info` 命令返回，目录不存在时为 null）。 */
+export interface ExamplesInfo {
+  project_id: number;
+  folder_id: number;
+}
 
 // ------------------------- 文档导出 / 协作 -------------------------
 

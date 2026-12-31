@@ -56,7 +56,7 @@ async function purge(item: TrashItem) {
   busy.value = item.id;
   try {
     await api.purgeApi(item.id);
-    store.notify(t("trash.purged", { name: item.name }), "ok");
+    store.notify(t("trash.purged", { name: item.name }), "warn");
     await load();
   } catch (e) {
     store.notify(errText(e), "err");
@@ -72,7 +72,7 @@ async function clearAll() {
   clearing.value = true;
   try {
     const n = await api.emptyTrash(store.activeProjectId);
-    store.notify(t("trash.cleared", { n }), "ok");
+    store.notify(t("trash.cleared", { n }), "warn");
     await load();
   } catch (e) {
     store.notify(errText(e), "err");

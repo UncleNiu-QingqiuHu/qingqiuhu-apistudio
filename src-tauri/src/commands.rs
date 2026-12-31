@@ -78,6 +78,17 @@ pub async fn test_agent_connection(cfg: AgentConfig) -> Result<String, String> {
 // 项目 / 目录 / 接口
 // ---------------------------------------------------------------------------
 
+/// 置顶示例接口目录：返回 `{ project_id, folder_id }`；目录不存在（未种示例或已被删除）时返回 null。
+#[tauri::command]
+pub fn examples_info(state: State<'_, AppState>) -> Result<Value, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    let info = db::examples_folder_info(&conn).map_err(|e| e.to_string())?;
+    Ok(match info {
+        Some((project_id, folder_id)) => json!({ "project_id": project_id, "folder_id": folder_id }),
+        None => Value::Null,
+    })
+}
+
 #[tauri::command]
 pub fn list_projects(state: State<'_, AppState>) -> Result<Vec<Project>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;

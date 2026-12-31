@@ -8,6 +8,7 @@ import type {
   AppInfo,
   AppSettings,
   Environment,
+  ExamplesInfo,
   ExecuteOutcome,
   Folder,
   HistoryItem,
@@ -106,10 +107,20 @@ export function errText(e: unknown): string {
   }
 }
 
+/** 单个项目的接口树快照：置顶示例分组跨项目取数时使用。 */
+export interface ProjectTree {
+  folders: Folder[];
+  apis: ApiDoc[];
+}
+
 export const useAppStore = defineStore("app", () => {
   const projects = ref<Project[]>([]);
   const folders = ref<Folder[]>([]);
   const apis = ref<ApiDoc[]>([]);
+  // 全部项目的目录 / 接口快照，置顶示例接口在切换项目后仍能取到示例清单；当前项目的清单以 folders / apis 为准
+  const trees = ref<Record<number, ProjectTree>>({});
+  // 置顶示例接口目录（{ project_id, folder_id }），不存在时为 null
+  const examples = ref<ExamplesInfo | null>(null);
   const environments = ref<Environment[]>([]);
   const activeProjectId = ref(0);
   const activeEnvId = ref(0);
@@ -121,7 +132,7 @@ export const useAppStore = defineStore("app", () => {
   const activeTabKey = ref("");
   const currentView = ref<ViewKey>("workbench");
   const mockStatus = ref<MockStatus>({ running: false, port: 3658, url: "", rule_count: 0, logs: [] });
-  const toast = ref<{ text: string; kind: "info" | "ok" | "err"; id: number } | null>(null);
+  const toast = ref<{ text: string; kind: "info" | "ok" | "warn" | "err"; id: number } | null>(null);
   const dialog = ref<{
     open: boolean;
     kind: "confirm" | "prompt";
@@ -154,7 +165,7 @@ export const useAppStore = defineStore("app", () => {
     return [...map.entries()].map(([key, value]) => ({ key, value, enabled: true }));
   });
 
-  function notify(text: string, kind: "info" | "ok" | "err" = "info") {
+  function notify(text: string, kind: "info" | "ok" | "warn" | "err" = "info") {
     toast.value = { text, kind, id: ++toastId };
     if (toastTimer) window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => {
@@ -196,12 +207,13 @@ export const useAppStore = defineStore("app", () => {
 
   async function bootstrap() {
     try {
-      const [info, st, list, envs, mock] = await Promise.all([
+      const [info, st, list, envs, mock, ex] = await Promise.all([
         api.getAppInfo(),
         api.getSettings(),
         api.listProjects(),
         api.listEnvironments(),
         api.mockStatus(),
+        api.examplesInfo(),
       ]);
       appInfo.value = info;
       settings.value = st;
@@ -209,12 +221,46 @@ export const useAppStore = defineStore("app", () => {
       projects.value = list;
       environments.value = envs;
       mockStatus.value = mock;
+      examples.value = ex;
       activeEnvId.value = envs.some((e) => e.id === st.active_env_id) ? st.active_env_id : (envs[0]?.id ?? 0);
+      await reloadAllTrees();
       const pid = list.some((p) => p.id === st.last_project_id) ? st.last_project_id : (list[0]?.id ?? 0);
       if (pid) await selectProject(pid);
       await loadHistory();
     } catch (e) {
       notify(t("store.initFailed", { err: errText(e) }), "err");
+    }
+  }
+
+  async function fetchTree(projectId: number): Promise<ProjectTree> {
+    const [f, a] = await Promise.all([api.listFolders(projectId), api.listApis(projectId)]);
+    return { folders: f, apis: a };
+  }
+
+  /** 重新拉取全部项目的接口树（bootstrap 与项目列表变更时同步示例快照）。 */
+  async function reloadAllTrees() {
+    const entries = await Promise.all(projects.value.map(async (p) => [p.id, await fetchTree(p.id)] as const));
+    const next: Record<number, ProjectTree> = {};
+    for (const [id, tree] of entries) next[id] = tree;
+    trees.value = next;
+  }
+
+  /** 重新拉取单个项目的接口树；若该项目正是当前激活项目，同步刷新 folders / apis。 */
+  async function reloadTreeFor(projectId: number) {
+    if (!projectId) return;
+    const tree = await fetchTree(projectId);
+    trees.value = { ...trees.value, [projectId]: tree };
+    if (projectId === activeProjectId.value) {
+      folders.value = tree.folders;
+      apis.value = tree.apis;
+    }
+  }
+
+  async function refreshExamples() {
+    try {
+      examples.value = await api.examplesInfo();
+    } catch {
+      /* 示例元数据读取失败不阻塞主流程 */
     }
   }
 
@@ -235,9 +281,7 @@ export const useAppStore = defineStore("app", () => {
 
   async function selectProject(id: number) {
     activeProjectId.value = id;
-    const [f, a] = await Promise.all([api.listFolders(id), api.listApis(id)]);
-    folders.value = f;
-    apis.value = a;
+    await reloadTreeFor(id);
     if (settings.value.last_project_id !== id) {
       try {
         await saveSettings({ ...settings.value, last_project_id: id });
@@ -258,6 +302,8 @@ export const useAppStore = defineStore("app", () => {
 
   async function reloadProjects(preferId?: number) {
     projects.value = await api.listProjects();
+    await reloadAllTrees();
+    await refreshExamples();
     const target = preferId ?? (projects.value.some((p) => p.id === activeProjectId.value) ? activeProjectId.value : projects.value[0]?.id);
     if (target) await selectProject(target);
   }
@@ -268,9 +314,7 @@ export const useAppStore = defineStore("app", () => {
       apis.value = [];
       return;
     }
-    const [f, a] = await Promise.all([api.listFolders(activeProjectId.value), api.listApis(activeProjectId.value)]);
-    folders.value = f;
-    apis.value = a;
+    await reloadTreeFor(activeProjectId.value);
   }
 
   async function createProject(name: string) {
@@ -296,47 +340,54 @@ export const useAppStore = defineStore("app", () => {
       tabs.value = tabs.value.filter((t) => t.project_id !== id);
       activeTabKey.value = tabs.value[0]?.key ?? "";
     }
+    const nextTrees = { ...trees.value };
+    delete nextTrees[id];
+    trees.value = nextTrees;
     await reloadProjects();
-    notify(t("store.projectDeleted"), "ok");
+    notify(t("store.projectDeleted"), "warn");
   }
 
-  async function createFolder(parentId: number, name: string) {
+  async function createFolder(projectId: number, parentId: number, name: string) {
     const saved = await api.saveFolder({
       id: 0,
-      project_id: activeProjectId.value,
+      project_id: projectId || activeProjectId.value,
       parent_id: parentId,
       name,
       sort_order: 0,
       created_at: "",
       updated_at: "",
     });
-    await reloadTree();
+    await reloadTreeFor(saved.project_id || projectId || activeProjectId.value);
     return saved;
   }
 
   async function renameFolder(folder: Folder, name: string) {
     await api.saveFolder({ ...folder, name });
-    await reloadTree();
+    await reloadTreeFor(folder.project_id);
   }
 
-  async function deleteFolder(id: number) {
+  async function deleteFolder(folder: Folder) {
     const ok = await askConfirm(t("store.deleteFolderConfirm"), t("store.deleteFolderTitle"));
     if (!ok) return;
+    const projectId = folder.project_id || activeProjectId.value;
     // 记录即将被删除的接口 id，清理对应标签页的关联
-    const doomed = collectFolderIds(id);
-    const doomedApis = new Set(apis.value.filter((a) => doomed.includes(a.folder_id)).map((a) => a.id));
-    await api.deleteFolder(id);
+    const tree = trees.value[projectId];
+    const list = tree?.folders ?? (projectId === activeProjectId.value ? folders.value : []);
+    const doomed = collectFolderIds(folder.id, list);
+    const allApis = tree?.apis ?? (projectId === activeProjectId.value ? apis.value : []);
+    const doomedApis = new Set(allApis.filter((a) => doomed.includes(a.folder_id)).map((a) => a.id));
+    await api.deleteFolder(folder.id);
     for (const t of tabs.value) {
       if (t.api_id && doomedApis.has(t.api_id)) t.api_id = null;
     }
-    await reloadTree();
-    notify(t("store.folderDeleted"), "ok");
+    await reloadTreeFor(projectId);
+    notify(t("store.folderDeleted"), "warn");
   }
 
-  function collectFolderIds(rootId: number): number[] {
+  function collectFolderIds(rootId: number, list: Folder[]): number[] {
     const ids = [rootId];
     for (let i = 0; i < ids.length; i++) {
-      for (const f of folders.value) if (f.parent_id === ids[i]) ids.push(f.id);
+      for (const f of list) if (f.parent_id === ids[i]) ids.push(f.id);
     }
     return ids;
   }
@@ -346,8 +397,8 @@ export const useAppStore = defineStore("app", () => {
     if (!ok) return;
     await api.deleteApi(apiDoc.id);
     for (const t of tabs.value) if (t.api_id === apiDoc.id) t.api_id = null;
-    await reloadTree();
-    notify(t("store.apiDeleted"), "ok");
+    await reloadTreeFor(apiDoc.project_id || activeProjectId.value);
+    notify(t("store.apiDeleted"), "warn");
   }
 
   function createTab(init?: {
@@ -381,7 +432,11 @@ export const useAppStore = defineStore("app", () => {
     return tabs.value[tabs.value.length - 1];
   }
 
-  function openApi(apiDoc: ApiDoc) {
+  async function openApi(apiDoc: ApiDoc) {
+    // 打开其它项目的接口时先切换为当前项目，保证环境、测试与 Mock 等上下文一致
+    if (apiDoc.project_id && apiDoc.project_id !== activeProjectId.value && projects.value.some((p) => p.id === apiDoc.project_id)) {
+      await selectProject(apiDoc.project_id);
+    }
     const existing = tabs.value.find((t) => t.api_id === apiDoc.id);
     if (existing) {
       activeTabKey.value = existing.key;
@@ -402,7 +457,7 @@ export const useAppStore = defineStore("app", () => {
       try {
         const doc = await api.getApi(item.api_id);
         if (doc) {
-          openApi(doc);
+          await openApi(doc);
           return;
         }
       } catch {
@@ -454,7 +509,7 @@ export const useAppStore = defineStore("app", () => {
       tab.folder_id = saved.folder_id;
       tab.project_id = saved.project_id;
       tab.dirty = false;
-      apis.value = await api.listApis(activeProjectId.value);
+      await reloadTreeFor(tab.project_id || activeProjectId.value);
       notify(t("store.saved"), "ok");
       return true;
     } catch (e) {
@@ -506,7 +561,7 @@ export const useAppStore = defineStore("app", () => {
     if (!ok) return;
     await api.clearHistory();
     history.value = [];
-    notify(t("store.historyCleared"), "ok");
+    notify(t("store.historyCleared"), "warn");
   }
 
   function setActiveEnv(id: number) {
@@ -533,6 +588,8 @@ export const useAppStore = defineStore("app", () => {
     projects,
     folders,
     apis,
+    trees,
+    examples,
     environments,
     activeProjectId,
     activeEnvId,
@@ -565,6 +622,8 @@ export const useAppStore = defineStore("app", () => {
     setActiveEnv,
     reloadProjects,
     reloadTree,
+    reloadTreeFor,
+    refreshExamples,
     createProject,
     renameProject,
     deleteProject,

@@ -194,7 +194,7 @@ async function clearLog() {
   if (!ok) return;
   try {
     await api.clearChangelog(store.activeProjectId || 0);
-    store.notify(t("collab.logCleared"), "ok");
+    store.notify(t("collab.logCleared"), "warn");
     await loadLog();
   } catch (e) {
     store.notify(errText(e), "err");
