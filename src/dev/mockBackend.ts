@@ -79,6 +79,7 @@ function emptySpec(): RequestSpec {
   return {
     method: "GET",
     url: "",
+    http_version: "http1.1",
     query: [],
     headers: [],
     cookies: [],
@@ -321,7 +322,17 @@ function fakeOutcome(spec: RequestSpec, projectId: number, host: MockState): Exe
   if (spec.post_script.includes("throw")) {
     return {
       request: { method, url: spec.url, headers: spec.headers, body_preview: spec.body.slice(0, 500) },
-      response: { status, status_text: "OK", headers, body, duration_ms: 12, size_bytes: body.length, truncated: false, content_kind: "json" },
+      response: {
+        status,
+        status_text: "OK",
+        headers,
+        body,
+        duration_ms: 12,
+        size_bytes: body.length,
+        truncated: false,
+        content_kind: "json",
+        http_version: spec.http_version === "http2" ? "HTTP/2" : "HTTP/1.1",
+      },
       tests,
       logs,
       script_error: "Error: 后执行脚本抛出异常（mock）",
@@ -348,7 +359,17 @@ function fakeOutcome(spec: RequestSpec, projectId: number, host: MockState): Exe
   host.history = host.history.slice(0, host.settings.history_limit);
   return {
     request: { method, url, headers: spec.headers, body_preview: spec.body.slice(0, 500) },
-    response: { status, status_text: "OK", headers, body, duration_ms: 12 + (id % 20), size_bytes: body.length, truncated: false, content_kind: "json" },
+    response: {
+      status,
+      status_text: "OK",
+      headers,
+      body,
+      duration_ms: 12 + (id % 20),
+      size_bytes: body.length,
+      truncated: false,
+      content_kind: "json",
+      http_version: spec.http_version === "http2" ? "HTTP/2" : "HTTP/1.1",
+    },
     tests,
     logs,
     env_updates: [],
@@ -850,6 +871,19 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       const payload = args.payload as { api_id: number | null; project_id: number; spec: RequestSpec; env_id: number; save_history?: boolean };
       void payload.save_history;
       return fakeOutcome(payload.spec, payload.project_id, s);
+    }
+    case "download_response": {
+      const payload = args.payload as { project_id: number; spec: RequestSpec };
+      const out = fakeOutcome(payload.spec, Number(payload.project_id ?? 1), s);
+      const name = "mock-download.json";
+      return {
+        path: `C:\\Users\\mock\\Downloads\\${name}`,
+        file_name: name,
+        size_bytes: out.response.size_bytes,
+        status: out.response.status,
+        url: out.request.url,
+        http_version: out.response.http_version,
+      };
     }
     case "list_history": {
       const limit = args.limit ? Number(args.limit) : 200;

@@ -292,6 +292,7 @@ mod tests {
             size_bytes: 60,
             truncated: false,
             content_kind: "json".into(),
+            http_version: "HTTP/1.1".into(),
         }
     }
 

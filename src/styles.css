@@ -1185,6 +1185,112 @@ code {
   color: var(--text);
   background: var(--code-bg);
 }
+.docs-md {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 26px 32px;
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.75;
+  word-break: break-word;
+}
+.docs-md > :first-child {
+  margin-top: 0;
+}
+.docs-md h1 {
+  margin: 0 0 14px;
+  font-size: 22px;
+  line-height: 1.35;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.docs-md h2 {
+  margin: 26px 0 10px;
+  font-size: 17px;
+  line-height: 1.4;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.docs-md h3 {
+  margin: 20px 0 8px;
+  font-size: 15px;
+}
+.docs-md h4 {
+  margin: 16px 0 6px;
+  font-size: 13.5px;
+}
+.docs-md p {
+  margin: 8px 0;
+}
+.docs-md ul,
+.docs-md ol {
+  margin: 8px 0;
+  padding-left: 22px;
+}
+.docs-md li {
+  margin: 3px 0;
+}
+.docs-md a {
+  color: var(--primary);
+  text-decoration: none;
+}
+.docs-md a:hover {
+  text-decoration: underline;
+}
+.docs-md code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--code-bg);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.docs-md pre {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--code-bg);
+  overflow: auto;
+}
+.docs-md pre code {
+  padding: 0;
+  background: transparent;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.docs-md table {
+  margin: 10px 0 14px;
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+.docs-md th,
+.docs-md td {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.docs-md th {
+  background: var(--panel-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.docs-md blockquote {
+  margin: 10px 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--primary);
+  background: var(--primary-soft);
+  color: var(--text-2);
+}
+.docs-md blockquote p {
+  margin: 4px 0;
+}
+.docs-md hr {
+  margin: 20px 0;
+  border: none;
+  border-top: 1px solid var(--border);
+}
 .docs-frame {
   flex: 1;
   width: 100%;

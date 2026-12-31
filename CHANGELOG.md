@@ -2,6 +2,23 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
+## [未发布]
+
+### 新增
+
+- 接口标签页右键菜单：`RequestTabs.vue` 为每个标签绑定 `contextmenu` 弹出固定定位菜单（按 Esc、点击外部、失焦或缩放关闭并按视口边界自动调整位置），包含「克隆当前标签」（复制请求定义、描述、状态与当前模式并以未保存新标签打开）、「关闭当前标签」（有未保存更改时二次确认）、「关闭所有标签」与「关闭其他标签」（存在未保存标签时汇总条数二次确认）、「强制关闭所有标签」与「强制关闭其他所有标签」（忽略未保存直接关闭）、「保存所有标签」（store 新增 `cloneTab` / `closeAllTabs` / `closeOtherTabs` / `saveAllTabs`，逐个保存未保存标签后统一刷新接口树并提示保存数量，无未保存标签时提示无需保存）。
+- 响应文件下载与 HTTP 协议版本切换：响应区状态码左侧新增绿色下载按钮（`resp-dl`，`#16a34a` / 深色主题 `--ok`），桌面端调用新增命令 `download_response` 按当前请求定义重新执行请求（沿用预脚本、变量替换、认证、Cookie、Body 与 HTTP 版本选择），在 Rust 侧以原始字节流写入系统「下载」目录（不受 2MB 响应内存上限截断，重名自动编号为 `name (1).ext`，文件名优先取 `Content-Disposition` 的 `filename*` / `filename`，其次取 URL 末段并按 `Content-Type` 补扩展名，过滤非法字符与路径分隔符），完成后提示保存路径，浏览器预览与 mock 环境则用当前响应体触发 Blob 下载；请求 URL 输入框后新增「HTTP/1.1 / HTTP/2」下拉切换并写入 `RequestSpec.http_version`（默认 `http1.1`，旧数据缺少该字段按默认值处理，Rust 侧通过 `RequestBuilder::version` 显式指定协议版本），响应元信息新增实际协商的协议版本显示（`HttpResponsePayload.http_version`，如 `HTTP/1.1`、`HTTP/2`）。
+- 文档界面 Markdown 渲染：`DocsView.vue` 对 Markdown 格式不再直接显示源码，改为引入 `marked`（按需动态加载为独立分包，默认 GFM、关闭 `breaks`）渲染为带样式的文档视图（`styles.css` 新增 `.docs-md` 标题、表格、代码块、引用、列表、链接与分隔线样式），渲染时转义内联 HTML 并把链接协议限制为 `http(s)://`、`mailto:`、相对路径或锚点，OpenAPI 3 与静态 HTML 预览保持不变。
+- Windows 安装包品牌化：新增 `src-tauri/tauri.windows.conf.json` 平台配置（仅 Windows 生效，不影响 Linux deb 包名与 macOS），将 `productName` 设为「青丘湖ApiStudio」使桌面快捷方式、开始菜单项、卸载项与安装包文件名显示中文品牌名，同时用 `mainBinaryName: "qingqiuhu-apistudio"` 保持可执行文件与发布脚本、签名验签、更新清单使用的 `qingqiuhu-apistudio.exe` 路径不变；NSIS 安装 / 卸载程序配置 `installerIcon` / `uninstallerIcon` 为 `icons/icon.ico`，并配置由软件 logo 生成的向导图片（`icons/installer-header.bmp` 150×57、`icons/installer-sidebar.bmp` 164×314）与 WiX 的 `wix-banner.bmp`、`wix-dialog.bmp`。
+
+### 修复
+
+- 切换卡顿优化：`App.vue` 将接口工作台改为 `v-show` 常驻，从其它页面切回接口调试时不再销毁重建整个工作区；`RequestTab.vue` 去掉标签级的 `key` 让多标签复用同一组件实例（仅切标签时收起状态下拉、改名输入与生成代码抽屉，`PerfPanel.vue` 通过批次序号在切换标签时中止旧压测并清空结果，避免串数据）；`ResponsePane.vue` 将美化与 JSON 分词结果按响应对象用 `WeakMap` 缓存且「原始」视图不再执行格式化与分词，避免大响应在标签与页面间来回切换时反复计算。
+
+### 变更
+
+- 设置页面布局优化：设置页原先采用自适应等宽网格，各卡片高度差异大导致右列「关于与数据位置」下方出现大片空白且 MCP 长配置撑破排布，现改为左侧纵列（外观、请求引擎、窗口与托盘）与右侧纵列（AI Agent 模型、关于与数据位置）各自独立堆叠，MCP 服务卡片横跨双列置于底部、两套客户端配置示例左右并排且代码块等高并改为自动换行（不再出现横向滚动条），请求引擎与 AI Agent 的数值字段统一为三列栅格并为标签预留两行高度使输入框齐平，「关于与数据位置」的数据库路径与数据目录改为标题行加独立路径块展示，列数不再写死而按内容区实际宽度自适应（主区域宽度不足 774px 时双列自动回落单列，卡片宽度不足 360px 时三列栅格降为两列、不足 240px 降为单列，MCP 卡片宽不足 660px 时两套示例改为上下排列）。
+
 ## [0.6.0] - 2026-12-31
 
 ### 新增

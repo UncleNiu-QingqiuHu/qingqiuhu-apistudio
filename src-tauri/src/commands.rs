@@ -308,6 +308,41 @@ pub async fn send_request(state: State<'_, AppState>, payload: SendRequestPayloa
     Ok(outcome)
 }
 
+/// 下载响应文件：按当前请求定义重新执行并把响应体按原始字节流写入系统「下载」目录，返回保存路径。
+#[tauri::command(rename_all = "snake_case")]
+pub async fn download_response(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    payload: SendRequestPayload,
+) -> Result<DownloadSaved, String> {
+    let core = core(&state);
+    let engine = core.engine()?;
+    let settings = core.settings()?;
+    let env = {
+        let conn = core.db.lock().map_err(|e| e.to_string())?;
+        runner::resolve_env(&conn, &settings, payload.env_id)?
+    };
+    let dir = download_dir(&app);
+    http::download(
+        &engine,
+        &payload.spec,
+        EngineVars { global_vars: &settings.global_vars, env_vars: &env.vars, runtime_vars: &[] },
+        &dir,
+    )
+    .await
+}
+
+fn download_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
+    use tauri::Manager;
+    if let Ok(dir) = app.path().download_dir() {
+        return dir;
+    }
+    default_db_path()
+        .parent()
+        .map(|p| p.join("downloads"))
+        .unwrap_or_else(|| std::path::PathBuf::from("downloads"))
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub fn list_history(state: State<'_, AppState>, limit: Option<i64>) -> Result<Vec<HistoryItem>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;

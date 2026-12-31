@@ -90,6 +90,7 @@ pub fn run() {
             commands::save_environment,
             commands::delete_environment,
             commands::send_request,
+            commands::download_response,
             commands::list_history,
             commands::clear_history,
             commands::list_test_cases,

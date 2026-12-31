@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { api } from "../api";
 import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
@@ -46,9 +46,10 @@ const done = ref(0);
 const targetTotal = ref(0);
 const result = ref<PerfResult | null>(null);
 
-let samples: Sample[] = [];
 let stopFlag = false;
 let disposed = false;
+// 压测批次序号：切换标签或重新开始时递增，旧的 worker 自动停止且不再回写结果
+let runSeq = 0;
 
 const progressPct = computed(() => (targetTotal.value ? Math.min(100, Math.round((done.value / targetTotal.value) * 100)) : 0));
 
@@ -141,7 +142,8 @@ async function start() {
   }
   concurrency.value = c;
   totalReq.value = n;
-  samples = [];
+  const seq = ++runSeq;
+  const runSamples: Sample[] = [];
   stopFlag = false;
   done.value = 0;
   targetTotal.value = n;
@@ -158,31 +160,44 @@ async function start() {
   let next = 0;
 
   const worker = async () => {
-    while (!stopFlag && !disposed) {
+    while (!stopFlag && !disposed && seq === runSeq) {
       const i = next++;
       if (i >= n) return;
       const t0 = performance.now();
       try {
         const outcome = await api.sendRequest({ ...payloadBase, spec });
         const ms = performance.now() - t0;
-        samples.push({ ok: outcome.response.status < 400, status: outcome.response.status, ms, error: "" });
+        runSamples.push({ ok: outcome.response.status < 400, status: outcome.response.status, ms, error: "" });
       } catch (e) {
-        samples.push({ ok: false, status: 0, ms: performance.now() - t0, error: errText(e) });
+        runSamples.push({ ok: false, status: 0, ms: performance.now() - t0, error: errText(e) });
       }
-      done.value = samples.length;
+      if (seq === runSeq) done.value = runSamples.length;
     }
   };
 
   await Promise.all(Array.from({ length: Math.min(c, n) }, () => worker()));
-  if (disposed) return;
+  if (disposed || seq !== runSeq) return;
   const elapsedMs = performance.now() - startedAt;
   running.value = false;
-  result.value = compute(samples, elapsedMs);
+  result.value = compute(runSamples, elapsedMs);
 }
 
 function stop() {
   stopFlag = true;
 }
+
+// 标签切换时复用同一面板：中止上一个标签的压测并清空展示，避免结果串到新标签
+watch(
+  () => props.tab.key,
+  () => {
+    runSeq++;
+    stopFlag = true;
+    running.value = false;
+    done.value = 0;
+    targetTotal.value = 0;
+    result.value = null;
+  },
+);
 
 onUnmounted(() => {
   stopFlag = true;

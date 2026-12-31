@@ -936,36 +936,37 @@ function quickStart() {
 
       <div class="body">
         <main class="main">
-          <template v-if="store.currentView === 'workbench'">
-            <div class="workbench-body">
-              <template v-if="store.tabs.length">
-                <RequestTabs />
-                <div class="workbench-pane">
-                  <RequestTab v-if="store.activeTab" :key="store.activeTab.key" :tab="store.activeTab" />
-                </div>
-              </template>
-              <div v-else class="empty welcome">
-                <h3>{{ t("welcome.title") }}</h3>
-                <p>{{ t("welcome.desc") }}</p>
-                <div class="row">
-                  <button class="btn primary" @click="quickStart">{{ t("app.newRequest") }}</button>
-                  <button class="btn" @click="importOpen = true">{{ t("welcome.import") }}</button>
-                </div>
+          <!-- 接口工作台常驻：用 v-show 隐藏而非销毁，避免从其它页面切回时重建整个调试区 -->
+          <div v-show="store.currentView === 'workbench'" class="workbench-body">
+            <template v-if="store.tabs.length">
+              <RequestTabs />
+              <div class="workbench-pane">
+                <RequestTab v-if="store.activeTab" :tab="store.activeTab" />
+              </div>
+            </template>
+            <div v-else class="empty welcome">
+              <h3>{{ t("welcome.title") }}</h3>
+              <p>{{ t("welcome.desc") }}</p>
+              <div class="row">
+                <button class="btn primary" @click="quickStart">{{ t("app.newRequest") }}</button>
+                <button class="btn" @click="importOpen = true">{{ t("welcome.import") }}</button>
               </div>
             </div>
+          </div>
+          <template v-if="store.currentView !== 'workbench'">
+            <QuickStartView v-if="store.currentView === 'quickstart'" />
+            <DocsView v-else-if="store.currentView === 'docs'" />
+            <CollabView v-else-if="store.currentView === 'collab'" />
+            <TestsView v-else-if="store.currentView === 'tests'" />
+            <FlowsView v-else-if="store.currentView === 'flows'" />
+            <MockView v-else-if="store.currentView === 'mock'" />
+            <HistoryView v-else-if="store.currentView === 'history'" />
+            <EnvironmentsView v-else-if="store.currentView === 'environments'" />
+            <TrashView v-else-if="store.currentView === 'trash'" />
+            <AboutView v-else-if="store.currentView === 'about'" />
+            <LicenseView v-else-if="store.currentView === 'license'" />
+            <SettingsView v-else />
           </template>
-          <QuickStartView v-else-if="store.currentView === 'quickstart'" />
-          <DocsView v-else-if="store.currentView === 'docs'" />
-          <CollabView v-else-if="store.currentView === 'collab'" />
-          <TestsView v-else-if="store.currentView === 'tests'" />
-          <FlowsView v-else-if="store.currentView === 'flows'" />
-          <MockView v-else-if="store.currentView === 'mock'" />
-          <HistoryView v-else-if="store.currentView === 'history'" />
-          <EnvironmentsView v-else-if="store.currentView === 'environments'" />
-          <TrashView v-else-if="store.currentView === 'trash'" />
-          <AboutView v-else-if="store.currentView === 'about'" />
-          <LicenseView v-else-if="store.currentView === 'license'" />
-          <SettingsView v-else />
           <footer class="statusbar">
             <span class="status-view">{{ currentViewLabel }}</span>
             <span class="status-sep" aria-hidden="true">·</span>

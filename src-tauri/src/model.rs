@@ -177,6 +177,9 @@ fn default_method() -> String {
 fn default_body_type() -> String {
     "none".into()
 }
+fn default_http_version() -> String {
+    "http1.1".into()
+}
 
 /// 一次请求的完整定义（接口文档与临时请求共用）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -185,6 +188,9 @@ pub struct RequestSpec {
     pub method: String,
     #[serde(default)]
     pub url: String,
+    /// HTTP 协议版本：http1.1（默认）| http2
+    #[serde(default = "default_http_version")]
+    pub http_version: String,
     #[serde(default)]
     pub query: Vec<KeyValue>,
     #[serde(default)]
@@ -215,6 +221,7 @@ impl Default for RequestSpec {
         Self {
             method: default_method(),
             url: String::new(),
+            http_version: default_http_version(),
             query: Vec::new(),
             headers: Vec::new(),
             cookies: Vec::new(),
@@ -634,6 +641,26 @@ pub struct HttpResponsePayload {
     /// 响应体内容的初步判断：json | html | xml | text
     #[serde(default)]
     pub content_kind: String,
+    /// 实际协商使用的 HTTP 协议版本，如 HTTP/1.1、HTTP/2
+    #[serde(default)]
+    pub http_version: String,
+}
+
+/// 响应文件下载结果：响应体已按原始字节流写入磁盘。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DownloadSaved {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub file_name: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub status: u16,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub http_version: String,
 }
 
 /// 实际发出的请求摘要（用于「实际请求」面板与排查）。

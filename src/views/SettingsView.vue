@@ -112,7 +112,7 @@ async function copy(text: string, label: string) {
 </script>
 
 <template>
-  <div class="view">
+  <div class="view settings-view">
     <div class="view-head">
       <h3>{{ t("settings.title") }}</h3>
       <span class="muted small">{{ t("settings.subtitle") }}</span>
@@ -123,157 +123,167 @@ async function copy(text: string, label: string) {
 
     <div class="scroll">
       <div class="cols">
-        <section class="panel card">
-          <div class="card-head">{{ t("settings.appearance") }}</div>
-          <div class="card-body">
-            <div class="form-grid">
-              <div class="field">
-                <label>{{ t("settings.theme") }}</label>
-                <div class="seg-picker">
-                  <button :class="{ on: theme === 'light' }" @click="setTheme('light')">☀ {{ t("settings.themeLight") }}</button>
-                  <button :class="{ on: theme === 'dark' }" @click="setTheme('dark')">☾ {{ t("settings.themeDark") }}</button>
+        <div class="col">
+          <section class="panel card">
+            <div class="card-head">{{ t("settings.appearance") }}</div>
+            <div class="card-body">
+              <div class="form-grid">
+                <div class="field">
+                  <label>{{ t("settings.theme") }}</label>
+                  <div class="seg-picker">
+                    <button :class="{ on: theme === 'light' }" @click="setTheme('light')">☀ {{ t("settings.themeLight") }}</button>
+                    <button :class="{ on: theme === 'dark' }" @click="setTheme('dark')">☾ {{ t("settings.themeDark") }}</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label>{{ t("settings.language") }}</label>
+                  <div class="seg-picker">
+                    <button :class="{ on: locale === 'zh' }" @click="setLocale('zh')">{{ t("settings.langZh") }}</button>
+                    <button :class="{ on: locale === 'en' }" @click="setLocale('en')">{{ t("settings.langEn") }}</button>
+                  </div>
                 </div>
               </div>
-              <div class="field">
-                <label>{{ t("settings.language") }}</label>
-                <div class="seg-picker">
-                  <button :class="{ on: locale === 'zh' }" @click="setLocale('zh')">{{ t("settings.langZh") }}</button>
-                  <button :class="{ on: locale === 'en' }" @click="setLocale('en')">{{ t("settings.langEn") }}</button>
+              <p class="hint">{{ t("settings.themeHint") }}</p>
+            </div>
+          </section>
+
+          <section class="panel card">
+            <div class="card-head">{{ t("settings.engine") }}</div>
+            <div class="card-body">
+              <div class="check-list">
+                <label class="check-row">
+                  <input v-model="draft.verify_tls" type="checkbox" />
+                  <span>{{ t("settings.verifyTls") }}</span>
+                </label>
+                <label class="check-row">
+                  <input v-model="draft.follow_redirects" type="checkbox" />
+                  <span>{{ t("settings.followRedirects") }}</span>
+                </label>
+              </div>
+              <div class="form-grid three">
+                <div class="field">
+                  <label>{{ t("settings.timeout") }}</label>
+                  <input v-model.number="draft.timeout_ms" class="input" type="number" min="1000" max="600000" step="1000" />
+                </div>
+                <div class="field">
+                  <label>{{ t("settings.historyLimit") }}</label>
+                  <input v-model.number="draft.history_limit" class="input" type="number" min="20" max="10000" step="10" />
+                </div>
+                <div class="field">
+                  <label>{{ t("settings.mockPort") }}</label>
+                  <input v-model.number="draft.mock_port" class="input" type="number" min="1024" max="65535" />
                 </div>
               </div>
+              <p class="hint">{{ t("settings.engineHint") }}</p>
             </div>
-            <p class="hint">{{ t("settings.themeHint") }}</p>
-          </div>
-        </section>
+          </section>
 
-        <section class="panel card">
-          <div class="card-head">{{ t("settings.engine") }}</div>
-          <div class="card-body">
-            <label class="check-row">
-              <input v-model="draft.verify_tls" type="checkbox" />
-              <span>{{ t("settings.verifyTls") }}</span>
-            </label>
-            <label class="check-row">
-              <input v-model="draft.follow_redirects" type="checkbox" />
-              <span>{{ t("settings.followRedirects") }}</span>
-            </label>
-            <div class="form-grid">
+          <section class="panel card">
+            <div class="card-head">{{ t("settings.windowTitle") }}</div>
+            <div class="card-body">
               <div class="field">
-                <label>{{ t("settings.timeout") }}</label>
-                <input v-model.number="draft.timeout_ms" class="input" type="number" min="1000" max="600000" step="1000" />
+                <label>{{ t("settings.closeAction") }}</label>
+                <div class="seg-picker">
+                  <button :class="{ on: closeAction === 'ask' }" :disabled="closeSaving" @click="setCloseAction('ask')">{{ t("settings.closeAsk") }}</button>
+                  <button :class="{ on: closeAction === 'tray' }" :disabled="closeSaving" @click="setCloseAction('tray')">{{ t("settings.closeTray") }}</button>
+                  <button :class="{ on: closeAction === 'exit' }" :disabled="closeSaving" @click="setCloseAction('exit')">{{ t("settings.closeExit") }}</button>
+                </div>
               </div>
-              <div class="field">
-                <label>{{ t("settings.historyLimit") }}</label>
-                <input v-model.number="draft.history_limit" class="input" type="number" min="20" max="10000" step="10" />
-              </div>
-              <div class="field">
-                <label>{{ t("settings.mockPort") }}</label>
-                <input v-model.number="draft.mock_port" class="input" type="number" min="1024" max="65535" />
-              </div>
+              <p class="hint">{{ t("settings.closeHint") }}</p>
             </div>
-            <p class="hint">{{ t("settings.engineHint") }}</p>
-          </div>
-        </section>
+          </section>
+        </div>
 
-        <section class="panel card">
-          <div class="card-head">{{ t("settings.windowTitle") }}</div>
-          <div class="card-body">
-            <div class="field">
-              <label>{{ t("settings.closeAction") }}</label>
-              <div class="seg-picker">
-                <button :class="{ on: closeAction === 'ask' }" :disabled="closeSaving" @click="setCloseAction('ask')">{{ t("settings.closeAsk") }}</button>
-                <button :class="{ on: closeAction === 'tray' }" :disabled="closeSaving" @click="setCloseAction('tray')">{{ t("settings.closeTray") }}</button>
-                <button :class="{ on: closeAction === 'exit' }" :disabled="closeSaving" @click="setCloseAction('exit')">{{ t("settings.closeExit") }}</button>
-              </div>
+        <div class="col">
+          <section class="panel card">
+            <div class="card-head">
+              {{ t("settings.agentTitle") }}
+              <span class="spacer"></span>
+              <button class="btn sm" :disabled="testing" @click="testAgent">{{ testing ? t("settings.testing") : t("settings.test") }}</button>
             </div>
-            <p class="hint">{{ t("settings.closeHint") }}</p>
-          </div>
-        </section>
+            <div class="card-body">
+              <p class="hint">{{ t("settings.agentHint") }}</p>
+              <div class="field">
+                <label>{{ t("settings.baseUrl") }}</label>
+                <input :value="draft.agent.base_url" class="input" placeholder="https://api.openai.com/v1" @input="onAgentInput('base_url', $event)" />
+              </div>
+              <div class="field">
+                <label>{{ t("settings.apiKey") }}</label>
+                <input :value="draft.agent.api_key" class="input" type="password" placeholder="sk-..." autocomplete="off" @input="onAgentInput('api_key', $event)" />
+              </div>
+              <div class="form-grid three">
+                <div class="field">
+                  <label>{{ t("settings.model") }}</label>
+                  <input :value="draft.agent.model" class="input" placeholder="gpt-4o-mini" @input="onAgentInput('model', $event)" />
+                </div>
+                <div class="field">
+                  <label>{{ t("settings.temperature") }}</label>
+                  <input :value="draft.agent.temperature" class="input" type="number" min="0" max="2" step="0.1" @input="onAgentInput('temperature', $event)" />
+                </div>
+                <div class="field">
+                  <label>{{ t("settings.maxSteps") }}</label>
+                  <input :value="draft.agent.max_steps" class="input" type="number" min="1" max="32" @input="onAgentInput('max_steps', $event)" />
+                </div>
+              </div>
+              <div v-if="testResult" class="test-result" :class="testOk ? 'ok' : 'err'">{{ testResult }}</div>
+            </div>
+          </section>
 
-        <section class="panel card">
-          <div class="card-head">
-            {{ t("settings.agentTitle") }}
-            <span class="spacer"></span>
-            <button class="btn sm" :disabled="testing" @click="testAgent">{{ testing ? t("settings.testing") : t("settings.test") }}</button>
-          </div>
-          <div class="card-body">
-            <p class="hint">{{ t("settings.agentHint") }}</p>
-            <div class="field">
-              <label>{{ t("settings.baseUrl") }}</label>
-              <input :value="draft.agent.base_url" class="input" placeholder="https://api.openai.com/v1" @input="onAgentInput('base_url', $event)" />
-            </div>
-            <div class="field">
-              <label>{{ t("settings.apiKey") }}</label>
-              <input :value="draft.agent.api_key" class="input" type="password" placeholder="sk-..." autocomplete="off" @input="onAgentInput('api_key', $event)" />
-            </div>
-            <div class="form-grid">
-              <div class="field">
-                <label>{{ t("settings.model") }}</label>
-                <input :value="draft.agent.model" class="input" placeholder="gpt-4o-mini" @input="onAgentInput('model', $event)" />
+          <section class="panel card">
+            <div class="card-head">{{ t("settings.about") }}</div>
+            <div class="card-body">
+              <div class="kv-line">
+                <span class="muted">{{ t("settings.version") }}</span>
+                <span class="mono">v{{ store.appInfo?.version ?? "0.0.0" }}</span>
+                <button class="btn xs" @click="copy(store.appInfo?.version ?? '', t('settings.copyVersion'))">{{ t("common.copy") }}</button>
               </div>
-              <div class="field">
-                <label>{{ t("settings.temperature") }}</label>
-                <input :value="draft.agent.temperature" class="input" type="number" min="0" max="2" step="0.1" @input="onAgentInput('temperature', $event)" />
+              <div class="kv-line">
+                <span class="muted">{{ t("settings.transport") }}</span>
+                <span class="mono">{{ t("settings.transportValue", { v: store.appInfo?.transport ?? "stdio" }) }}</span>
               </div>
-              <div class="field">
-                <label>{{ t("settings.maxSteps") }}</label>
-                <input :value="draft.agent.max_steps" class="input" type="number" min="1" max="32" @input="onAgentInput('max_steps', $event)" />
+              <div class="kv-block">
+                <div class="kv-block-head">
+                  <span class="muted">{{ t("settings.dbFile") }}</span>
+                  <button class="btn xs" @click="copy(store.appInfo?.db_path ?? '', t('settings.copyDbPath'))">{{ t("common.copy") }}</button>
+                </div>
+                <div class="mono selectable kv-path">{{ store.appInfo?.db_path ?? "—" }}</div>
               </div>
+              <div class="kv-block">
+                <div class="kv-block-head">
+                  <span class="muted">{{ t("settings.dataDir") }}</span>
+                  <button class="btn xs" @click="copy(store.appInfo?.data_dir ?? '', t('settings.copyDataDir'))">{{ t("common.copy") }}</button>
+                </div>
+                <div class="mono selectable kv-path">{{ store.appInfo?.data_dir ?? "—" }}</div>
+              </div>
+              <p class="hint">{{ t("settings.aboutHint") }}</p>
             </div>
-            <div v-if="testResult" class="test-result" :class="testOk ? 'ok' : 'err'">{{ testResult }}</div>
-          </div>
-        </section>
+          </section>
+        </div>
+      </div>
 
-        <section class="panel card">
-          <div class="card-head">{{ t("settings.mcpTitle") }}</div>
-          <div class="card-body">
-            <p class="hint">{{ t("settings.mcpHint") }}</p>
+      <section class="panel card">
+        <div class="card-head">{{ t("settings.mcpTitle") }}</div>
+        <div class="card-body">
+          <p class="hint">{{ t("settings.mcpHint") }}</p>
+          <div class="mcp-grid">
             <div class="field">
-              <label class="row">
+              <div class="mcp-label">
                 <span>{{ t("settings.way1") }}</span>
-                <span class="spacer"></span>
                 <button class="btn xs" @click="copy(mcpMain, t('settings.copyConfig'))">{{ t("settings.copyJson") }}</button>
-              </label>
+              </div>
               <pre class="code-box">{{ mcpMain }}</pre>
             </div>
             <div class="field">
-              <label class="row">
+              <div class="mcp-label">
                 <span>{{ t("settings.way2") }}</span>
-                <span class="spacer"></span>
                 <button class="btn xs" @click="copy(mcpStandalone, t('settings.copyConfig'))">{{ t("settings.copyJson") }}</button>
-              </label>
+              </div>
               <pre class="code-box">{{ mcpStandalone }}</pre>
             </div>
-            <p class="hint">{{ t("settings.mcpHint2") }}</p>
           </div>
-        </section>
-
-        <section class="panel card">
-          <div class="card-head">{{ t("settings.about") }}</div>
-          <div class="card-body">
-            <div class="kv-line">
-              <span class="muted">{{ t("settings.version") }}</span>
-              <span class="mono">v{{ store.appInfo?.version ?? "0.0.0" }}</span>
-              <button class="btn xs" @click="copy(store.appInfo?.version ?? '', t('settings.copyVersion'))">{{ t("common.copy") }}</button>
-            </div>
-            <div class="kv-line">
-              <span class="muted">{{ t("settings.transport") }}</span>
-              <span class="mono">{{ t("settings.transportValue", { v: store.appInfo?.transport ?? "stdio" }) }}</span>
-            </div>
-            <div class="kv-line">
-              <span class="muted">{{ t("settings.dbFile") }}</span>
-              <span class="mono selectable" style="flex: 1">{{ store.appInfo?.db_path ?? "—" }}</span>
-              <button class="btn xs" @click="copy(store.appInfo?.db_path ?? '', t('settings.copyDbPath'))">{{ t("common.copy") }}</button>
-            </div>
-            <div class="kv-line">
-              <span class="muted">{{ t("settings.dataDir") }}</span>
-              <span class="mono selectable" style="flex: 1">{{ store.appInfo?.data_dir ?? "—" }}</span>
-              <button class="btn xs" @click="copy(store.appInfo?.data_dir ?? '', t('settings.copyDataDir'))">{{ t("common.copy") }}</button>
-            </div>
-            <p class="hint">{{ t("settings.aboutHint") }}</p>
-          </div>
-        </section>
-      </div>
+          <p class="hint">{{ t("settings.mcpHint2") }}</p>
+        </div>
+      </section>
     </div>
   </div>
 </template>
@@ -283,25 +293,35 @@ async function copy(text: string, label: string) {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding-right: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0 4px 16px 0;
 }
 .cols {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  /* 按内容区实际宽度自适应列数：够宽才并排双列，变窄自动回落单列，不写死双列 */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
   gap: 14px;
   align-items: start;
-  padding-bottom: 14px;
+}
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
 }
 .card {
   background: var(--panel);
-  display: flex;
-  flex-direction: column;
+  border-radius: 10px;
+  /* 作为容器查询主体，卡片自身变窄时内部栅格随之降列 */
+  container-type: inline-size;
 }
 .card-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 16px;
+  padding: 11px 16px;
   border-bottom: 1px solid var(--border);
   font-weight: 600;
   font-size: 14px;
@@ -311,6 +331,36 @@ async function copy(text: string, label: string) {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+.form-grid.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+@container (max-width: 359px) {
+  .form-grid.three {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 239px) {
+  .form-grid.three {
+    grid-template-columns: 1fr;
+  }
+}
+/* 三列时标签统一占两行高度，避免单行 / 折行标签导致输入框高低错落 */
+.form-grid.three .field > label {
+  display: flex;
+  align-items: flex-start;
+  min-height: 34px;
+  line-height: 1.3;
+}
+.check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
 }
 .seg-picker {
   display: inline-flex;
@@ -343,15 +393,44 @@ async function copy(text: string, label: string) {
   border-radius: 4px;
   padding: 1px 5px;
 }
+.mcp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+@container (max-width: 660px) {
+  .mcp-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.mcp-grid .field {
+  min-width: 0;
+}
+.mcp-grid .code-box {
+  flex: 1;
+}
+.mcp-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.mcp-label > span {
+  flex: 1;
+  min-width: 0;
+}
 .code-box {
   margin: 0;
-  padding: 12px 14px;
+  padding: 11px 13px;
   overflow: auto;
-  white-space: pre;
-  max-height: 220px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 240px;
   background: var(--code-bg);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   font-family: var(--mono);
   font-size: 12.5px;
   line-height: 1.6;
@@ -379,6 +458,28 @@ async function copy(text: string, label: string) {
 .kv-line .muted {
   width: 110px;
   flex: none;
+}
+.kv-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kv-block-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kv-block-head .muted {
+  flex: 1;
+  font-size: 13px;
+}
+.kv-path {
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 .selectable {
   user-select: text;

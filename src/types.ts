@@ -51,6 +51,8 @@ export interface Assertion {
 export interface RequestSpec {
   method: string;
   url: string;
+  /** HTTP 协议版本：http1.1（默认）| http2 */
+  http_version: string;
   query: KV[];
   headers: KV[];
   cookies: KV[];
@@ -251,6 +253,17 @@ export interface HttpResponsePayload {
   size_bytes: number;
   truncated: boolean;
   content_kind: string;
+  /** 实际协商使用的 HTTP 协议版本，如 HTTP/1.1、HTTP/2 */
+  http_version?: string;
+}
+
+export interface DownloadSaved {
+  path: string;
+  file_name: string;
+  size_bytes: number;
+  status: number;
+  url: string;
+  http_version: string;
 }
 
 export interface ExecutedRequest {

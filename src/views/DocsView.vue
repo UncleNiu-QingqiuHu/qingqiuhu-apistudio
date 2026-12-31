@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import type { Marked } from "marked";
 import { isTauri } from "@tauri-apps/api/core";
 import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
@@ -27,6 +28,50 @@ const FORMATS: { key: string; label: Parameters<typeof t>[0] }[] = [
   { key: "html", label: "docs.fmtHtml" },
 ];
 
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// 按需加载 marked，避免 Markdown 渲染库进入主包；渲染时转义内联 HTML 并限制链接协议，
+// 防止接口名 / 描述里夹带的标签被当作 HTML 执行
+const renderedMd = ref("");
+let mdInstance: Marked | null = null;
+let mdPromise: Promise<Marked> | null = null;
+
+function loadMarked(): Promise<Marked> {
+  if (mdInstance) return Promise.resolve(mdInstance);
+  if (!mdPromise) {
+    mdPromise = import("marked").then(({ Marked, Renderer }) => {
+      const inst = new Marked({ gfm: true, breaks: false });
+      const renderer = new Renderer();
+      renderer.html = ({ text }) => escapeHtml(text);
+      renderer.link = function ({ href, title, tokens }) {
+        const raw = href ?? "";
+        const safe = /^(https?:\/\/|mailto:|#|\/)/i.test(raw) ? raw : "#";
+        const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
+        return `<a href="${escapeHtml(safe)}"${titleAttr} target="_blank" rel="noopener noreferrer">${this.parser.parseInline(tokens)}</a>`;
+      };
+      inst.setOptions({ renderer });
+      mdInstance = inst;
+      return inst;
+    });
+  }
+  return mdPromise;
+}
+
+async function renderMarkdown(src: string) {
+  if (!src) {
+    renderedMd.value = "";
+    return;
+  }
+  try {
+    const inst = await loadMarked();
+    if (content.value === src) renderedMd.value = inst.parse(src) as string;
+  } catch {
+    renderedMd.value = "";
+  }
+}
+
 function setFormat(key: string) {
   format.value = key;
 }
@@ -34,6 +79,7 @@ function setFormat(key: string) {
 async function load() {
   exported.value = null;
   error.value = "";
+  renderedMd.value = "";
   const pid = store.activeProjectId;
   if (!pid) {
     content.value = "";
@@ -42,6 +88,7 @@ async function load() {
   busy.value = true;
   try {
     content.value = await api.generateDocs(pid, format.value);
+    if (format.value === "markdown") void renderMarkdown(content.value);
   } catch (e) {
     error.value = errText(e);
     content.value = "";
@@ -131,6 +178,7 @@ async function reveal(path: string) {
       <div v-else-if="!content" class="empty panel docs-empty">{{ t("docs.empty") }}</div>
       <section v-else class="panel docs-panel">
         <iframe v-if="format === 'html'" class="docs-frame" :src="htmlSrc" sandbox="" :title="t('docs.title')"></iframe>
+        <div v-else-if="format === 'markdown'" class="docs-md" v-html="renderedMd"></div>
         <pre v-else class="docs-pre">{{ content }}</pre>
       </section>
       <p class="hint">{{ t("docs.previewNote") }}</p>

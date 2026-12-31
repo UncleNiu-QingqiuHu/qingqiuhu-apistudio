@@ -45,6 +45,7 @@ export function emptySpec(): RequestSpec {
   return {
     method: "GET",
     url: "",
+    http_version: "http1.1",
     query: [],
     headers: [],
     cookies: [],
@@ -63,6 +64,7 @@ export function pickSpec(apiDoc: ApiDoc): RequestSpec {
   return {
     method: apiDoc.method || "GET",
     url: apiDoc.url || "",
+    http_version: apiDoc.http_version || "http1.1",
     query: deepClone(apiDoc.query ?? []),
     headers: deepClone(apiDoc.headers ?? []),
     cookies: deepClone(apiDoc.cookies ?? []),
@@ -504,6 +506,93 @@ export const useAppStore = defineStore("app", () => {
     closeTab(key);
   }
 
+  /** 克隆标签：复制请求定义、描述、状态与当前模式，作为未保存的新标签打开。 */
+  function cloneTab(key: string): RequestTabState | null {
+    const src = tabs.value.find((t) => t.key === key);
+    if (!src) return null;
+    const copy = createTab({
+      name: t("tabctx.cloneName", { name: src.name }),
+      folderId: src.folder_id,
+      projectId: src.project_id,
+      prefill: deepClone(src.spec),
+    });
+    copy.description = src.description;
+    copy.status = src.status;
+    copy.mode = src.mode;
+    return copy;
+  }
+
+  /** 关闭所有标签；force=false 时若存在未保存标签先二次确认。 */
+  async function closeAllTabs(force = false) {
+    if (!tabs.value.length) return;
+    const dirtyCount = tabs.value.filter((t) => t.dirty).length;
+    if (!force && dirtyCount > 0) {
+      const ok = await askConfirm(t("tabctx.closeAllConfirm", { n: dirtyCount }), t("store.closeTabTitle"));
+      if (!ok) return;
+    }
+    tabs.value = [];
+    activeTabKey.value = "";
+  }
+
+  /** 关闭除指定标签外的其他标签；force=false 时若其他标签存在未保存更改先二次确认。 */
+  async function closeOtherTabs(key: string, force = false) {
+    const keep = tabs.value.find((t) => t.key === key);
+    if (!keep) return;
+    const others = tabs.value.filter((t) => t.key !== key);
+    if (!others.length) return;
+    const dirtyCount = others.filter((t) => t.dirty).length;
+    if (!force && dirtyCount > 0) {
+      const ok = await askConfirm(t("tabctx.closeOthersConfirm", { n: dirtyCount }), t("store.closeTabTitle"));
+      if (!ok) return;
+    }
+    tabs.value = tabs.value.filter((t) => t.key === key);
+    activeTabKey.value = keep.key;
+    currentView.value = "workbench";
+    if (keep.project_id && keep.project_id !== activeProjectId.value && projects.value.some((p) => p.id === keep.project_id)) {
+      await selectProject(keep.project_id);
+    }
+  }
+
+  /** 保存所有存在未保存更改的标签，保存完成后统一刷新所属项目的接口树。 */
+  async function saveAllTabs() {
+    const dirty = tabs.value.filter((t) => t.dirty);
+    if (!dirty.length) {
+      notify(t("tabctx.nothingToSave"), "info");
+      return;
+    }
+    let savedCount = 0;
+    const touchedProjects = new Set<number>();
+    for (const tab of dirty) {
+      try {
+        const doc: ApiDoc = {
+          ...deepClone(tab.spec),
+          id: tab.api_id ?? 0,
+          project_id: tab.project_id || activeProjectId.value,
+          folder_id: tab.folder_id,
+          name: tab.name.trim() || t("common.unnamedApi"),
+          description: tab.description,
+          status: tab.status || "developing",
+          sort_order: 0,
+          created_at: "",
+          updated_at: "",
+        };
+        const saved = await api.saveApi(doc);
+        tab.api_id = saved.id;
+        tab.name = saved.name;
+        tab.status = saved.status || "developing";
+        tab.folder_id = saved.folder_id;
+        tab.project_id = saved.project_id;
+        tab.dirty = false;
+        touchedProjects.add(saved.project_id);
+        savedCount++;
+      } catch (e) {
+        notify(t("store.saveFailed", { err: errText(e) }), "err");
+      }
+    }
+    for (const pid of touchedProjects) await reloadTreeFor(pid);
+    if (savedCount > 0) notify(t("tabctx.savedAll", { n: savedCount }), "ok");
+  }
+
   function openApiMenu(apiDoc: ApiDoc, x: number, y: number) {
     folderMenu.value = null;
     apiMenu.value = { api: apiDoc, x, y };
@@ -677,6 +766,10 @@ export const useAppStore = defineStore("app", () => {
     activateTab,
     closeTab,
     closeTabGuarded,
+    cloneTab,
+    closeAllTabs,
+    closeOtherTabs,
+    saveAllTabs,
     openApiMenu,
     closeApiMenu,
     openFolderMenu,

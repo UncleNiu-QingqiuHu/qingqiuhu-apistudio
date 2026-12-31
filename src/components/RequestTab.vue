@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { t, type MessageKey } from "../i18n";
 import { useAppStore } from "../stores/app";
 import type { KV, ReqMode, RequestTabState } from "../types";
@@ -38,6 +38,16 @@ const headerCount = computed(() => countEnabled(props.tab.spec.headers));
 const cookieCount = computed(() => countEnabled(props.tab.spec.cookies));
 const assertionCount = computed(() => props.tab.spec.assertions.filter((a) => a.enabled).length);
 
+// 标签切换时复用同一个 RequestTab 实例（避免整块重建），仅收起只属于旧标签的临时浮层与编辑态
+watch(
+  () => props.tab.key,
+  () => {
+    statusOpen.value = false;
+    editingName.value = false;
+    codegenOpen.value = false;
+  },
+);
+
 function countEnabled(rows: KV[]): number {
   return rows.filter((r) => r.enabled && r.key.trim()).length;
 }
@@ -63,6 +73,17 @@ const bodyPlaceholder = computed(() => {
 
 function mark() {
   store.touch(props.tab);
+}
+
+function onProtoChange(e: Event) {
+  const value = (e.target as HTMLSelectElement).value === "http2" ? "http2" : "http1.1";
+  pickHttpVersion(value);
+}
+
+function pickHttpVersion(value: "http1.1" | "http2") {
+  if ((props.tab.spec.http_version || "http1.1") === value) return;
+  props.tab.spec.http_version = value;
+  mark();
 }
 
 function send() {
@@ -224,6 +245,16 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
         :placeholder="t('req.urlPh')"
         @keydown.enter.prevent="onUrlEnter"
       />
+      <select
+        class="select proto-select mono"
+        :value="tab.spec.http_version === 'http2' ? 'http2' : 'http1.1'"
+        :title="t('req.httpVersion')"
+        :aria-label="t('req.httpVersion')"
+        @change="onProtoChange"
+      >
+        <option value="http1.1">HTTP/1.1</option>
+        <option value="http2">HTTP/2</option>
+      </select>
       <button v-if="tab.mode === 'debug'" type="button" class="btn primary send-btn" :disabled="tab.sending" @click="send">
         {{ tab.sending ? t("req.sending") : t("req.send") }}
       </button>
@@ -538,6 +569,19 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
   min-width: 0;
   height: 38px;
   font-size: 14px;
+}
+.proto-select {
+  flex: none;
+  width: auto;
+  height: 38px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.proto-select:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
 }
 .send-btn {
   height: 38px;

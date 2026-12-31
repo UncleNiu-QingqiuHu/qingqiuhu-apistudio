@@ -1,6 +1,7 @@
 //! HTTP 执行引擎：预脚本 → 变量替换 → 认证/Cookie/Body 构造 → 发送 → 后脚本 → 断言。
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -9,6 +10,7 @@ use reqwest::header::{HeaderName, HeaderValue};
 use reqwest::multipart::{Form, Part};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, Url};
+use tokio::io::AsyncWriteExt;
 
 use crate::assert;
 use crate::model::*;
@@ -141,6 +143,31 @@ pub struct EngineVars<'a> {
 
 /// 执行一次完整请求。网络层错误返回 Err；脚本错误记录在 outcome.script_error 中。
 pub async fn execute(engine: &HttpEngine, spec: &RequestSpec, vars: EngineVars<'_>) -> Result<ExecuteOutcome, String> {
+    Ok(execute_impl(engine, spec, vars, None).await?.0)
+}
+
+/// 执行请求并把响应体按原始字节流写入 `dir` 下的文件（不截断、不做文本解码）。
+/// 与「发送」共用预脚本、变量替换、认证、Body 构造与 HTTP 版本选择，不执行后脚本与断言。
+pub async fn download(engine: &HttpEngine, spec: &RequestSpec, vars: EngineVars<'_>, dir: &Path) -> Result<DownloadSaved, String> {
+    let (outcome, saved) = execute_impl(engine, spec, vars, Some(dir)).await?;
+    let path = saved.ok_or_else(|| "下载未生成文件".to_string())?;
+    let file_name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    Ok(DownloadSaved {
+        path: path.display().to_string(),
+        file_name,
+        size_bytes: outcome.response.size_bytes,
+        status: outcome.response.status,
+        url: outcome.request.url,
+        http_version: outcome.response.http_version,
+    })
+}
+
+async fn execute_impl(
+    engine: &HttpEngine,
+    spec: &RequestSpec,
+    vars: EngineVars<'_>,
+    download_dir: Option<&Path>,
+) -> Result<(ExecuteOutcome, Option<PathBuf>), String> {
     let merged = variables::merge_vars(vars.global_vars, vars.env_vars, vars.runtime_vars);
     let mut vars_map: BTreeMap<String, String> = merged.iter().map(|kv| (kv.key.clone(), kv.value.clone())).collect();
 
@@ -293,9 +320,12 @@ pub async fn execute(engine: &HttpEngine, spec: &RequestSpec, vars: EngineVars<'
     }
 
     let method_parsed = Method::from_bytes(method.as_bytes()).map_err(|e| format!("非法的请求方法 {method}: {e}"))?;
+    // HTTP 协议版本：显式指定后 reqwest 不再自动协商（https 仍走 TLS ALPN，明文 http 选 HTTP/2 时按 h2c 先验知识发送）
+    let http_version = request_version(spec);
     let mut builder = engine
         .client()
         .request(method_parsed, url.clone())
+        .version(http_version)
         .timeout(Duration::from_millis(engine.timeout_ms));
 
     // 6. Body 与默认 Content-Type
@@ -429,11 +459,23 @@ pub async fn execute(engine: &HttpEngine, spec: &RequestSpec, vars: EngineVars<'
 
     let status = resp.status();
     let status_text = status.canonical_reason().unwrap_or("").to_string();
+    let resp_version = resp.version();
     let headers: Vec<KeyValue> = resp
         .headers()
         .iter()
         .map(|(k, v)| KeyValue::new(k.as_str(), v.to_str().unwrap_or("<binary>")))
         .collect();
+
+    // 下载模式：按响应头 / URL 推断文件名并流式写入磁盘，保留原始字节（不截断）
+    let mut saved_path: Option<PathBuf> = None;
+    let mut file: Option<tokio::fs::File> = None;
+    if let Some(dir) = download_dir {
+        tokio::fs::create_dir_all(dir).await.map_err(|e| format!("创建下载目录失败 {}: {e}", dir.display()))?;
+        let name = download_file_name(&headers, url.as_str());
+        let (path, f) = create_unique_file(dir, &name).await?;
+        saved_path = Some(path);
+        file = Some(f);
+    }
 
     let mut buf: Vec<u8> = Vec::new();
     let mut total: u64 = 0;
@@ -442,7 +484,9 @@ pub async fn execute(engine: &HttpEngine, spec: &RequestSpec, vars: EngineVars<'
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("读取响应失败: {e}"))?;
         total += chunk.len() as u64;
-        if buf.len() < MAX_BODY_BYTES {
+        if let Some(f) = file.as_mut() {
+            f.write_all(&chunk).await.map_err(|e| format!("写入下载文件失败: {e}"))?;
+        } else if buf.len() < MAX_BODY_BYTES {
             let remain = MAX_BODY_BYTES - buf.len();
             let take = chunk.len().min(remain);
             buf.extend_from_slice(&chunk[..take]);
@@ -452,6 +496,9 @@ pub async fn execute(engine: &HttpEngine, spec: &RequestSpec, vars: EngineVars<'
         } else {
             truncated = true;
         }
+    }
+    if let Some(f) = file.as_mut() {
+        f.flush().await.map_err(|e| format!("写入下载文件失败: {e}"))?;
     }
     let duration_ms = started.elapsed().as_millis() as u64;
 
@@ -465,10 +512,11 @@ pub async fn execute(engine: &HttpEngine, spec: &RequestSpec, vars: EngineVars<'
         duration_ms,
         size_bytes: total,
         truncated,
+        http_version: version_label(resp_version),
     };
 
-    // 9. 后执行脚本
-    if !spec.post_script.trim().is_empty() {
+    // 9. 后执行脚本（下载模式只落盘响应体，不执行后脚本与断言）
+    if download_dir.is_none() && !spec.post_script.trim().is_empty() {
         let current_vars = map_to_vars(&vars_map);
         let out = script::run_script(
             &spec.post_script,
@@ -492,21 +540,162 @@ pub async fn execute(engine: &HttpEngine, spec: &RequestSpec, vars: EngineVars<'
         );
     }
 
-    // 10. 断言
-    tests.extend(assert::evaluate_assertions(&spec.assertions, &response));
+    // 10. 断言（下载模式跳过）
+    if download_dir.is_none() {
+        tests.extend(assert::evaluate_assertions(&spec.assertions, &response));
+    }
 
-    Ok(ExecuteOutcome {
-        request: executed,
-        response,
-        tests,
-        logs,
-        script_error,
-        env_updates: env_set.into_iter().map(|(k, v)| KeyValue::new(k, v)).collect(),
-        env_removals: env_unset,
-        global_updates: global_set.into_iter().map(|(k, v)| KeyValue::new(k, v)).collect(),
-        global_removals: global_unset,
-        variable_updates: Vec::new(),
-    })
+    Ok((
+        ExecuteOutcome {
+            request: executed,
+            response,
+            tests,
+            logs,
+            script_error,
+            env_updates: env_set.into_iter().map(|(k, v)| KeyValue::new(k, v)).collect(),
+            env_removals: env_unset,
+            global_updates: global_set.into_iter().map(|(k, v)| KeyValue::new(k, v)).collect(),
+            global_removals: global_unset,
+            variable_updates: Vec::new(),
+        },
+        saved_path,
+    ))
+}
+
+fn wants_http2(value: &str) -> bool {
+    matches!(value.trim().to_ascii_lowercase().as_str(), "http2" | "http/2" | "h2" | "2")
+}
+
+fn request_version(spec: &RequestSpec) -> reqwest::Version {
+    if wants_http2(&spec.http_version) { reqwest::Version::HTTP_2 } else { reqwest::Version::HTTP_11 }
+}
+
+fn version_label(version: reqwest::Version) -> String {
+    match version {
+        reqwest::Version::HTTP_09 => "HTTP/0.9",
+        reqwest::Version::HTTP_10 => "HTTP/1.0",
+        reqwest::Version::HTTP_11 => "HTTP/1.1",
+        reqwest::Version::HTTP_2 => "HTTP/2",
+        reqwest::Version::HTTP_3 => "HTTP/3",
+        _ => "HTTP",
+    }
+    .to_string()
+}
+
+fn header_lookup<'a>(headers: &'a [KeyValue], name: &str) -> Option<&'a str> {
+    headers.iter().find(|h| h.key.eq_ignore_ascii_case(name)).map(|h| h.value.as_str())
+}
+
+/// 解析 Content-Disposition 中的 filename*（RFC 5987，优先）与 filename。
+fn content_disposition_filename(value: &str) -> Option<String> {
+    let mut plain: Option<String> = None;
+    for part in value.split(';') {
+        let Some((k, v)) = part.split_once('=') else { continue };
+        let key = k.trim().to_ascii_lowercase();
+        let val = v.trim();
+        if key == "filename*" {
+            let rest = val.split_once("''").map(|(_, r)| r).unwrap_or(val);
+            let rest = rest.trim().trim_matches('"');
+            if let Ok(decoded) = urlencoding::decode(rest) {
+                let s = decoded.trim().to_string();
+                if !s.is_empty() {
+                    return Some(s);
+                }
+            }
+        } else if key == "filename" && plain.is_none() {
+            let s = val.trim().trim_matches('"').trim_matches('\'').trim().to_string();
+            if !s.is_empty() {
+                plain = Some(s);
+            }
+        }
+    }
+    plain
+}
+
+fn extension_for_content_type(ct: &str) -> Option<&'static str> {
+    let mime = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    match mime.as_str() {
+        "application/json" => Some("json"),
+        "text/html" => Some("html"),
+        "text/xml" | "application/xml" => Some("xml"),
+        "text/csv" => Some("csv"),
+        "text/plain" => Some("txt"),
+        "text/css" => Some("css"),
+        "application/javascript" | "text/javascript" => Some("js"),
+        "application/pdf" => Some("pdf"),
+        "application/zip" => Some("zip"),
+        "application/gzip" | "application/x-gzip" => Some("gz"),
+        "application/x-tar" => Some("tar"),
+        "application/x-7z-compressed" => Some("7z"),
+        "application/vnd.rar" => Some("rar"),
+        "image/png" => Some("png"),
+        "image/jpeg" => Some("jpg"),
+        "image/gif" => Some("gif"),
+        "image/webp" => Some("webp"),
+        "image/svg+xml" => Some("svg"),
+        "application/octet-stream" => Some("bin"),
+        "application/vnd.ms-excel" => Some("xls"),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some("xlsx"),
+        "application/msword" => Some("doc"),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => Some("docx"),
+        _ => None,
+    }
+}
+
+/// 过滤文件名中的非法字符与路径分隔符，避免写到下载目录之外。
+fn sanitize_filename(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
+    let cleaned: String = base
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.').trim();
+    trimmed.chars().take(120).collect()
+}
+
+/// 推断下载文件名：Content-Disposition → URL 末段路径 → response；无扩展名时按 Content-Type 补齐。
+fn download_file_name(headers: &[KeyValue], url: &str) -> String {
+    let ct = header_lookup(headers, "content-type");
+    let from_url = Url::parse(url)
+        .ok()
+        .and_then(|u| u.path_segments().and_then(|mut segs| segs.next_back().map(|s| s.to_string())))
+        .filter(|s| !s.is_empty());
+    let raw = header_lookup(headers, "content-disposition")
+        .and_then(content_disposition_filename)
+        .or(from_url)
+        .unwrap_or_else(|| "response".into());
+    let mut name = sanitize_filename(&raw);
+    if name.is_empty() {
+        name = "response".into();
+    }
+    if !name.contains('.') {
+        if let Some(ext) = ct.and_then(extension_for_content_type) {
+            name.push('.');
+            name.push_str(ext);
+        }
+    }
+    name
+}
+
+async fn create_unique_file(dir: &Path, name: &str) -> Result<(PathBuf, tokio::fs::File), String> {
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (name.to_string(), String::new()),
+    };
+    for i in 0..1000 {
+        let candidate = if i == 0 { name.to_string() } else { format!("{stem} ({i}){ext}") };
+        let path = dir.join(&candidate);
+        match tokio::fs::OpenOptions::new().write(true).create_new(true).open(&path).await {
+            Ok(f) => return Ok((path, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("创建下载文件失败 {}: {e}", path.display())),
+        }
+    }
+    Err(format!("无法在下载目录创建文件：{name}"))
 }
 
 fn describe_reqwest_error(e: &reqwest::Error) -> String {
@@ -683,5 +872,84 @@ mod tests {
         let spec = RequestSpec { method: "GET".into(), url: "ftp://example.com".into(), ..Default::default() };
         let err = execute(&engine, &spec, EngineVars { global_vars: &[], env_vars: &[], runtime_vars: &[] }).await.unwrap_err();
         assert!(err.contains("http://"), "错误信息应提示协议要求: {err}");
+    }
+
+    #[test]
+    fn request_spec_defaults_http_version_when_missing() {
+        let spec: RequestSpec = serde_json::from_str(r#"{"method":"GET","url":"https://example.com"}"#).unwrap();
+        assert_eq!(spec.http_version, "http1.1", "旧数据缺少 http_version 时应默认 http1.1");
+        assert_eq!(version_label(reqwest::Version::HTTP_11), "HTTP/1.1");
+        assert!(wants_http2("http2"));
+        assert!(!wants_http2("http1.1"));
+        let selected = RequestSpec { http_version: "http2".into(), ..Default::default() };
+        assert_eq!(selected.http_version, "http2");
+    }
+
+    #[test]
+    fn download_file_name_prefers_content_disposition_and_sanitizes() {
+        let kv = |k: &str, v: &str| KeyValue::new(k, v);
+        assert_eq!(
+            download_file_name(
+                &[kv("content-disposition", "attachment; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf")],
+                "http://example.com/a/b"
+            ),
+            "报告.pdf"
+        );
+        assert_eq!(
+            download_file_name(&[kv("content-disposition", "attachment; filename=\"a b.txt\"")], "http://example.com/c"),
+            "a b.txt"
+        );
+        assert_eq!(download_file_name(&[kv("content-type", "image/png")], "http://example.com/files/pic"), "pic.png");
+        assert_eq!(
+            download_file_name(&[kv("content-disposition", "attachment; filename=\"../evil\\name?.bin\"")], "http://example.com/"),
+            "name_.bin"
+        );
+        assert_eq!(download_file_name(&[kv("content-type", "application/json")], "http://example.com/api/users"), "users.json");
+        assert_eq!(download_file_name(&[], "http://example.com/"), "response");
+    }
+
+    #[tokio::test]
+    async fn download_streams_full_binary_body_without_memory_cap() {
+        let payload: Vec<u8> = (0..(MAX_BODY_BYTES + 12345)).map(|i| (i % 251) as u8).collect();
+        let expected = payload.clone();
+        let total = payload.len();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"report data.bin\"\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&payload);
+                let _ = stream.flush();
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let engine = test_engine();
+        let spec = RequestSpec { method: "GET".into(), url: format!("http://{addr}/files/raw"), ..Default::default() };
+        let vars = || EngineVars { global_vars: &[], env_vars: &[], runtime_vars: &[] };
+        let saved = download(&engine, &spec, vars(), dir.path()).await.unwrap();
+        assert_eq!(saved.file_name, "report data.bin");
+        assert_eq!(saved.status, 200);
+        assert_eq!(saved.size_bytes, total as u64);
+        assert_eq!(saved.http_version, "HTTP/1.1");
+        assert_eq!(std::fs::read(&saved.path).unwrap(), expected, "下载文件应保留完整原始字节");
+        let saved2 = download(&engine, &spec, vars(), dir.path()).await.unwrap();
+        assert_eq!(saved2.file_name, "report data (1).bin", "同名下载应自动编号而不覆盖");
+        assert!(std::path::Path::new(&saved.path).exists());
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn http_version_selection_maps_to_reqwest_version() {
+        assert_eq!(request_version(&RequestSpec::default()), reqwest::Version::HTTP_11);
+        assert_eq!(request_version(&RequestSpec { http_version: "http2".into(), ..Default::default() }), reqwest::Version::HTTP_2);
+        assert_eq!(request_version(&RequestSpec { http_version: "HTTP/2".into(), ..Default::default() }), reqwest::Version::HTTP_2);
+        assert_eq!(request_version(&RequestSpec { http_version: "http1.1".into(), ..Default::default() }), reqwest::Version::HTTP_11);
+        assert_eq!(request_version(&RequestSpec { http_version: "".into(), ..Default::default() }), reqwest::Version::HTTP_11);
     }
 }

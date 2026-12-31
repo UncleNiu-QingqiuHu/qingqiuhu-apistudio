@@ -1,11 +1,111 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
-import { t } from "../i18n";
+import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { t, type MessageKey } from "../i18n";
 import { useAppStore } from "../stores/app";
 import type { RequestTabState } from "../types";
 
 const store = useAppStore();
 const scroller = ref<HTMLElement | null>(null);
+const menuRef = ref<HTMLElement | null>(null);
+
+type TabMenuKey = "clone" | "close" | "closeAll" | "forceCloseAll" | "closeOthers" | "forceCloseOthers" | "saveAll";
+const MENU_ITEMS: { key: TabMenuKey; labelKey: MessageKey }[] = [
+  { key: "clone", labelKey: "tabctx.clone" },
+  { key: "close", labelKey: "tabctx.close" },
+  { key: "closeAll", labelKey: "tabctx.closeAll" },
+  { key: "forceCloseAll", labelKey: "tabctx.forceCloseAll" },
+  { key: "closeOthers", labelKey: "tabctx.closeOthers" },
+  { key: "forceCloseOthers", labelKey: "tabctx.forceCloseOthers" },
+  { key: "saveAll", labelKey: "tabctx.saveAll" },
+];
+const menu = ref<{ x: number; y: number; tabKey: string } | null>(null);
+
+function openMenu(e: MouseEvent, tab: RequestTabState) {
+  e.preventDefault();
+  e.stopPropagation();
+  const w = 208;
+  const h = 276;
+  menu.value = {
+    x: Math.max(8, Math.min(e.clientX, window.innerWidth - w - 8)),
+    y: Math.max(8, Math.min(e.clientY, window.innerHeight - h - 8)),
+    tabKey: tab.key,
+  };
+  void nextTick(() => {
+    const el = menuRef.value;
+    if (!el || !menu.value) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom > window.innerHeight - 8) {
+      menu.value.y = Math.max(8, window.innerHeight - rect.height - 8);
+    }
+    if (rect.right > window.innerWidth - 8) {
+      menu.value.x = Math.max(8, window.innerWidth - rect.width - 8);
+    }
+  });
+}
+
+function closeMenu() {
+  menu.value = null;
+}
+
+async function runAction(key: TabMenuKey) {
+  const current = menu.value;
+  if (!current) return;
+  menu.value = null;
+  const tabKey = current.tabKey;
+  switch (key) {
+    case "clone":
+      store.cloneTab(tabKey);
+      break;
+    case "close":
+      await store.closeTabGuarded(tabKey);
+      break;
+    case "closeAll":
+      await store.closeAllTabs(false);
+      break;
+    case "forceCloseAll":
+      await store.closeAllTabs(true);
+      break;
+    case "closeOthers":
+      await store.closeOtherTabs(tabKey, false);
+      break;
+    case "forceCloseOthers":
+      await store.closeOtherTabs(tabKey, true);
+      break;
+    case "saveAll":
+      await store.saveAllTabs();
+      break;
+  }
+}
+
+function onDocPointerDown(e: PointerEvent) {
+  if (!menu.value) return;
+  const el = menuRef.value;
+  if (el && !el.contains(e.target as Node)) closeMenu();
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === "Escape" && menu.value) {
+    e.stopPropagation();
+    closeMenu();
+  }
+}
+
+function onBlurOrResize() {
+  if (menu.value) closeMenu();
+}
+
+onMounted(() => {
+  document.addEventListener("pointerdown", onDocPointerDown, true);
+  document.addEventListener("keydown", onKeydown, true);
+  window.addEventListener("resize", onBlurOrResize);
+  window.addEventListener("blur", onBlurOrResize);
+});
+onUnmounted(() => {
+  document.removeEventListener("pointerdown", onDocPointerDown, true);
+  document.removeEventListener("keydown", onKeydown, true);
+  window.removeEventListener("resize", onBlurOrResize);
+  window.removeEventListener("blur", onBlurOrResize);
+});
 
 function activate(tab: RequestTabState) {
   if (tab.key === store.activeTabKey) return;
@@ -79,6 +179,7 @@ watch(
         @click="activate(tab)"
         @keydown.enter.prevent="activate(tab)"
         @auxclick="onAuxClick($event, tab)"
+        @contextmenu.prevent="openMenu($event, tab)"
       >
         <span class="method" :class="`m-${tab.spec.method}`">{{ tab.spec.method }}</span>
         <span class="ttab-name ellipsis">{{ tab.name }}</span>
@@ -90,6 +191,28 @@ watch(
     </div>
     <button class="ttab-add" type="button" :title="t('req.tabs.new')" :aria-label="t('req.tabs.new')" @click="openNew">＋</button>
   </div>
+
+  <Teleport to="body">
+    <div
+      v-if="menu"
+      ref="menuRef"
+      class="tab-ctx"
+      role="menu"
+      :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
+      @contextmenu.prevent
+    >
+      <button
+        v-for="item in MENU_ITEMS"
+        :key="item.key"
+        type="button"
+        role="menuitem"
+        class="tab-ctx-item"
+        @click="runAction(item.key)"
+      >
+        {{ t(item.labelKey) }}
+      </button>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -199,5 +322,36 @@ watch(
 .ttab-add:hover {
   background: var(--ttab-hover);
   color: var(--primary);
+}
+.tab-ctx {
+  position: fixed;
+  z-index: 230;
+  min-width: 196px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  box-shadow: 0 10px 30px var(--modal-shadow);
+}
+.tab-ctx-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tab-ctx-item:hover {
+  background: var(--row-hover);
 }
 </style>

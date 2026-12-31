@@ -11,6 +11,7 @@ import type {
   CloseAction,
   AppInfo,
   AppSettings,
+  DownloadSaved,
   Environment,
   ExamplesInfo,
   ExecuteOutcome,
@@ -71,6 +72,12 @@ export const api = {
     env_id: number;
     save_history: boolean;
   }) => invoke<ExecuteOutcome>("send_request", { payload }),
+  downloadResponse: (payload: {
+    api_id: number | null;
+    project_id: number;
+    spec: RequestSpec;
+    env_id: number;
+  }) => invoke<DownloadSaved>("download_response", { payload }),
   listHistory: (limit?: number) => invoke<HistoryItem[]>("list_history", { limit: limit ?? null }),
   clearHistory: () => invoke<void>("clear_history"),
 

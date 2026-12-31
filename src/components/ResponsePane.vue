@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, toRaw } from "vue";
+import { isTauri } from "@tauri-apps/api/core";
+import { api } from "../api";
 import { t } from "../i18n";
-import { useAppStore } from "../stores/app";
+import { errText, useAppStore } from "../stores/app";
 import type { HttpResponsePayload, RequestTabState } from "../types";
-import { copyText, formatBytes, formatJsonText, isJsonText, statusClass, tokenizeJsonLine } from "../utils";
+import { copyText, formatBytes, formatJsonText, isJsonText, statusClass, tokenizeJsonLine, type JsonToken } from "../utils";
 
 const props = defineProps<{ tab: RequestTabState }>();
 const store = useAppStore();
+const downloading = ref(false);
 
 interface CookieRow {
   name: string;
@@ -14,17 +17,42 @@ interface CookieRow {
   attrs: string;
 }
 
+interface PrettyCache {
+  prettyBody: string;
+  prettyLines: string[];
+  isJson: boolean;
+  prettyTokens: JsonToken[][];
+}
+
+// 美化与分词结果按响应对象缓存：切换标签或页面后回到同一响应时不再重复格式化与切分（大响应下开销明显）
+const prettyCache = new WeakMap<HttpResponsePayload, PrettyCache>();
+
 const resp = computed<HttpResponsePayload | null>(() => props.tab.outcome?.response ?? null);
 const tests = computed(() => props.tab.outcome?.tests ?? []);
 const testStat = computed(() => store.countTests(tests.value));
 const logs = computed(() => props.tab.outcome?.logs ?? []);
-const prettyBody = computed(() => (resp.value ? formatJsonText(resp.value.body, resp.value.content_kind) : ""));
-const prettyLines = computed(() => prettyBody.value.split("\n"));
-// 行号美化只对中等长度响应启用，超大响应回退到单个 pre 节点避免生成大量 DOM
-const showLineNumbers = computed(() => props.tab.respView === "pretty" && prettyLines.value.length <= 3000);
-// 仅合法 JSON 且 content_kind 为 json 时着色，其余文本按纯文本渲染
-const isJsonResp = computed(() => !!resp.value && isJsonText(resp.value.body, resp.value.content_kind));
-const prettyTokens = computed(() => (isJsonResp.value ? prettyLines.value.map(tokenizeJsonLine) : []));
+const prettyInfo = computed<PrettyCache | null>(() => {
+  const r = resp.value;
+  // 仅「美化」视图需要格式化与着色，「原始」视图直接输出原文，避免无谓开销
+  if (!r || props.tab.respView !== "pretty") return null;
+  const raw = toRaw(r);
+  let hit = prettyCache.get(raw);
+  if (!hit) {
+    const prettyBody = formatJsonText(raw.body, raw.content_kind);
+    const prettyLines = prettyBody.split("\n");
+    const isJson = isJsonText(raw.body, raw.content_kind);
+    // 行号美化只对中等长度响应启用，超大响应回退到单个 pre 节点避免生成大量 DOM
+    const withTokens = isJson && prettyLines.length <= 3000;
+    hit = { prettyBody, prettyLines, isJson, prettyTokens: withTokens ? prettyLines.map(tokenizeJsonLine) : [] };
+    prettyCache.set(raw, hit);
+  }
+  return hit;
+});
+const prettyBody = computed(() => prettyInfo.value?.prettyBody ?? "");
+const prettyLines = computed(() => prettyInfo.value?.prettyLines ?? []);
+const showLineNumbers = computed(() => prettyInfo.value !== null && prettyLines.value.length > 0 && prettyLines.value.length <= 3000);
+const isJsonResp = computed(() => prettyInfo.value?.isJson ?? false);
+const prettyTokens = computed(() => prettyInfo.value?.prettyTokens ?? []);
 const reqPreview = computed(() => props.tab.outcome?.request.body_preview ?? "");
 const reqPreviewIsJson = computed(() => isJsonText(reqPreview.value));
 const reqPreviewLines = computed(() => reqPreview.value.split("\n"));
@@ -56,6 +84,69 @@ async function copyBody() {
   store.notify(ok ? t("common.copiedClipboard") : t("common.copyFailed"), ok ? "ok" : "err");
 }
 
+function headerValue(name: string): string {
+  const hit = resp.value?.headers.find((h) => h.key.toLowerCase() === name);
+  return hit?.value ?? "";
+}
+
+/** 浏览器 / mock 环境下生成下载文件名：Content-Disposition → URL 末段 → response.bin。 */
+function guessFileName(): string {
+  const cd = headerValue("content-disposition");
+  const star = /filename\*\s*=\s*[^']*''([^;]+)/i.exec(cd);
+  if (star?.[1]) {
+    const raw = star[1].trim().replace(/^["']|["']$/g, "");
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(cd);
+  if (plain?.[1]) return plain[1].trim();
+  try {
+    const u = new URL(props.tab.outcome?.request.url ?? "");
+    const last = u.pathname.split("/").filter(Boolean).pop();
+    if (last) return decodeURIComponent(last);
+  } catch {
+    /* 非法 URL 回退默认文件名 */
+  }
+  return "response.bin";
+}
+
+async function downloadResponse() {
+  const r = resp.value;
+  if (!r || downloading.value) return;
+  downloading.value = true;
+  try {
+    if (!isTauri()) {
+      // 非桌面环境（浏览器预览 / mock）用当前响应体直接触发浏览器下载
+      const blob = new Blob([r.body], { type: headerValue("content-type") || "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = guessFileName();
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      store.notify(t("resp.downloadedMock", { name: a.download }), "ok");
+      return;
+    }
+    // 桌面端由 Rust 按当前请求重新执行并流式落盘，二进制文件不经过文本解码、不限大小
+    const saved = await api.downloadResponse({
+      api_id: props.tab.api_id,
+      project_id: props.tab.project_id || store.activeProjectId,
+      spec: props.tab.spec,
+      env_id: store.activeEnvId,
+    });
+    store.notify(t("resp.downloaded", { path: saved.path }), "ok");
+  } catch (e) {
+    store.notify(t("resp.downloadFailed", { err: errText(e) }), "err");
+  } finally {
+    downloading.value = false;
+  }
+}
+
 async function copyTextValue(text: string) {
   const ok = await copyText(text);
   store.notify(ok ? t("common.copiedClipboard") : t("common.copyFailed"), ok ? "ok" : "err");
@@ -84,7 +175,22 @@ async function copyTextValue(text: string) {
       </div>
       <span class="spacer"></span>
       <div v-if="resp" class="resp-meta">
+        <button
+          type="button"
+          class="resp-dl"
+          :disabled="downloading"
+          :title="downloading ? t('resp.downloading') : t('resp.downloadTitle')"
+          :aria-label="t('resp.downloadTitle')"
+          @click="downloadResponse"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11" />
+            <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
+            <path d="M5 19h14" />
+          </svg>
+        </button>
         <span class="pill" :class="statusClass(resp.status)">{{ resp.status }} {{ resp.status_text }}</span>
+        <span v-if="resp.http_version" class="resp-meta-txt" :title="t('resp.httpVersionTitle')">{{ resp.http_version }}</span>
         <span class="resp-meta-txt" :title="t('resp.duration', { ms: resp.duration_ms })">{{ resp.duration_ms }} ms</span>
         <span class="resp-meta-dot" aria-hidden="true">·</span>
         <span class="resp-meta-txt" :title="t('resp.size', { size: formatBytes(resp.size_bytes) })">{{ formatBytes(resp.size_bytes) }}</span>
@@ -285,6 +391,32 @@ async function copyTextValue(text: string) {
   align-items: center;
   gap: 8px;
   white-space: nowrap;
+}
+.resp-dl {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ok);
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.resp-dl:hover:not(:disabled) {
+  background: var(--ok-soft);
+  border-color: var(--ok);
+}
+.resp-dl:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+.resp-dl svg {
+  display: block;
 }
 .resp-meta-txt {
   font-family: var(--mono);
