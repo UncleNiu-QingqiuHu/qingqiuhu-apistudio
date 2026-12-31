@@ -488,6 +488,38 @@ function generateFakeCode(spec: RequestSpec, language: string): string {
       return `import requests\n\nresp = requests.${method.toLowerCase()}(${JSON.stringify(url)}, headers=${JSON.stringify(Object.fromEntries(headers.map((h) => [h.key, h.value])))})${body ? `\n# body: ${body.slice(0, 80)}` : ""}\nprint(resp.status_code, resp.text)`;
     case "rust":
       return `let client = reqwest::Client::new();\nlet resp = client.${method.toLowerCase()}(${JSON.stringify(url)})${body ? `.body(r#"${body}"#)` : ""}\n    .send()\n    .await?;`;
+    case "go":
+      return `req, _ := http.NewRequest("${method}", ${JSON.stringify(url)}, nil)\n// headers: ${headers.length}`;
+    case "http": {
+      let host = "api.example.com";
+      let path = "/";
+      try {
+        const u = new URL(url);
+        host = u.host;
+        path = `${u.pathname}${u.search}`;
+      } catch {
+        /* 非法 URL 按默认主机展示 */
+      }
+      return [`${method} ${path} HTTP/1.1`, `Host: ${host}`, ...headers.map((h) => `${h.key}: ${h.value}`), ...(body ? [`Content-Length: ${body.length}`, "", body] : [])].join("\n");
+    }
+    case "java_http":
+      return `import java.net.URI;\nimport java.net.http.HttpClient;\nimport java.net.http.HttpRequest;\nimport java.net.http.HttpResponse;\n\npublic class Main {\n    public static void main(String[] args) throws Exception {\n        HttpClient client = HttpClient.newHttpClient();\n        HttpRequest request = HttpRequest.newBuilder()\n                .uri(URI.create(${JSON.stringify(url)}))\n${headers.map((h) => `                .header(${JSON.stringify(h.key)}, ${JSON.stringify(h.value)})\n`).join("")}                .method(${JSON.stringify(method)}, HttpRequest.BodyPublishers.${body ? `ofString(${JSON.stringify(body)})` : "noBody()"})\n                .build();\n        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());\n        System.out.println(response.statusCode());\n        System.out.println(response.body());\n    }\n}`;
+    case "java_okhttp":
+      return `import okhttp3.*;\n\npublic class Main {\n    public static void main(String[] args) throws Exception {\n        OkHttpClient client = new OkHttpClient();\n        Request request = new Request.Builder()\n                .url(${JSON.stringify(url)})\n${headers.map((h) => `                .header(${JSON.stringify(h.key)}, ${JSON.stringify(h.value)})\n`).join("")}                .${body ? `method(${JSON.stringify(method)}, RequestBody.create(${JSON.stringify(body)}, null))` : method === "GET" ? "get()" : `method(${JSON.stringify(method)}, RequestBody.create(new byte[0], null))`}\n                .build();\n        try (Response response = client.newCall(request).execute()) {\n            System.out.println(response.code());\n            System.out.println(response.body() != null ? response.body().string() : "");\n        }\n    }\n}`;
+    case "kotlin":
+      return `val client = OkHttpClient()\nval request = Request.Builder()\n    .url(${JSON.stringify(url)})\n${headers.map((h) => `    .header(${JSON.stringify(h.key)}, ${JSON.stringify(h.value)})\n`).join("")}${body ? `    .method(${JSON.stringify(method)}, ${JSON.stringify(body)}.toRequestBody("application/json".toMediaType()))\n` : method === "GET" ? "    .get()\n" : `    .method(${JSON.stringify(method)}, ByteArray(0).toRequestBody(null))\n`}    .build()\nclient.newCall(request).execute().use { response ->\n    println(response.code)\n    println(response.body?.string())\n}`;
+    case "csharp":
+      return `using var client = new HttpClient();\nvar request = new HttpRequestMessage(HttpMethod.Parse(${JSON.stringify(method)}), ${JSON.stringify(url)});\n${body ? `request.Content = new StringContent(${JSON.stringify(body)}, Encoding.UTF8);\n` : ""}${headers.map((h) => `request.Headers.TryAddWithoutValidation(${JSON.stringify(h.key)}, ${JSON.stringify(h.value)});\n`).join("")}var response = await client.SendAsync(request);\nConsole.WriteLine((int)response.StatusCode);\nConsole.WriteLine(await response.Content.ReadAsStringAsync());`;
+    case "php":
+      return `<?php\n$ch = curl_init();\ncurl_setopt_array($ch, [\n    CURLOPT_URL => ${JSON.stringify(url)},\n    CURLOPT_CUSTOMREQUEST => '${method}',\n${headers.length ? `    CURLOPT_HTTPHEADER => [\n${headers.map((h) => `        '${h.key}: ${h.value}',\n`).join("")}    ],\n` : ""}${body ? `    CURLOPT_POSTFIELDS => '${body}',\n` : ""}    CURLOPT_RETURNTRANSFER => true,\n]);\necho curl_exec($ch);\ncurl_close($ch);`;
+    case "ruby":
+      return `require "net/http"\nrequire "uri"\n\nuri = URI(${JSON.stringify(url)})\nrequest = Net::HTTP::${method === "POST" ? "Post" : method === "PUT" ? "Put" : method === "DELETE" ? "Delete" : method === "PATCH" ? "Patch" : "Get"}.new(uri)\n${headers.map((h) => `request[${JSON.stringify(h.key)}] = ${JSON.stringify(h.value)}\n`).join("")}${body ? `request.body = ${JSON.stringify(body)}\n` : ""}response = Net::HTTP.start(uri.hostname, uri.port, use_ssl: uri.scheme == "https") { |http| http.request(request) }\nputs response.code\nputs response.body`;
+    case "swift":
+      return `var request = URLRequest(url: URL(string: ${JSON.stringify(url)})!)\nrequest.httpMethod = ${JSON.stringify(method)}\n${headers.map((h) => `request.setValue(${JSON.stringify(h.value)}, forHTTPHeaderField: ${JSON.stringify(h.key)})\n`).join("")}${body ? `request.httpBody = ${JSON.stringify(body)}.data(using: .utf8)\n` : ""}let task = URLSession.shared.dataTask(with: request) { data, response, error in\n    if let data = data, let text = String(data: data, encoding: .utf8) { print(text) }\n}\ntask.resume()`;
+    case "dart":
+      return `import 'package:http/http.dart' as http;\n\nFuture<void> main() async {\n  final response = await http.${method.toLowerCase()}(\n    Uri.parse(${JSON.stringify(url)}),\n${headers.length ? `    headers: {\n${headers.map((h) => `      ${JSON.stringify(h.key)}: ${JSON.stringify(h.value)},\n`).join("")}    },\n` : ""}${body ? `    body: ${JSON.stringify(body)},\n` : ""}  );\n  print(response.statusCode);\n  print(response.body);\n}`;
+    case "win_shell":
+      return `$headers = @{\n${headers.map((h) => `    '${h.key}' = '${h.value}'\n`).join("")}}\n$response = Invoke-RestMethod -Method '${method}' -Uri '${url}' -Headers $headers${body ? ` -Body '${body}'` : ""}\n$response | ConvertTo-Json -Depth 10`;
     default:
       return `req, _ := http.NewRequest("${method}", ${JSON.stringify(url)}, nil)\n// headers: ${headers.length}`;
   }

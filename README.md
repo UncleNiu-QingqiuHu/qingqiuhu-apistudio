@@ -80,7 +80,7 @@
 - **接口文档**：按项目生成 Markdown、OpenAPI 3.0 JSON 与自包含静态 HTML 三种格式，并支持实时预览；Markdown 含目录、接口分组、参数表、请求体、认证、断言与脚本，OpenAPI 含 `paths` / `parameters` / `requestBody` / `securitySchemes` / `responses` 与 `x-assertions` 等扩展，HTML 为单文件内联样式可直接分发；支持复制全文与导出到数据目录下的 `exports/`，认证头等敏感值自动脱敏而模板变量原样保留。
 - **团队协作（本地文件级）**：不依赖服务端的分享包导出与导入合并，分享包携带导出人、时间、应用版本与 FNV-1a 校验和，覆盖项目、目录、接口、Mock 规则、测试用例 / 用例集、流程以及被引用的环境；导入前先预览新增 / 冲突 / 相同项并校验校验和，冲突策略可选跳过保留本地、覆盖本地或两者都保留（分享包项加「(导入)」后缀），合并自动重映射接口、环境与用例引用并写入一条合并记录；变更记录自动追踪本机对上述对象的增删改与合并，操作人取系统用户名并可用 `APISTUDIO_ACTOR` 指定。
 - **导入导出**：导入自动识别 apistudio、Postman v2.1、OpenAPI 3 与 Swagger 2（含 `$ref`、`allOf` 与示例 Body 生成）并新建项目、给出警告汇总；导出支持自有 `apistudio` JSON 与 Postman Collection v2.1。
-- **cURL 与代码生成**：可把 `curl` 命令解析为请求，也可把当前请求生成 curl / fetch / axios / Python requests / Rust reqwest / Go 代码，并按当前环境变量替换占位符。
+- **cURL 与代码生成**：可把 `curl` 命令解析为请求，也可把当前请求以右侧抽屉形式生成 16 种语言与格式的示例代码（cURL、HTTP、PowerShell、JavaScript fetch / axios、Python requests、Java HttpClient / OkHttp、Kotlin OkHttp、C# HttpClient、PHP cURL、Ruby Net::HTTP、Go net/http、Rust reqwest、Swift URLSession、Dart http），语言按生态分组、记住上次选择并按当前环境变量替换占位符。
 
 ### 桌面体验
 

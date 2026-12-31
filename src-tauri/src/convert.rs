@@ -303,17 +303,303 @@ fn code_go(f: &FlatRequest) -> String {
     out
 }
 
-/// 生成指定语言的请求代码。language: curl | fetch | axios | python | rust | go
+fn php_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
+fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// HTTP 原始报文：请求行 + Host + 请求头 + Content-Length + 空行 + 请求体。
+fn code_http(f: &FlatRequest) -> String {
+    let (host, path) = match url::Url::parse(&f.url) {
+        Ok(u) => {
+            let host = match (u.host_str(), u.port()) {
+                (Some(h), Some(p)) => format!("{h}:{p}"),
+                (Some(h), None) => h.to_string(),
+                _ => String::new(),
+            };
+            let mut path = u.path().to_string();
+            if path.is_empty() {
+                path.push('/');
+            }
+            if let Some(q) = u.query() {
+                path.push('?');
+                path.push_str(q);
+            }
+            (host, path)
+        }
+        Err(_) => (String::new(), f.url.clone()),
+    };
+    let mut out = format!("{} {} HTTP/1.1\n", f.method, path);
+    if !host.is_empty() {
+        out.push_str(&format!("Host: {host}\n"));
+    }
+    for (k, v) in &f.headers {
+        out.push_str(&format!("{k}: {v}\n"));
+    }
+    if let Some(b) = &f.body {
+        out.push_str(&format!("Content-Length: {}\n", b.len()));
+    }
+    out.push('\n');
+    if let Some(b) = &f.body {
+        out.push_str(b);
+    }
+    out
+}
+
+fn code_java_http(f: &FlatRequest) -> String {
+    let mut out = String::from(
+        "import java.net.URI;\nimport java.net.http.HttpClient;\nimport java.net.http.HttpRequest;\nimport java.net.http.HttpResponse;\n\npublic class Main {\n    public static void main(String[] args) throws Exception {\n        HttpClient client = HttpClient.newHttpClient();\n        HttpRequest request = HttpRequest.newBuilder()\n",
+    );
+    out.push_str(&format!("                .uri(URI.create({}))\n", rust_quote(&f.url)));
+    for (k, v) in &f.headers {
+        // Java HttpClient 禁止手动设置 Content-Length 与 Host
+        if k.eq_ignore_ascii_case("content-length") || k.eq_ignore_ascii_case("host") {
+            continue;
+        }
+        out.push_str(&format!("                .header({}, {})\n", rust_quote(k), rust_quote(v)));
+    }
+    match &f.body {
+        Some(b) => out.push_str(&format!(
+            "                .method({}, HttpRequest.BodyPublishers.ofString({}))\n",
+            rust_quote(&f.method),
+            rust_quote(b)
+        )),
+        None => out.push_str(&format!(
+            "                .method({}, HttpRequest.BodyPublishers.noBody())\n",
+            rust_quote(&f.method)
+        )),
+    }
+    out.push_str("                .build();\n        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());\n        System.out.println(response.statusCode());\n        System.out.println(response.body());\n    }\n}");
+    out
+}
+
+fn code_java_okhttp(f: &FlatRequest) -> String {
+    let mut out = String::from(
+        "import okhttp3.MediaType;\nimport okhttp3.OkHttpClient;\nimport okhttp3.Request;\nimport okhttp3.RequestBody;\nimport okhttp3.Response;\n\npublic class Main {\n    public static void main(String[] args) throws Exception {\n        OkHttpClient client = new OkHttpClient();\n        Request request = new Request.Builder()\n",
+    );
+    out.push_str(&format!("                .url({})\n", rust_quote(&f.url)));
+    for (k, v) in &f.headers {
+        out.push_str(&format!("                .header({}, {})\n", rust_quote(k), rust_quote(v)));
+    }
+    match &f.body {
+        Some(b) => out.push_str(&format!(
+            "                .method({}, RequestBody.create({}, MediaType.parse(\"application/octet-stream\")))\n",
+            rust_quote(&f.method),
+            rust_quote(b)
+        )),
+        None if f.method.eq_ignore_ascii_case("GET") => out.push_str("                .get()\n"),
+        None => out.push_str(&format!(
+            "                .method({}, RequestBody.create(new byte[0], null))\n",
+            rust_quote(&f.method)
+        )),
+    }
+    out.push_str("                .build();\n        try (Response response = client.newCall(request).execute()) {\n            System.out.println(response.code());\n            System.out.println(response.body() != null ? response.body().string() : \"\");\n        }\n    }\n}");
+    out
+}
+
+fn code_kotlin(f: &FlatRequest) -> String {
+    let mut out = String::from(
+        "import okhttp3.MediaType.Companion.toMediaType\nimport okhttp3.OkHttpClient\nimport okhttp3.Request\nimport okhttp3.RequestBody.Companion.toRequestBody\n\nfun main() {\n    val client = OkHttpClient()\n    val request = Request.Builder()\n",
+    );
+    out.push_str(&format!("        .url({})\n", rust_quote(&f.url)));
+    for (k, v) in &f.headers {
+        out.push_str(&format!("        .header({}, {})\n", rust_quote(k), rust_quote(v)));
+    }
+    match &f.body {
+        Some(b) => out.push_str(&format!(
+            "        .method({}, {}.toRequestBody(\"application/octet-stream\".toMediaType()))\n",
+            rust_quote(&f.method),
+            rust_quote(b)
+        )),
+        None if f.method.eq_ignore_ascii_case("GET") => out.push_str("        .get()\n"),
+        None => out.push_str(&format!(
+            "        .method({}, ByteArray(0).toRequestBody(null))\n",
+            rust_quote(&f.method)
+        )),
+    }
+    out.push_str("        .build()\n    client.newCall(request).execute().use { response ->\n        println(response.code)\n        println(response.body?.string())\n    }\n}");
+    out
+}
+
+fn code_csharp(f: &FlatRequest) -> String {
+    let mut out = String::from(
+        "using System;\nusing System.Net.Http;\nusing System.Text;\nusing System.Threading.Tasks;\n\nclass Program\n{\n    static async Task Main()\n    {\n        using var client = new HttpClient();\n",
+    );
+    out.push_str(&format!(
+        "        var request = new HttpRequestMessage(HttpMethod.Parse({}), {});\n",
+        rust_quote(&f.method),
+        rust_quote(&f.url)
+    ));
+    if let Some(b) = &f.body {
+        out.push_str(&format!(
+            "        request.Content = new StringContent({}, Encoding.UTF8);\n",
+            rust_quote(b)
+        ));
+    }
+    for (k, v) in &f.headers {
+        if k.eq_ignore_ascii_case("content-type") && f.body.is_some() {
+            out.push_str(&format!(
+                "        request.Content?.Headers.TryAddWithoutValidation({}, {});\n",
+                rust_quote(k),
+                rust_quote(v)
+            ));
+        } else {
+            out.push_str(&format!(
+                "        request.Headers.TryAddWithoutValidation({}, {});\n",
+                rust_quote(k),
+                rust_quote(v)
+            ));
+        }
+    }
+    out.push_str("        var response = await client.SendAsync(request);\n        Console.WriteLine((int)response.StatusCode);\n        Console.WriteLine(await response.Content.ReadAsStringAsync());\n    }\n}");
+    out
+}
+
+fn code_php(f: &FlatRequest) -> String {
+    let mut out = String::from("<?php\n$ch = curl_init();\ncurl_setopt_array($ch, [\n");
+    out.push_str(&format!("    CURLOPT_URL => {},\n", php_quote(&f.url)));
+    out.push_str(&format!("    CURLOPT_CUSTOMREQUEST => {},\n", php_quote(&f.method)));
+    if !f.headers.is_empty() {
+        out.push_str("    CURLOPT_HTTPHEADER => [\n");
+        for (k, v) in &f.headers {
+            out.push_str(&format!("        {},\n", php_quote(&format!("{k}: {v}"))));
+        }
+        out.push_str("    ],\n");
+    }
+    if let Some(b) = &f.body {
+        out.push_str(&format!("    CURLOPT_POSTFIELDS => {},\n", php_quote(b)));
+    }
+    out.push_str("    CURLOPT_RETURNTRANSFER => true,\n]);\n$response = curl_exec($ch);\nif ($response === false) {\n    echo curl_error($ch);\n} else {\n    echo $response;\n}\ncurl_close($ch);");
+    out
+}
+
+fn code_ruby(f: &FlatRequest) -> String {
+    let klass = match f.method.to_uppercase().as_str() {
+        "POST" => "Post",
+        "PUT" => "Put",
+        "DELETE" => "Delete",
+        "PATCH" => "Patch",
+        "HEAD" => "Head",
+        "OPTIONS" => "Options",
+        _ => "Get",
+    };
+    let mut out = String::from("require \"net/http\"\nrequire \"uri\"\n\n");
+    out.push_str(&format!("uri = URI({})\n", rust_quote(&f.url)));
+    out.push_str(&format!("request = Net::HTTP::{klass}.new(uri)\n"));
+    for (k, v) in &f.headers {
+        out.push_str(&format!("request[{}] = {}\n", rust_quote(k), rust_quote(v)));
+    }
+    if let Some(b) = &f.body {
+        out.push_str(&format!("request.body = {}\n", rust_quote(b)));
+    }
+    out.push_str("response = Net::HTTP.start(uri.hostname, uri.port, use_ssl: uri.scheme == \"https\") { |http| http.request(request) }\nputs response.code\nputs response.body");
+    out
+}
+
+fn code_swift(f: &FlatRequest) -> String {
+    let mut out = String::from("import Foundation\n\n");
+    out.push_str(&format!("var request = URLRequest(url: URL(string: {})!)\n", rust_quote(&f.url)));
+    out.push_str(&format!("request.httpMethod = {}\n", rust_quote(&f.method)));
+    for (k, v) in &f.headers {
+        out.push_str(&format!("request.setValue({}, forHTTPHeaderField: {})\n", rust_quote(v), rust_quote(k)));
+    }
+    if let Some(b) = &f.body {
+        out.push_str(&format!("request.httpBody = {}.data(using: .utf8)\n", rust_quote(b)));
+    }
+    out.push_str("\nlet semaphore = DispatchSemaphore(value: 0)\nURLSession.shared.dataTask(with: request) { data, response, error in\n    if let error = error {\n        print(error)\n    } else if let data = data, let text = String(data: data, encoding: .utf8) {\n        if let http = response as? HTTPURLResponse {\n            print(http.statusCode)\n        }\n        print(text)\n    }\n    semaphore.signal()\n}.resume()\nsemaphore.wait()");
+    out
+}
+
+fn code_dart(f: &FlatRequest) -> String {
+    let mut out = String::from("import 'package:http/http.dart' as http;\n\nFuture<void> main() async {\n");
+    let simple = matches!(f.method.to_uppercase().as_str(), "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD");
+    if simple {
+        let func = f.method.to_lowercase();
+        if f.headers.is_empty() && f.body.is_none() {
+            out.push_str(&format!("  final response = await http.{func}(Uri.parse({}));\n", rust_quote(&f.url)));
+        } else {
+            out.push_str(&format!("  final response = await http.{func}(\n    Uri.parse({}),\n", rust_quote(&f.url)));
+            if !f.headers.is_empty() {
+                out.push_str("    headers: {\n");
+                for (k, v) in &f.headers {
+                    out.push_str(&format!("      {}: {},\n", rust_quote(k), rust_quote(v)));
+                }
+                out.push_str("    },\n");
+            }
+            if let Some(b) = &f.body {
+                out.push_str(&format!("    body: {},\n", rust_quote(b)));
+            }
+            out.push_str("  );\n");
+        }
+        out.push_str("  print(response.statusCode);\n  print(response.body);\n}");
+    } else {
+        out.push_str("  final request = http.Request(");
+        out.push_str(&format!("{}, Uri.parse({}));\n", rust_quote(&f.method), rust_quote(&f.url)));
+        for (k, v) in &f.headers {
+            out.push_str(&format!("  request.headers[{}] = {};\n", rust_quote(k), rust_quote(v)));
+        }
+        if let Some(b) = &f.body {
+            out.push_str(&format!("  request.body = {};\n", rust_quote(b)));
+        }
+        out.push_str("  final response = await http.Response.fromStream(await request.send());\n  print(response.statusCode);\n  print(response.body);\n}");
+    }
+    out
+}
+
+fn code_terminal(f: &FlatRequest) -> String {
+    let mut out = String::from("$ErrorActionPreference = 'Stop'\n");
+    if !f.headers.is_empty() {
+        out.push_str("$headers = @{\n");
+        for (k, v) in &f.headers {
+            out.push_str(&format!("    {} = {}\n", ps_quote(k), ps_quote(v)));
+        }
+        out.push_str("}\n");
+    }
+    if let Some(b) = &f.body {
+        // 请求体单独赋给变量，避免长文本与命令参数挤在一行
+        out.push_str(&format!("$body = {}\n", ps_quote(b)));
+    }
+    let body_arg = if f.body.is_some() { " -Body $body" } else { "" };
+    let headers_arg = if f.headers.is_empty() { "" } else { " -Headers $headers" };
+    out.push_str(&format!(
+        "$response = Invoke-RestMethod -Method {} -Uri {}{}{}\n",
+        ps_quote(&f.method),
+        ps_quote(&f.url),
+        headers_arg,
+        body_arg
+    ));
+    out.push_str("$response | ConvertTo-Json -Depth 10");
+    out
+}
+
+/// 生成指定语言的请求代码。language: curl | http | fetch | axios | python | java_http | java_okhttp | kotlin | csharp | php | ruby | go | rust | swift | dart | ps
 pub fn generate_code(spec: &RequestSpec, vars: &[KeyValue], language: &str) -> Result<String, String> {
     let flat = flatten(spec, vars);
     let code = match language {
         "curl" => code_curl(&flat),
+        "http" => code_http(&flat),
         "fetch" => code_fetch(&flat),
         "axios" => code_axios(&flat),
         "python" => code_python(&flat),
-        "rust" => code_rust(&flat),
+        "java_http" => code_java_http(&flat),
+        "java_okhttp" => code_java_okhttp(&flat),
+        "kotlin" => code_kotlin(&flat),
+        "csharp" => code_csharp(&flat),
+        "php" => code_php(&flat),
+        "ruby" => code_ruby(&flat),
         "go" => code_go(&flat),
-        other => return Err(format!("不支持的代码语言: {other}（可选 curl/fetch/axios/python/rust/go）")),
+        "rust" => code_rust(&flat),
+        "swift" => code_swift(&flat),
+        "dart" => code_dart(&flat),
+        "win_shell" => code_terminal(&flat),
+        other => {
+            return Err(format!(
+                "不支持的代码语言: {other}（可选 curl/http/fetch/axios/python/java_http/java_okhttp/kotlin/csharp/php/ruby/go/rust/swift/dart/win_shell）"
+            ));
+        }
     };
     Ok(code)
 }
@@ -1432,4 +1718,33 @@ mod tests {
         assert_eq!(v["item"][0]["name"], "ping");
         assert_eq!(v["item"][0]["request"]["method"], "GET");
     }
+    #[test]
+    fn generate_code_supports_all_languages() {
+        let spec = RequestSpec {
+            method: "POST".into(),
+            url: "https://api.example.com/v1/users?debug=1".into(),
+            headers: vec![KeyValue::new("X-Token", "abc"), KeyValue::new("Content-Type", "application/json")],
+            body_type: "json".into(),
+            body: r#"{"name":"牛叔"}"#.into(),
+            ..Default::default()
+        };
+        let vars: Vec<KeyValue> = Vec::new();
+        for lang in [
+            "curl", "http", "fetch", "axios", "python", "java_http", "java_okhttp", "kotlin", "csharp", "php", "ruby", "go",
+            "rust", "swift", "dart", "win_shell",
+        ] {
+            let code = generate_code(&spec, &vars, lang).unwrap_or_else(|e| panic!("{lang} 生成失败: {e}"));
+            assert!(code.to_uppercase().contains("POST"), "{lang} 缺少方法");
+            if lang == "http" {
+                assert!(code.contains("POST /v1/users?debug=1 HTTP/1.1"), "http 缺少请求行");
+                assert!(code.contains("Host: api.example.com"), "http 缺少 Host");
+            } else {
+                assert!(code.contains("https://api.example.com/v1/users?debug=1"), "{lang} 缺少 URL");
+            }
+            assert!(code.contains("X-Token"), "{lang} 缺少请求头");
+            assert!(code.contains("牛叔"), "{lang} 缺少请求体");
+        }
+        assert!(generate_code(&spec, &vars, "unknown").is_err());
+    }
+
 }

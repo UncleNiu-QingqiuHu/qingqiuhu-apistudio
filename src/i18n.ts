@@ -80,6 +80,7 @@ const zh = {
   "app.newRequest": "新建请求",
   "side.noProject": "未选择项目",
   "side.newApiTitle": "新建接口",
+  "side.newApiBtn": "新建接口",
   "side.newFolderTitle": "新建目录",
   "side.btnApi": "接口",
   "side.btnFolder": "目录",
@@ -296,6 +297,7 @@ const zh = {
   "codegen.regenerate": "重新生成",
   "codegen.copy": "复制代码",
   "codegen.copied": "代码已复制",
+  "codegen.lines": "{n} 行",
 
   // ---------- 导入 ----------
   "import.title": "导入集合（导入会新建一个项目，不影响现有数据）",
@@ -1099,6 +1101,7 @@ const en: Record<MessageKey, string> = {
   "app.newRequest": "New request",
   "side.noProject": "No project selected",
   "side.newApiTitle": "New request",
+  "side.newApiBtn": "New request",
   "side.newFolderTitle": "New folder",
   "side.btnApi": "API",
   "side.btnFolder": "Folder",
@@ -1315,6 +1318,7 @@ const en: Record<MessageKey, string> = {
   "codegen.regenerate": "Regenerate",
   "codegen.copy": "Copy code",
   "codegen.copied": "Code copied",
+  "codegen.lines": "{n} lines",
 
   // ---------- Import ----------
   "import.title": "Import collection (creates a new project; existing data is untouched)",

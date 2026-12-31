@@ -888,6 +888,12 @@ function quickStart() {
           <span>{{ t("side.noProjects") }}</span>
           <button class="btn sm primary" @click="newProject">{{ t("top.newProject") }}</button>
         </div>
+        <button v-if="store.activeProject" type="button" class="side-new-api" @click="newRootApi">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          <span>{{ t("side.newApiBtn") }}</span>
+        </button>
       </div>
       <div class="side-foot">
         <span class="muted small">{{ t("side.foot", { apis: store.apis.length, folders: store.folders.length }) }}</span>
@@ -1839,6 +1845,35 @@ function quickStart() {
   padding: 8px 6px;
   min-height: 0;
   min-width: 0;
+}
+/* 接口树末尾的虚线「新建接口」按钮：跟随树内容排布，随内容增长自动下移并在滚动区内滚动 */
+.side-new-api {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 38px;
+  margin: 12px 0 6px;
+  padding: 0 10px;
+  border: 1px dashed #ff8a00;
+  border-radius: 8px;
+  background: transparent;
+  color: #ff8a00;
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+.side-new-api:hover {
+  border-color: #ea7a00;
+  color: #ea7a00;
+  background: rgba(255, 138, 0, 0.1);
+}
+.side-new-api:focus-visible {
+  outline: none;
+  border-color: #ff8a00;
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 .side-foot {
   height: 36px;
