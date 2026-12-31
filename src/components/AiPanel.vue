@@ -2,9 +2,16 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api } from "../api";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
-import type { AgentMessage, AgentToolTrace } from "../types";
+import type { AgentConfig, AgentMessage, AgentToolTrace } from "../types";
+
+type Effort = "low" | "medium" | "high" | "max";
+const EFFORTS: Effort[] = ["low", "medium", "high", "max"];
+const COMPOSER_H_KEY = "apistudio.composerHeight";
+const COMPOSER_H_DEFAULT = 112;
+const COMPOSER_H_MIN = 72;
+const COMPOSER_H_MAX = 420;
 
 interface ChatTurn {
   id: number;
@@ -34,12 +41,138 @@ const sending = ref(false);
 const liveText = ref("");
 const liveEvents = ref<LiveEvent[]>([]);
 const scroller = ref<HTMLDivElement | null>(null);
+const modelOpen = ref(false);
+const effortOpen = ref(false);
+const modelRef = ref<HTMLElement | null>(null);
+const effortRef = ref<HTMLElement | null>(null);
+const refreshingModels = ref(false);
+const composerHeight = ref(readComposerHeight());
 let turnSeq = 0;
 let unlisten: UnlistenFn | null = null;
 
 const EXAMPLES = computed(() => [t("agent.ex.1"), t("agent.ex.2"), t("agent.ex.3"), t("agent.ex.4"), t("agent.ex.5")]);
+const currentModel = computed(() => store.settings.agent.model?.trim() || t("agent.notConfigured"));
+const currentEffort = computed<Effort>(() => {
+  const v = store.settings.agent.reasoning_effort;
+  return EFFORTS.includes(v as Effort) ? (v as Effort) : "medium";
+});
+// 只列用户刷新得到的真实模型，不做预置
+const models = computed(() => store.agentModels);
+
+function readComposerHeight(): number {
+  try {
+    const raw = Number(localStorage.getItem(COMPOSER_H_KEY));
+    if (Number.isFinite(raw) && raw >= COMPOSER_H_MIN && raw <= COMPOSER_H_MAX) return Math.round(raw);
+  } catch {
+    /* 本地存储不可用时使用默认高度 */
+  }
+  return COMPOSER_H_DEFAULT;
+}
+
+function persistComposerHeight() {
+  try {
+    localStorage.setItem(COMPOSER_H_KEY, String(composerHeight.value));
+  } catch {
+    /* 忽略写入失败 */
+  }
+}
+
+// 拖动输入框顶部横条调整高度：向上拖变高、向下拖变矮，范围 72–420px
+function onComposerResize(e: PointerEvent) {
+  const startY = e.clientY;
+  const startH = composerHeight.value;
+  const onMove = (ev: PointerEvent) => {
+    composerHeight.value = Math.max(COMPOSER_H_MIN, Math.min(COMPOSER_H_MAX, Math.round(startH + (startY - ev.clientY))));
+  };
+  const onUp = () => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    persistComposerHeight();
+  };
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+}
+
+function resetComposerHeight() {
+  composerHeight.value = COMPOSER_H_DEFAULT;
+  persistComposerHeight();
+}
+
+function effortLabel(value: Effort): string {
+  return t(`agent.effort.${value}` as MessageKey);
+}
+
+function toggleModelMenu() {
+  effortOpen.value = false;
+  modelOpen.value = !modelOpen.value;
+  // 首次打开且本地还没有该端点的模型缓存时，自动拉取一次真实模型列表
+  if (modelOpen.value && !models.value.length && !refreshingModels.value && store.settings.agent.api_key) {
+    void refreshModels();
+  }
+}
+
+async function refreshModels() {
+  if (refreshingModels.value) return;
+  refreshingModels.value = true;
+  try {
+    const cfg = store.settings.agent;
+    const list = await api.listAgentModels({ ...cfg });
+    store.setAgentModels(cfg.base_url, list);
+    store.notify(t("agent.modelsFetched", { n: list.length }), "ok");
+    if (list.length && !list.includes(cfg.model)) await saveAgent({ model: list[0] });
+  } catch (e) {
+    store.notify(errText(e), "err");
+  } finally {
+    refreshingModels.value = false;
+  }
+}
+
+function toggleEffortMenu() {
+  modelOpen.value = false;
+  effortOpen.value = !effortOpen.value;
+}
+
+async function saveAgent(patch: Partial<AgentConfig>) {
+  try {
+    await store.saveSettings({ ...store.settings, agent: { ...store.settings.agent, ...patch } });
+  } catch (e) {
+    store.notify(errText(e), "err");
+  }
+}
+
+async function pickModel(model: string) {
+  modelOpen.value = false;
+  if (model === store.settings.agent.model) return;
+  await saveAgent({ model });
+}
+
+async function pickEffort(value: Effort) {
+  effortOpen.value = false;
+  if (value === currentEffort.value) return;
+  await saveAgent({ reasoning_effort: value });
+}
+
+function openSettingsFromMenu() {
+  modelOpen.value = false;
+  gotoSettings();
+}
+
+function onDocPointerDown(e: PointerEvent) {
+  const node = e.target as Node | null;
+  if (!node) return;
+  if (modelOpen.value && modelRef.value && !modelRef.value.contains(node)) modelOpen.value = false;
+  if (effortOpen.value && effortRef.value && !effortRef.value.contains(node)) effortOpen.value = false;
+}
+
+function onDocKeydown(e: KeyboardEvent) {
+  if (e.key !== "Escape") return;
+  modelOpen.value = false;
+  effortOpen.value = false;
+}
 
 onMounted(async () => {
+  document.addEventListener("pointerdown", onDocPointerDown, true);
+  document.addEventListener("keydown", onDocKeydown);
   try {
     unlisten = await listen<LiveEvent>("agent:event", (e) => {
       const ev = e.payload;
@@ -56,6 +189,8 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  document.removeEventListener("pointerdown", onDocPointerDown, true);
+  document.removeEventListener("keydown", onDocKeydown);
   unlisten?.();
 });
 
@@ -159,10 +294,6 @@ function gotoSettings() {
         </button>
       </div>
 
-      <div class="ai-meta muted small ellipsis" :title="`${store.settings.agent.model || t('agent.notConfigured')} · ${store.settings.agent.base_url || t('agent.notConfigured')}`">
-        {{ t("agent.meta", { model: store.settings.agent.model || t("agent.notConfigured"), url: store.settings.agent.base_url || t("agent.notConfigured") }) }}
-      </div>
-
       <div v-if="!store.settings.agent.api_key" class="banner">
         <span>{{ t("agent.banner") }}</span>
         <button class="btn xs primary" type="button" @click="gotoSettings">{{ t("agent.goSettings") }}</button>
@@ -219,19 +350,112 @@ function gotoSettings() {
       </section>
 
       <section class="composer">
-        <textarea
-          v-model="input"
-          class="composer-input"
-          rows="3"
-          :placeholder="t('agent.placeholder')"
-          :disabled="sending"
-          @keydown="onKeydown"
-        ></textarea>
-        <div class="composer-foot">
-          <span class="muted small composer-note">{{ t("agent.composerNote") }}</span>
-          <button class="btn primary sm" type="button" :disabled="sending || !input.trim()" @click="send()">
-            {{ sending ? t("agent.generating") : t("agent.send") }}
-          </button>
+        <div class="composer-box">
+          <div
+            class="composer-resize"
+            role="separator"
+            aria-orientation="horizontal"
+            :title="t('agent.resizeTip')"
+            :aria-label="t('agent.resizeTip')"
+            @pointerdown.prevent="onComposerResize"
+            @dblclick="resetComposerHeight"
+          ></div>
+          <textarea
+            v-model="input"
+            class="composer-input"
+            :style="{ height: `${composerHeight}px` }"
+            :placeholder="t('agent.placeholder')"
+            :disabled="sending"
+            @keydown="onKeydown"
+          ></textarea>
+          <div class="composer-bar">
+            <div ref="modelRef" class="chip-dd">
+              <button
+                type="button"
+                class="chip"
+                :class="{ open: modelOpen }"
+                :title="t('agent.modelTip')"
+                :aria-expanded="modelOpen"
+                aria-haspopup="menu"
+                @click="toggleModelMenu"
+              >
+                <span class="chip-label ellipsis">{{ currentModel }}</span>
+                <span class="caret" aria-hidden="true">▾</span>
+              </button>
+              <div v-if="modelOpen" class="chip-menu" role="menu">
+                <div class="chip-menu-title">{{ t("agent.modelMenuTitle") }}</div>
+                <template v-if="models.length">
+                  <button
+                    v-for="m in models"
+                    :key="m"
+                    type="button"
+                    role="menuitem"
+                    class="chip-opt"
+                    :class="{ active: m === store.settings.agent.model }"
+                    @click="pickModel(m)"
+                  >
+                    <span class="ellipsis">{{ m }}</span>
+                    <span v-if="m === store.settings.agent.model" class="tick" aria-hidden="true">✓</span>
+                  </button>
+                </template>
+                <div v-else class="chip-empty">
+                  {{ store.settings.agent.api_key ? t("agent.modelsEmptyHint") : t("agent.modelsNeedKey") }}
+                </div>
+                <div class="chip-sep"></div>
+                <button type="button" role="menuitem" class="chip-opt" :disabled="refreshingModels" @click="refreshModels()">
+                  {{ refreshingModels ? t("agent.refreshingModels") : t("agent.refreshModels") }}
+                </button>
+                <button type="button" role="menuitem" class="chip-opt" @click="openSettingsFromMenu">
+                  {{ t("agent.customModel") }}
+                </button>
+              </div>
+            </div>
+            <div ref="effortRef" class="chip-dd">
+              <button
+                type="button"
+                class="chip"
+                :class="{ open: effortOpen }"
+                :title="t('agent.effortTip')"
+                :aria-expanded="effortOpen"
+                aria-haspopup="menu"
+                @click="toggleEffortMenu"
+              >
+                <span>{{ t("agent.effortPrefix") }} · {{ effortLabel(currentEffort) }}</span>
+                <span class="caret" aria-hidden="true">▾</span>
+              </button>
+              <div v-if="effortOpen" class="chip-menu" role="menu">
+                <button
+                  v-for="e in EFFORTS"
+                  :key="e"
+                  type="button"
+                  role="menuitem"
+                  class="chip-opt"
+                  :class="{ active: e === currentEffort }"
+                  @click="pickEffort(e)"
+                >
+                  <span>{{ effortLabel(e) }}</span>
+                  <span v-if="e === currentEffort" class="tick" aria-hidden="true">✓</span>
+                </button>
+              </div>
+            </div>
+            <span class="spacer"></span>
+            <button
+              type="button"
+              class="send-circle"
+              :class="{ sending }"
+              :disabled="sending || !input.trim()"
+              :title="sending ? t('agent.generating') : t('agent.send')"
+              :aria-label="sending ? t('agent.generating') : t('agent.send')"
+              @click="send()"
+            >
+              <span v-if="sending" class="spinner"></span>
+              <svg v-else class="send-plane" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                <path
+                  d="M3.478 2.404a.75.75 0 0 0-.926.941l2.432 7.905H13.5a.75.75 0 0 1 0 1.5H4.984l-2.432 7.905a.75.75 0 0 0 .926.94 60.519 60.519 0 0 0 18.445-8.986.75.75 0 0 0 0-1.218A60.517 60.517 0 0 0 3.478 2.404Z"
+                />
+              </svg>
+            </button>
+          </div>
         </div>
       </section>
     </template>
@@ -332,11 +556,6 @@ function gotoSettings() {
 .icon-btn:hover {
   background: var(--ghost-hover);
   color: var(--text);
-}
-.ai-meta {
-  flex: none;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--sidebar-border);
 }
 .banner {
   display: flex;
@@ -546,38 +765,212 @@ function gotoSettings() {
   border-top: 1px solid var(--sidebar-border);
   background: var(--panel);
   padding: 10px 12px 12px;
+}
+.composer-box {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-.composer-input {
-  width: 100%;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  outline: none;
-  resize: none;
-  padding: 8px 10px;
-  font-size: 13.5px;
-  line-height: 1.6;
-  font-family: inherit;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
   background: var(--input-bg);
-  color: var(--text);
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
-.composer-input:focus {
+.composer-box:focus-within {
   border-color: var(--primary);
   box-shadow: 0 0 0 2px var(--focus-ring);
 }
-.composer-foot {
+.composer-resize {
+  flex: none;
+  height: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.composer-resize::before {
+  content: "";
+  width: 36px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--border-strong);
+  transition: background 0.12s, width 0.12s;
+}
+.composer-resize:hover::before {
+  width: 48px;
+  background: var(--primary);
+}
+.composer-input {
+  width: 100%;
+  min-height: 72px;
+  max-height: 420px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  padding: 2px 12px 4px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  font-family: inherit;
+}
+.composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 8px 8px 9px;
+}
+.chip-dd {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  max-width: 100%;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+.chip:hover,
+.chip.open {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+.chip-label {
+  min-width: 0;
+  max-width: 132px;
+}
+.caret {
+  flex: none;
+  font-size: 10px;
+  color: var(--muted);
+}
+.chip:hover .caret,
+.chip.open .caret {
+  color: inherit;
+}
+.chip-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 70;
+  min-width: 172px;
+  max-width: 264px;
+  max-height: 280px;
+  overflow: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--modal-shadow);
+}
+.chip-empty {
+  padding: 6px 9px;
+  max-width: 220px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+  white-space: normal;
+}
+.chip-opt:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.chip-menu-title {
+  padding: 5px 9px 3px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.chip-opt {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  padding: 6px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
 }
-.composer-note {
+.chip-opt > .ellipsis {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.chip-opt:hover {
+  background: var(--row-hover);
+}
+.chip-opt.active {
+  color: var(--primary);
+  font-weight: 600;
+}
+.tick {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--primary);
+}
+.chip-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--border);
+}
+.send-circle {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, filter 0.12s;
+}
+.send-circle:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.send-circle:disabled {
+  background: var(--seg-bg);
+  color: var(--muted);
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+.send-circle.sending:disabled {
+  background: var(--primary);
+  color: #fff;
+  border-color: transparent;
+}
+.send-plane {
+  display: block;
+  /* 纸飞机图标原朝右，逆时针旋转 90° 让尖端朝上 */
+  transform: rotate(-90deg);
+}
+.send-circle .spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
 }
 </style>

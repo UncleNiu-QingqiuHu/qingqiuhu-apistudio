@@ -124,6 +124,7 @@ pub fn run() {
             commands::generate_code,
             commands::parse_curl,
             commands::agent_chat,
+            commands::list_agent_models,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { api } from "../api";
 import { locale, setLocale, t } from "../i18n";
-import { errText, useAppStore } from "../stores/app";
+import { errText, normalizeAgentBase, useAppStore } from "../stores/app";
 import { setTheme, theme } from "../theme";
 import type { AgentConfig, AppSettings, CloseAction } from "../types";
 import { copyText, deepClone } from "../utils";
@@ -43,14 +43,48 @@ watch(
   },
 );
 
+const CONTEXT_OPTIONS = [300000, 600000, 900000];
+const fetchingModels = ref(false);
+// 模型候选只来自用户刷新得到的真实模型列表，且按当前草稿里的 Base URL 匹配缓存
+const modelOptions = computed(() => {
+  const base = normalizeAgentBase(draft.value.agent.base_url || "");
+  return base && base === store.agentModelCache.base ? store.agentModelCache.models : [];
+});
+const currentContext = computed(() => {
+  const v = draft.value.agent.context_tokens;
+  return CONTEXT_OPTIONS.includes(v) ? v : 600000;
+});
+
+function pickContext(value: number) {
+  draft.value.agent.context_tokens = value;
+}
+
+async function refreshModels() {
+  if (fetchingModels.value) return;
+  if (!draft.value.agent.base_url.trim()) {
+    store.notify(t("settings.needBaseUrl"), "warn");
+    return;
+  }
+  fetchingModels.value = true;
+  try {
+    const list = await api.listAgentModels(deepClone(draft.value.agent));
+    store.setAgentModels(draft.value.agent.base_url, list);
+    if (!draft.value.agent.model.trim() && list.length) draft.value.agent.model = list[0];
+    store.notify(t("settings.modelsFetched", { n: list.length }), "ok");
+  } catch (e) {
+    store.notify(errText(e), "err");
+  } finally {
+    fetchingModels.value = false;
+  }
+}
+
 const mcpMain = computed(() => JSON.stringify(store.appInfo?.mcp_example ?? {}, null, 2));
 const mcpStandalone = computed(() => JSON.stringify(store.appInfo?.mcp_example_standalone ?? {}, null, 2));
 
 function onAgentInput(field: keyof AgentConfig, e: Event) {
   const el = e.target as HTMLInputElement;
   const n = draft.value.agent;
-  if (field === "temperature") n.temperature = Number(el.value) || 0;
-  else if (field === "max_steps") n.max_steps = Math.max(1, Math.min(32, Math.round(Number(el.value) || 8)));
+  if (field === "max_steps") n.max_steps = Math.max(1, Math.min(32, Math.round(Number(el.value) || 8)));
   else if (field === "base_url") n.base_url = el.value;
   else if (field === "api_key") n.api_key = el.value;
   else n.model = el.value;
@@ -211,14 +245,39 @@ async function copy(text: string, label: string) {
                 <label>{{ t("settings.apiKey") }}</label>
                 <input :value="draft.agent.api_key" class="input" type="password" placeholder="sk-..." autocomplete="off" @input="onAgentInput('api_key', $event)" />
               </div>
-              <div class="form-grid three">
-                <div class="field">
+              <div class="field">
+                <div class="model-label">
                   <label>{{ t("settings.model") }}</label>
-                  <input :value="draft.agent.model" class="input" placeholder="gpt-4o-mini" @input="onAgentInput('model', $event)" />
+                  <button class="btn xs" type="button" :disabled="fetchingModels" @click="refreshModels">
+                    {{ fetchingModels ? t("settings.refreshing") : t("settings.refreshModels") }}
+                  </button>
                 </div>
+                <input
+                  :value="draft.agent.model"
+                  class="input"
+                  list="agentModelOptions"
+                  placeholder="gpt-4o-mini"
+                  @input="onAgentInput('model', $event)"
+                />
+                <datalist id="agentModelOptions">
+                  <option v-for="m in modelOptions" :key="m" :value="m"></option>
+                </datalist>
+                <p class="field-hint">{{ t("settings.modelHint") }}</p>
+              </div>
+              <div class="form-grid">
                 <div class="field">
-                  <label>{{ t("settings.temperature") }}</label>
-                  <input :value="draft.agent.temperature" class="input" type="number" min="0" max="2" step="0.1" @input="onAgentInput('temperature', $event)" />
+                  <label>{{ t("settings.contextWindow") }}</label>
+                  <div class="seg-picker">
+                    <button
+                      v-for="n in CONTEXT_OPTIONS"
+                      :key="n"
+                      type="button"
+                      :class="{ on: currentContext === n }"
+                      @click="pickContext(n)"
+                    >
+                      {{ n / 1000 }}K
+                    </button>
+                  </div>
                 </div>
                 <div class="field">
                   <label>{{ t("settings.maxSteps") }}</label>
@@ -384,6 +443,22 @@ async function copy(text: string, label: string) {
   background: var(--primary-soft);
   color: var(--primary);
   font-weight: 600;
+}
+.model-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.model-label > label {
+  flex: 1;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.field-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
 }
 .hint code {
   font-family: var(--mono);

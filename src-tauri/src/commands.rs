@@ -665,3 +665,8 @@ pub async fn agent_chat(app: AppHandle, state: State<'_, AppState>, messages: Ve
     };
     agent::chat(&core, &messages, Some(&emit)).await
 }
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_agent_models(cfg: AgentConfig) -> Result<Vec<String>, String> {
+    agent::list_models(&cfg).await
+}

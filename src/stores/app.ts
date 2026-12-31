@@ -25,6 +25,30 @@ import type {
 let tabSeq = 0;
 let toastId = 0;
 
+const AGENT_MODELS_KEY = "apistudio.agentModels";
+
+export function normalizeAgentBase(url: string): string {
+  return url.trim().replace(/\/+$/, "");
+}
+
+interface AgentModelCache {
+  base: string;
+  models: string[];
+}
+
+// 模型列表按 Base URL 缓存：用户在某端点刷新过模型后，对话框的模型下拉只列这些真实模型
+function loadAgentModelCache(): AgentModelCache {
+  try {
+    const raw = JSON.parse(localStorage.getItem(AGENT_MODELS_KEY) || "null") as Partial<AgentModelCache> | null;
+    if (raw && typeof raw.base === "string" && Array.isArray(raw.models)) {
+      return { base: normalizeAgentBase(raw.base), models: raw.models.filter((m): m is string => typeof m === "string" && !!m.trim()) };
+    }
+  } catch {
+    /* 本地缓存损坏时按空列表处理 */
+  }
+  return { base: "", models: [] };
+}
+
 export function emptyAuth() {
   return {
     auth_type: "none",
@@ -92,8 +116,9 @@ function defaultSettings(): AppSettings {
       base_url: "https://api.openai.com/v1",
       api_key: "",
       model: "gpt-4o-mini",
-      temperature: 0.2,
       max_steps: 8,
+      reasoning_effort: "medium",
+      context_tokens: 600000,
     },
     mock_port: 3658,
   };
@@ -128,6 +153,7 @@ export const useAppStore = defineStore("app", () => {
   const activeEnvId = ref(0);
   const globalVars = ref<KV[]>([]);
   const settings = ref<AppSettings>(defaultSettings());
+  const agentModelCache = ref<AgentModelCache>(loadAgentModelCache());
   const appInfo = ref<AppInfo | null>(null);
   const history = ref<HistoryItem[]>([]);
   const tabs = ref<RequestTabState[]>([]);
@@ -159,6 +185,11 @@ export const useAppStore = defineStore("app", () => {
   const activeProject = computed<Project | null>(
     () => projects.value.find((p) => p.id === activeProjectId.value) ?? null,
   );
+  // 仅当缓存的模型列表与当前配置的 Base URL 一致时才生效，避免换端点后展示旧端点的模型
+  const agentModels = computed<string[]>(() => {
+    const base = normalizeAgentBase(settings.value.agent.base_url || "");
+    return base && base === agentModelCache.value.base ? agentModelCache.value.models : [];
+  });
   const mergedVars = computed<KV[]>(() => {
     const map = new Map<string, string>();
     const push = (list: KV[] | undefined) => {
@@ -202,6 +233,15 @@ export const useAppStore = defineStore("app", () => {
     const r = dialog.value.resolver;
     dialog.value = { ...dialog.value, open: false, resolver: null };
     r?.(v);
+  }
+
+  function setAgentModels(baseUrl: string, models: string[]) {
+    agentModelCache.value = { base: normalizeAgentBase(baseUrl), models: models.filter((m) => !!m.trim()) };
+    try {
+      localStorage.setItem(AGENT_MODELS_KEY, JSON.stringify(agentModelCache.value));
+    } catch {
+      /* 本地缓存写入失败只影响下次启动时的回显，不影响当前会话 */
+    }
   }
 
   async function saveSettings(next: AppSettings) {
@@ -737,6 +777,8 @@ export const useAppStore = defineStore("app", () => {
     activeTab,
     activeProject,
     mergedVars,
+    agentModels,
+    agentModelCache,
     // actions
     notify,
     askConfirm,
@@ -746,6 +788,7 @@ export const useAppStore = defineStore("app", () => {
     refreshEnvironments,
     refreshAfterRun,
     saveSettings,
+    setAgentModels,
     selectProject,
     selectEnv,
     setActiveEnv,

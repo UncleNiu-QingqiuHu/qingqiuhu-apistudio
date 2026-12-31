@@ -68,8 +68,9 @@ function defaultSettings(): AppSettings {
       base_url: "https://api.openai.com/v1",
       api_key: "",
       model: "gpt-4o-mini",
-      temperature: 0.2,
       max_steps: 8,
+      reasoning_effort: "medium",
+      context_tokens: 600000,
     },
     mock_port: 3658,
   };
@@ -682,6 +683,13 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       if (!cfg.base_url.trim()) throw "Base URL 不能为空";
       if (cfg.base_url.includes("invalid")) throw "连接失败：无法解析域名（mock）";
       return `连接成功（mock）：${cfg.base_url}，模型 ${cfg.model}`;
+    }
+    case "list_agent_models": {
+      const cfg = args.cfg as AppSettings["agent"];
+      if (!cfg.base_url.trim()) throw "请先填写 Base URL";
+      if (!cfg.api_key.trim() && !/localhost|127\.0\.0\.1/.test(cfg.base_url)) throw "请先填写 API Key";
+      if (cfg.base_url.includes("invalid")) throw "获取模型列表失败：无法解析域名（mock）";
+      return ["deepseek-chat", "deepseek-reasoner", "glm-4.6", "kimi-k2", "qwen3-max"];
     }
 
     // ---- 项目 / 目录 / 接口

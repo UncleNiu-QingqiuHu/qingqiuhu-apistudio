@@ -762,8 +762,11 @@ pub struct AgentConfig {
     pub base_url: String,
     pub api_key: String,
     pub model: String,
-    pub temperature: f64,
     pub max_steps: i64,
+    /// 思考强度：low | medium | high | max（默认 medium）
+    pub reasoning_effort: String,
+    /// 上下文窗口（token）：300000 | 600000 | 900000（默认 600000）
+    pub context_tokens: i64,
 }
 
 impl Default for AgentConfig {
@@ -772,8 +775,9 @@ impl Default for AgentConfig {
             base_url: "https://api.openai.com/v1".into(),
             api_key: String::new(),
             model: "gpt-4o-mini".into(),
-            temperature: 0.2,
             max_steps: 8,
+            reasoning_effort: "medium".into(),
+            context_tokens: 600_000,
         }
     }
 }

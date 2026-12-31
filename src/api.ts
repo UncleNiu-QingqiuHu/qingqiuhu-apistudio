@@ -131,6 +131,7 @@ export const api = {
 
   // API Agent
   agentChat: (messages: AgentMessage[]) => invoke<AgentReply>("agent_chat", { messages }),
+  listAgentModels: (cfg: AgentConfig) => invoke<string[]>("list_agent_models", { cfg }),
 
   // 关于 / 许可
   aboutInfo: () => invoke<AboutInfo>("about_info"),

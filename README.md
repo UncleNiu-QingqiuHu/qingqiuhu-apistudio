@@ -111,7 +111,7 @@ Rust 侧检查与单元测试：`cd src-tauri && cargo check && cargo test`。�
 
 ### 启用 AI Agent
 
-在「设置 → AI Agent 模型」中填入兼容 OpenAI Chat Completions 协议的 Base URL、API Key 与模型名（OpenAI、DeepSeek、通义千问兼容模式、Ollama、vLLM 等均可），点击「测试连接」确认可用后，展开右侧 AI Agent 面板即可在对话中创建与修改接口、发送请求、运行测试与流程；如果只想让外部 AI 客户端调用，按 [MCP 服务](#mcp-服务) 配置 stdio 入口即可。
+在「设置 → AI Agent 模型」中填入兼容 OpenAI Chat Completions 协议的 Base URL、API Key 与模型名（OpenAI、DeepSeek、通义千问兼容模式、Ollama、vLLM 等均可），点击「测试连接」确认可用后，展开右侧 AI Agent 面板即可在对话中创建与修改接口、发送请求、运行测试与流程，对话框底部的模型下拉只列在设置里点击「刷新模型」后从服务商获取的真实模型（服务商 `/models` 接口），思考强度（低 / 中 / 高 / 极致，默认中）可直接切换并保存到设置，设置页还可选择 300K / 600K / 900K 的上下文窗口（默认 600K），发送为圆形纸飞机按钮，输入框顶部可拖拽拉伸高度；如果只想让外部 AI 客户端调用，按 [MCP 服务](#mcp-服务) 配置 stdio 入口即可。
 
 ### 首次启动与内置示例
 

@@ -290,8 +290,11 @@ export interface AgentConfig {
   base_url: string;
   api_key: string;
   model: string;
-  temperature: number;
   max_steps: number;
+  /** 思考强度：low | medium | high | max，默认 medium */
+  reasoning_effort: string;
+  /** 上下文窗口（token）：300000 | 600000 | 900000，默认 600000 */
+  context_tokens: number;
 }
 
 export interface AppSettings {

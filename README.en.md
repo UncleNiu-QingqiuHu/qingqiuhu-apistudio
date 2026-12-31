@@ -111,7 +111,7 @@ For Rust checks and unit tests run `cd src-tauri && cargo check && cargo test`. 
 
 ### Enable the AI Agent
 
-Fill in a Base URL, API key and model name compatible with the OpenAI Chat Completions protocol under Settings → AI Agent model (OpenAI, DeepSeek, Qwen compatible mode, Ollama, vLLM, etc.), click Test connection to confirm it works, then expand the AI Agent panel on the right to create and edit requests, send calls, run tests and flows from the conversation; to let external AI clients drive it instead, configure the stdio entry as described in [MCP server](#mcp-server).
+Fill in a Base URL, API key and model name compatible with the OpenAI Chat Completions protocol under Settings → AI Agent model (OpenAI, DeepSeek, Qwen compatible mode, Ollama, vLLM, etc.), click Test connection to confirm it works, then expand the AI Agent panel on the right to create and edit requests, send calls, run tests and flows from the conversation, with the composer's model dropdown listing only real models fetched from the provider's /models endpoint after clicking Refresh models in Settings, the thinking-effort (low / medium / high / max, default medium) dropdown saving to settings, a 300K / 600K / 900K context window selector (default 600K), a circular paper-plane send button and a drag handle on top of the composer to resize it; to let external AI clients drive it instead, configure the stdio entry as described in [MCP server](#mcp-server).
 
 ### First launch & built-in examples
 

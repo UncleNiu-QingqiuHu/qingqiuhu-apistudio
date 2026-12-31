@@ -55,6 +55,103 @@ fn emit(emit: Option<&(dyn Fn(Value) + Send + Sync)>, event: Value) {
     }
 }
 
+/// 归一化思考强度取值：非法或缺失一律回落为 medium。
+fn normalize_effort(value: &str) -> &'static str {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "low" => "low",
+        "high" => "high",
+        "max" | "xhigh" | "extreme" => "max",
+        _ => "medium",
+    }
+}
+
+/// 映射为 Chat Completions 请求体的 reasoning_effort 值；medium 不附带该参数以兼容不支持它的模型。
+fn effort_param(value: &str) -> Option<&'static str> {
+    match normalize_effort(value) {
+        "low" => Some("low"),
+        "high" => Some("high"),
+        "max" => Some("xhigh"),
+        _ => None,
+    }
+}
+
+/// 上下文窗口只接受 300K / 600K / 900K，其它值回落为默认 600K。
+fn normalize_context_tokens(value: i64) -> usize {
+    match value {
+        300_000 | 600_000 | 900_000 => value as usize,
+        _ => 600_000,
+    }
+}
+
+/// 粗略估算文本 token 数：CJK 字符按 1 token，其余字符按 4 字符约 1 token。
+fn estimate_tokens(text: &str) -> usize {
+    let mut cjk = 0usize;
+    let mut other = 0usize;
+    for ch in text.chars() {
+        let code = ch as u32;
+        if matches!(code, 0x3000..=0x303F | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF) {
+            cjk += 1;
+        } else {
+            other += 1;
+        }
+    }
+    cjk + other.div_ceil(4)
+}
+
+fn message_tokens(msg: &Value) -> usize {
+    let content = msg["content"].as_str().unwrap_or("");
+    // 工具调用的参数与元信息一并计入
+    estimate_tokens(content) + estimate_tokens(&msg["tool_calls"].to_string()) + 8
+}
+
+/// 在保留首条 system 提示的前提下，从最新消息往前累加直到上下文预算用尽，丢弃较早的历史。
+fn trim_to_budget(messages: &[Value], budget_tokens: usize) -> Vec<Value> {
+    let Some((first, rest)) = messages.split_first() else {
+        return Vec::new();
+    };
+    let sys_tokens = message_tokens(first);
+    let mut remain = budget_tokens.saturating_sub(sys_tokens);
+    let mut kept_rev: Vec<Value> = Vec::new();
+    for msg in rest.iter().rev() {
+        let cost = message_tokens(msg);
+        if cost > remain {
+            // 最后一条消息就超出预算时按字符截断内容后保留，保证当前问题仍被发送
+            if kept_rev.is_empty() && remain > 0 {
+                let mut trimmed = msg.clone();
+                let content = msg["content"].as_str().unwrap_or("");
+                let keep_chars = remain.saturating_mul(2).max(200);
+                let cut: String = content.chars().take(keep_chars).collect();
+                trimmed["content"] = json!(cut);
+                kept_rev.push(trimmed);
+            }
+            break;
+        }
+        remain -= cost;
+        kept_rev.push(msg.clone());
+    }
+    kept_rev.reverse();
+    let mut out = Vec::with_capacity(kept_rev.len() + 1);
+    out.push(first.clone());
+    out.extend(kept_rev);
+    out
+}
+
+/// 解析 OpenAI 兼容 /models 响应中的模型 id 列表（去重并排序）。
+fn parse_model_ids(data: &Value) -> Vec<String> {
+    let mut ids: Vec<String> = data["data"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| m["id"].as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 /// 运行一轮 Agent 对话：把历史消息交给模型，循环执行工具调用，直到模型给出最终回复。
 pub async fn chat(
     core: &Arc<Core>,
@@ -101,17 +198,21 @@ pub async fn chat(
     }
 
     let max_steps = cfg.max_steps.clamp(1, 24) as usize;
+    let context_tokens = normalize_context_tokens(cfg.context_tokens);
     let mut traces: Vec<AgentToolTrace> = Vec::new();
 
     for _ in 0..max_steps {
-        let body = json!({
+        let budget_messages = trim_to_budget(&messages, context_tokens);
+        let mut body = json!({
             "model": cfg.model,
-            "messages": messages,
+            "messages": budget_messages,
             "tools": tool_defs,
             "tool_choice": "auto",
-            "temperature": cfg.temperature,
             "stream": false
         });
+        if let Some(effort) = effort_param(&cfg.reasoning_effort) {
+            body["reasoning_effort"] = json!(effort);
+        }
         let mut req = client.post(&endpoint).header("Content-Type", "application/json").json(&body);
         if !cfg.api_key.trim().is_empty() {
             req = req.bearer_auth(cfg.api_key.trim());
@@ -197,5 +298,133 @@ pub async fn test_connection(cfg: &AgentConfig) -> Result<String, String> {
         Ok(format!("连接成功，模型: {model}"))
     } else {
         Err(format!("模型接口返回 {}: {}", status.as_u16(), truncate_chars(&text, 300)))
+    }
+}
+
+/// 拉取模型服务商的可用模型列表：调用 OpenAI 兼容的 GET {base}/models。
+pub async fn list_models(cfg: &AgentConfig) -> Result<Vec<String>, String> {
+    let base_raw = cfg.base_url.trim().trim_end_matches('/');
+    let base = base_raw.strip_suffix("/chat/completions").unwrap_or(base_raw).trim_end_matches('/');
+    if base.is_empty() {
+        return Err("请先填写 Base URL".into());
+    }
+    let local = base.contains("localhost") || base.contains("127.0.0.1");
+    if cfg.api_key.trim().is_empty() && !local {
+        return Err("请先填写 API Key".into());
+    }
+    let endpoint = if base.ends_with("/models") { base.to_string() } else { format!("{base}/models") };
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("初始化模型客户端失败: {e}"))?;
+    let mut req = client.get(&endpoint).header("Accept", "application/json");
+    if !cfg.api_key.trim().is_empty() {
+        req = req.bearer_auth(cfg.api_key.trim());
+    }
+    let resp = req.send().await.map_err(|e| format!("获取模型列表失败: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| format!("读取模型列表响应失败: {e}"))?;
+    if !status.is_success() {
+        return Err(format!("模型接口返回 {}: {}", status.as_u16(), truncate_chars(&text, 300)));
+    }
+    let data: Value = serde_json::from_str(&text).map_err(|e| format!("模型列表响应不是合法 JSON: {e}"))?;
+    let models = parse_model_ids(&data);
+    if models.is_empty() {
+        return Err("模型接口未返回任何可用模型".into());
+    }
+    Ok(models)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effort_normalization_falls_back_to_medium() {
+        assert_eq!(normalize_effort(""), "medium");
+        assert_eq!(normalize_effort("unknown"), "medium");
+        assert_eq!(normalize_effort(" LOW "), "low");
+        assert_eq!(normalize_effort("high"), "high");
+        assert_eq!(normalize_effort("max"), "max");
+        assert_eq!(normalize_effort("xhigh"), "max");
+        assert_eq!(normalize_effort("extreme"), "max");
+    }
+
+    #[test]
+    fn effort_maps_to_chat_completions_param() {
+        assert_eq!(effort_param("low"), Some("low"));
+        assert_eq!(effort_param("medium"), None);
+        assert_eq!(effort_param("high"), Some("high"));
+        assert_eq!(effort_param("max"), Some("xhigh"));
+        assert_eq!(effort_param(""), None);
+    }
+
+    #[test]
+    fn agent_config_defaults_to_medium_effort() {
+        assert_eq!(AgentConfig::default().reasoning_effort, "medium");
+        // 旧版本保存的设置缺少该字段时应回落为 default 的 medium
+        let parsed: AgentConfig = serde_json::from_str(r#"{"base_url":"http://127.0.0.1:11434/v1","model":"qwen"}"#).unwrap();
+        assert_eq!(parsed.reasoning_effort, "medium");
+        assert_eq!(parsed.context_tokens, 600_000);
+        assert_eq!(parsed.model, "qwen");
+    }
+
+    #[test]
+    fn context_window_only_accepts_three_tiers() {
+        assert_eq!(normalize_context_tokens(300_000), 300_000);
+        assert_eq!(normalize_context_tokens(600_000), 600_000);
+        assert_eq!(normalize_context_tokens(900_000), 900_000);
+        assert_eq!(normalize_context_tokens(0), 600_000);
+        assert_eq!(normalize_context_tokens(123_456), 600_000);
+    }
+
+    #[test]
+    fn estimate_tokens_counts_cjk_and_ascii() {
+        assert_eq!(estimate_tokens(""), 0);
+        assert_eq!(estimate_tokens("abcd"), 1);
+        assert_eq!(estimate_tokens("abcdefgh"), 2);
+        assert_eq!(estimate_tokens("中文测试"), 4);
+    }
+
+    #[test]
+    fn trim_keeps_system_and_newest_within_budget() {
+        let messages = vec![
+            json!({ "role": "system", "content": "sys" }),
+            json!({ "role": "user", "content": "a".repeat(400) }),
+            json!({ "role": "assistant", "content": "b".repeat(400) }),
+            json!({ "role": "user", "content": "最新的问题" }),
+        ];
+        // 预算仅够 system + 最新一条
+        let trimmed = trim_to_budget(&messages, 20);
+        assert_eq!(trimmed[0]["role"], "system");
+        assert_eq!(trimmed.len(), 2);
+        assert_eq!(trimmed[1]["content"], "最新的问题");
+    }
+
+    #[test]
+    fn trim_truncates_oversized_last_message() {
+        let messages = vec![
+            json!({ "role": "system", "content": "sys" }),
+            json!({ "role": "user", "content": "x".repeat(4000) }),
+        ];
+        let trimmed = trim_to_budget(&messages, 40);
+        assert_eq!(trimmed.len(), 2);
+        let kept = trimmed[1]["content"].as_str().unwrap();
+        assert!(kept.len() < 4000, "超长消息应被截断: {}", kept.len());
+        assert!(kept.len() >= 200);
+    }
+
+    #[test]
+    fn parse_model_ids_sorts_and_dedups() {
+        let data = json!({ "data": [
+            { "id": "qwen-plus" },
+            { "id": "gpt-4o" },
+            { "id": "gpt-4o" },
+            { "id": " " },
+            { "object": "model" }
+        ]});
+        assert_eq!(parse_model_ids(&data), vec!["gpt-4o".to_string(), "qwen-plus".to_string()]);
+        assert!(parse_model_ids(&json!({})).is_empty());
     }
 }
