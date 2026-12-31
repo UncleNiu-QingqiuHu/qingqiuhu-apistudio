@@ -149,7 +149,24 @@ jobs:
           echo "runner arch: $arch, platform: $PLATFORM"
           if [ "$PLATFORM" = "darwin-aarch64" ] && [ "$arch" != "arm64" ]; then echo "darwin-aarch64 需要 arm64 运行器，实际为 $arch" >&2; exit 1; fi
           if [ "$PLATFORM" = "darwin-x86_64" ] && [ "$arch" != "x86_64" ]; then echo "darwin-x86_64 需要 x86_64 运行器，实际为 $arch" >&2; exit 1; fi
-          pnpm tauri build --ci --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}'
+          # DMG 打包脚本通过 Finder 调整窗口后卸载临时镜像，托管运行器上偶发 hdiutil 报 Resource busy；
+          # 已编译产物在重试时直接复用，因此失败后清理 bundle/dmg 下的残留挂载卷并重试，最多 3 次。
+          attempt=1
+          while true; do
+            if pnpm tauri build --ci --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}'; then
+              break
+            fi
+            if [ "$attempt" -ge 3 ]; then
+              echo "macOS 打包连续失败 $attempt 次" >&2
+              exit 1
+            fi
+            echo "==> macOS 打包第 $attempt 次失败，清理残留挂载卷后重试"
+            hdiutil info | awk '/^image-path/ { keep = ($0 ~ /bundle\/dmg/) } /^\/dev\/disk/ && keep { print $1 }' | while read -r dev; do
+              hdiutil detach -force "$dev" >/dev/null 2>&1 || true
+            done
+            attempt=$((attempt + 1))
+            sleep 5
+          done
 
       - name: Linux 构建与更新签名
         if: runner.os == 'Linux'
