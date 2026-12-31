@@ -18,6 +18,7 @@ import type {
   RequestSpec,
   RequestTabState,
   RespTabKey,
+  SharedParams,
   TestResult,
   ViewKey,
 } from "../types";
@@ -49,6 +50,10 @@ function loadAgentModelCache(): AgentModelCache {
   return { base: "", models: [] };
 }
 
+export function emptyShared(): SharedParams {
+  return { headers: [], query: [], cookies: [], auth: emptyAuth() };
+}
+
 export function emptyAuth() {
   return {
     auth_type: "none",
@@ -62,6 +67,17 @@ export function emptyAuth() {
     oauth2_header_prefix: "Bearer",
     oauth2_add_to: "header",
     oauth2_query_name: "",
+  };
+}
+
+/** 深拷贝统一参数并把缺失的认证补成默认 No Auth，避免编辑草稿直接改到 store 中的原对象。 */
+export function cloneShared(shared?: SharedParams): SharedParams {
+  const s = shared ?? emptyShared();
+  return {
+    headers: deepClone(s.headers ?? []),
+    query: deepClone(s.query ?? []),
+    cookies: deepClone(s.cookies ?? []),
+    auth: deepClone(s.auth ?? emptyAuth()),
   };
 }
 
@@ -173,6 +189,10 @@ export const useAppStore = defineStore("app", () => {
     value: string;
     resolver: ((v: string | null) => void) | null;
   }>({ open: false, kind: "confirm", title: "", message: "", value: "", resolver: null });
+  // 项目 / 目录统一参数编辑弹窗的目标与当前配置
+  const sharedDialog = ref<{ kind: "project" | "folder"; id: number; name: string; shared: SharedParams } | null>(null);
+  // 项目编辑弹窗：重命名、统一参数与删除集中在一处
+  const projectEdit = ref<{ id: number; name: string; shared: SharedParams } | null>(null);
 
   let toastTimer: number | undefined;
 
@@ -201,6 +221,43 @@ export const useAppStore = defineStore("app", () => {
     push(activeEnv.value?.vars);
     return [...map.entries()].map(([key, value]) => ({ key, value, enabled: true }));
   });
+
+  function openProjectEdit(project: Project) {
+    projectEdit.value = { id: project.id, name: project.name, shared: cloneShared(project.shared) };
+  }
+
+  function closeProjectEdit() {
+    projectEdit.value = null;
+  }
+
+  function openFolderShared(folder: Folder) {
+    sharedDialog.value = {
+      kind: "folder",
+      id: folder.id,
+      name: folder.name,
+      shared: cloneShared(folder.shared),
+    };
+  }
+
+  function closeSharedDialog() {
+    sharedDialog.value = null;
+  }
+
+  // 统一参数保存后同步本地快照，避免重新拉取整棵树
+  function applyProjectShared(updated: Project) {
+    projects.value = projects.value.map((p) => (p.id === updated.id ? updated : p));
+  }
+
+  function applyFolderShared(updated: Folder) {
+    folders.value = folders.value.map((f) => (f.id === updated.id ? updated : f));
+    const tree = trees.value[updated.project_id];
+    if (tree) {
+      trees.value = {
+        ...trees.value,
+        [updated.project_id]: { ...tree, folders: tree.folders.map((f) => (f.id === updated.id ? updated : f)) },
+      };
+    }
+  }
 
   function notify(text: string, kind: "info" | "ok" | "warn" | "err" = "info") {
     toast.value = { text, kind, id: ++toastId };
@@ -374,6 +431,17 @@ export const useAppStore = defineStore("app", () => {
     if (!p) return;
     await api.saveProject({ ...p, name });
     await reloadProjects(id);
+  }
+
+  // 编辑弹窗保存：同一次提交里改名并写入统一参数，成功后用服务端返回的项目替换本地快照
+  async function saveProjectEdit(id: number, name: string, shared: SharedParams) {
+    const p = projects.value.find((x) => x.id === id);
+    if (!p) throw new Error(t("store.needProject"));
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error(t("projectEdit.needName"));
+    if (trimmed !== p.name) await api.saveProject({ ...p, name: trimmed });
+    const updated = await api.setProjectShared(id, shared);
+    projects.value = projects.value.map((x) => (x.id === id ? updated : x));
   }
 
   async function deleteProject(id: number) {
@@ -772,6 +840,8 @@ export const useAppStore = defineStore("app", () => {
     mockStatus,
     toast,
     dialog,
+    sharedDialog,
+    projectEdit,
     // getters
     activeEnv,
     activeTab,
@@ -781,6 +851,13 @@ export const useAppStore = defineStore("app", () => {
     agentModelCache,
     // actions
     notify,
+    openProjectEdit,
+    closeProjectEdit,
+    saveProjectEdit,
+    openFolderShared,
+    closeSharedDialog,
+    applyProjectShared,
+    applyFolderShared,
     askConfirm,
     askText,
     resolveDialog,

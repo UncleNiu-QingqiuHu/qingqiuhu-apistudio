@@ -9,6 +9,7 @@ pub mod convert;
 pub mod db;
 pub mod docs;
 pub mod http;
+pub mod inherit;
 pub mod mcp;
 pub mod mock;
 pub mod model;
@@ -91,6 +92,8 @@ pub fn run() {
             commands::delete_environment,
             commands::send_request,
             commands::download_response,
+            commands::set_project_shared,
+            commands::set_folder_shared,
             commands::list_history,
             commands::clear_history,
             commands::list_test_cases,

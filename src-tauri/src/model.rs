@@ -33,6 +33,26 @@ impl KeyValue {
     }
 }
 
+/// 项目 / 目录级统一参数：其下接口未显式配置同名 Key 时继承使用，优先级 接口 > 各级目录（就近优先）> 项目。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct SharedParams {
+    #[serde(default)]
+    pub headers: Vec<KeyValue>,
+    #[serde(default)]
+    pub query: Vec<KeyValue>,
+    #[serde(default)]
+    pub cookies: Vec<KeyValue>,
+    /// 认证配置；auth_type 为 none 时视为未配置，继续向上层查找
+    #[serde(default)]
+    pub auth: AuthConfig,
+}
+
+impl SharedParams {
+    pub fn is_empty(&self) -> bool {
+        self.headers.is_empty() && self.query.is_empty() && self.cookies.is_empty() && !self.auth.is_configured()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 项目 / 目录 / 接口
 // ---------------------------------------------------------------------------
@@ -45,6 +65,9 @@ pub struct Project {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// 项目级统一参数（Header / Query / Cookie），供项目下接口继承
+    #[serde(default)]
+    pub shared: SharedParams,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
@@ -64,6 +87,9 @@ pub struct Folder {
     pub name: String,
     #[serde(default)]
     pub sort_order: i64,
+    /// 目录级统一参数（Header / Query / Cookie），供目录及子目录下接口继承
+    #[serde(default)]
+    pub shared: SharedParams,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
@@ -71,7 +97,7 @@ pub struct Folder {
 }
 
 /// 认证配置：none / bearer / basic / apikey / oauth2。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AuthConfig {
     #[serde(default = "default_auth_type")]
     pub auth_type: String,
@@ -111,6 +137,14 @@ fn default_bearer_prefix() -> String {
 }
 fn default_header_where() -> String {
     "header".into()
+}
+
+impl AuthConfig {
+    /// 是否真正配置了认证：auth_type 为空或 none 视为未配置（统一参数继承时跳过）。
+    pub fn is_configured(&self) -> bool {
+        let kind = self.auth_type.trim().to_ascii_lowercase();
+        !kind.is_empty() && kind != "none"
+    }
 }
 
 impl Default for AuthConfig {

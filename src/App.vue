@@ -14,6 +14,8 @@ import ApiContextMenu from "./components/ApiContextMenu.vue";
 import FolderContextMenu from "./components/FolderContextMenu.vue";
 import RecentDrawer from "./components/RecentDrawer.vue";
 import ExportDialog from "./dialogs/ExportDialog.vue";
+import SharedParamsDialog from "./dialogs/SharedParamsDialog.vue";
+import ProjectEditDialog from "./dialogs/ProjectEditDialog.vue";
 import ImportDialog from "./dialogs/ImportDialog.vue";
 import AiPanel from "./components/AiPanel.vue";
 import AboutView from "./views/AboutView.vue";
@@ -514,25 +516,8 @@ async function newProject() {
   }
 }
 
-async function renameCurrentProject() {
-  const p = store.activeProject;
-  if (!p) return;
-  const name = await store.askText(t("app.renameProjectTitle"), t("app.renameProjectPrompt"), p.name);
-  if (!name || !name.trim()) return;
-  try {
-    await store.renameProject(p.id, name.trim());
-  } catch (err) {
-    store.notify(errText(err), "err");
-  }
-}
-
-async function deleteCurrentProject() {
-  if (!store.activeProject) return;
-  try {
-    await store.deleteProject(store.activeProject.id);
-  } catch (err) {
-    store.notify(errText(err), "err");
-  }
+function openProjectEdit() {
+  if (store.activeProject) store.openProjectEdit(store.activeProject);
 }
 
 async function newRootFolder() {
@@ -896,8 +881,7 @@ function quickStart() {
             <option v-for="p in store.projects" :key="p.id" :value="p.id">{{ t("top.projectPrefix", { name: p.name }) }}</option>
           </select>
           <button class="btn sm" :title="t('top.newProject')" @click="newProject">{{ t("top.newProject") }}</button>
-          <button class="btn sm" :title="t('top.renameProject')" :disabled="!store.activeProject" @click="renameCurrentProject">{{ t("top.rename") }}</button>
-          <button class="btn sm danger" :title="t('top.deleteProject')" :disabled="!store.activeProject" @click="deleteCurrentProject">{{ t("common.delete") }}</button>
+          <button class="btn sm" :title="t('top.editProject')" :disabled="!store.activeProject" @click="openProjectEdit">{{ t("top.edit") }}</button>
           <span class="divider"></span>
           <select class="select env-top" :value="store.activeEnvId" :title="t('top.envPrefix', { name: store.activeEnv?.name ?? '' })" @change="onEnvChange">
             <option v-if="!store.environments.length" :value="0">{{ t("top.noEnv") }}</option>
@@ -1052,6 +1036,8 @@ function quickStart() {
     </div>
     <ImportDialog v-model:open="importOpen" @imported="onImported" />
     <ExportDialog v-model:open="exportOpen" :project-id="store.activeProjectId" :project-name="store.activeProject?.name ?? ''" />
+    <SharedParamsDialog />
+    <ProjectEditDialog />
 
     <transition name="toast">
       <div v-if="store.toast" :key="store.toast.id" class="toast" :class="store.toast.kind">
@@ -1146,7 +1132,7 @@ function quickStart() {
   display: none;
 }
 .top-ctl-inner {
-  margin-left: auto;
+  margin-left: 0;
   display: flex;
   align-items: center;
   gap: 8px;

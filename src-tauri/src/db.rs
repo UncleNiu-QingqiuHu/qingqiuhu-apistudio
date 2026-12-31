@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::model::*;
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// 内置示例接口的目录名与 meta 标记键。
 ///
@@ -156,6 +156,7 @@ fn create_schema(conn: &Connection) -> Result<()> {
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
             name        TEXT NOT NULL,
             description TEXT NOT NULL DEFAULT '',
+            shared      TEXT NOT NULL DEFAULT '{}',
             created_at  TEXT NOT NULL,
             updated_at  TEXT NOT NULL
         );
@@ -165,6 +166,7 @@ fn create_schema(conn: &Connection) -> Result<()> {
             parent_id   INTEGER NOT NULL DEFAULT 0,
             name        TEXT NOT NULL,
             sort_order  INTEGER NOT NULL DEFAULT 0,
+            shared      TEXT NOT NULL DEFAULT '{}',
             created_at  TEXT NOT NULL,
             updated_at  TEXT NOT NULL
         );
@@ -267,6 +269,13 @@ fn create_schema(conn: &Connection) -> Result<()> {
     // schema v5：接口状态列（开发中 / 已完成 / 已废弃），旧库补列并按开发中回填
     if !has_column(conn, "apis", "status")? {
         conn.execute("ALTER TABLE apis ADD COLUMN status TEXT NOT NULL DEFAULT 'developing'", [])?;
+    }
+    // schema v6：项目 / 目录级统一参数（Header / Query / Cookie），旧库补列后默认空对象
+    if !has_column(conn, "projects", "shared")? {
+        conn.execute("ALTER TABLE projects ADD COLUMN shared TEXT NOT NULL DEFAULT '{}'", [])?;
+    }
+    if !has_column(conn, "folders", "shared")? {
+        conn.execute("ALTER TABLE folders ADD COLUMN shared TEXT NOT NULL DEFAULT '{}'", [])?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
@@ -695,35 +704,31 @@ pub fn save_settings(conn: &Connection, s: &AppSettings) -> Result<()> {
 // 项目
 // ---------------------------------------------------------------------------
 
+fn row_to_project(row: &rusqlite::Row<'_>) -> Result<Project> {
+    let shared_raw: String = row.get(3)?;
+    Ok(Project {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        description: row.get(2)?,
+        shared: from_json(&shared_raw),
+        created_at: row.get(4)?,
+        updated_at: row.get(5)?,
+    })
+}
+
 pub fn list_projects(conn: &Connection) -> Result<Vec<Project>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, description, created_at, updated_at FROM projects ORDER BY updated_at DESC, id ASC",
+        "SELECT id, name, description, shared, created_at, updated_at FROM projects ORDER BY updated_at DESC, id ASC",
     )?;
-    let rows = stmt.query_map([], |row| {
-        Ok(Project {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            description: row.get(2)?,
-            created_at: row.get(3)?,
-            updated_at: row.get(4)?,
-        })
-    })?;
+    let rows = stmt.query_map([], row_to_project)?;
     rows.collect()
 }
 
 pub fn get_project(conn: &Connection, id: i64) -> Result<Option<Project>> {
     conn.query_row(
-        "SELECT id, name, description, created_at, updated_at FROM projects WHERE id = ?1",
+        "SELECT id, name, description, shared, created_at, updated_at FROM projects WHERE id = ?1",
         params![id],
-        |row| {
-            Ok(Project {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                description: row.get(2)?,
-                created_at: row.get(3)?,
-                updated_at: row.get(4)?,
-            })
-        },
+        row_to_project,
     )
     .optional()
 }
@@ -736,19 +741,32 @@ pub fn save_project(conn: &Connection, p: &Project) -> Result<Project> {
     saved.updated_at = t.clone();
     if p.id == 0 {
         conn.execute(
-            "INSERT INTO projects (name, description, created_at, updated_at) VALUES (?1, ?2, ?3, ?4)",
-            params![saved.name, p.description, t, saved.updated_at],
+            "INSERT INTO projects (name, description, shared, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![saved.name, p.description, to_json(&saved.shared), t, saved.updated_at],
         )?;
         saved.id = conn.last_insert_rowid();
         saved.created_at = t;
     } else {
+        // 统一参数只由 set_project_shared 维护，改名 / 改描述时保留库中原值，避免被默认空值覆盖
         conn.execute(
             "UPDATE projects SET name = ?1, description = ?2, updated_at = ?3 WHERE id = ?4",
             params![saved.name, p.description, saved.updated_at, p.id],
         )?;
-        saved.created_at = get_project(conn, p.id)?.map(|x| x.created_at).unwrap_or_default();
+        if let Some(old) = get_project(conn, p.id)? {
+            saved.created_at = old.created_at;
+            saved.shared = old.shared;
+        }
     }
     Ok(saved)
+}
+
+/// 更新项目级统一参数。
+pub fn set_project_shared(conn: &Connection, id: i64, shared: &SharedParams) -> Result<Option<Project>> {
+    conn.execute(
+        "UPDATE projects SET shared = ?1, updated_at = ?2 WHERE id = ?3",
+        params![to_json(shared), now(), id],
+    )?;
+    get_project(conn, id)
 }
 
 pub fn delete_project(conn: &Connection, id: i64) -> Result<()> {
@@ -769,40 +787,34 @@ pub fn delete_project(conn: &Connection, id: i64) -> Result<()> {
 // 目录
 // ---------------------------------------------------------------------------
 
+fn row_to_folder(row: &rusqlite::Row<'_>) -> Result<Folder> {
+    let shared_raw: String = row.get(5)?;
+    Ok(Folder {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        parent_id: row.get(2)?,
+        name: row.get(3)?,
+        sort_order: row.get(4)?,
+        shared: from_json(&shared_raw),
+        created_at: row.get(6)?,
+        updated_at: row.get(7)?,
+    })
+}
+
 pub fn list_folders(conn: &Connection, project_id: i64) -> Result<Vec<Folder>> {
     let mut stmt = conn.prepare(
-        "SELECT id, project_id, parent_id, name, sort_order, created_at, updated_at
+        "SELECT id, project_id, parent_id, name, sort_order, shared, created_at, updated_at
          FROM folders WHERE project_id = ?1 ORDER BY sort_order ASC, id ASC",
     )?;
-    let rows = stmt.query_map(params![project_id], |row| {
-        Ok(Folder {
-            id: row.get(0)?,
-            project_id: row.get(1)?,
-            parent_id: row.get(2)?,
-            name: row.get(3)?,
-            sort_order: row.get(4)?,
-            created_at: row.get(5)?,
-            updated_at: row.get(6)?,
-        })
-    })?;
+    let rows = stmt.query_map(params![project_id], row_to_folder)?;
     rows.collect()
 }
 
 pub fn get_folder(conn: &Connection, id: i64) -> Result<Option<Folder>> {
     conn.query_row(
-        "SELECT id, project_id, parent_id, name, sort_order, created_at, updated_at FROM folders WHERE id = ?1",
+        "SELECT id, project_id, parent_id, name, sort_order, shared, created_at, updated_at FROM folders WHERE id = ?1",
         params![id],
-        |row| {
-            Ok(Folder {
-                id: row.get(0)?,
-                project_id: row.get(1)?,
-                parent_id: row.get(2)?,
-                name: row.get(3)?,
-                sort_order: row.get(4)?,
-                created_at: row.get(5)?,
-                updated_at: row.get(6)?,
-            })
-        },
+        row_to_folder,
     )
     .optional()
 }
@@ -815,19 +827,33 @@ pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
     saved.updated_at = t.clone();
     if f.id == 0 {
         conn.execute(
-            "INSERT INTO folders (project_id, parent_id, name, sort_order, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![f.project_id, f.parent_id, saved.name, f.sort_order, t, saved.updated_at],
+            "INSERT INTO folders (project_id, parent_id, name, sort_order, shared, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![f.project_id, f.parent_id, saved.name, f.sort_order, to_json(&saved.shared), t, saved.updated_at],
         )?;
         saved.id = conn.last_insert_rowid();
         saved.created_at = t;
     } else {
+        // 统一参数只由 set_folder_shared 维护，移动 / 重命名时保留库中原值
         conn.execute(
             "UPDATE folders SET parent_id = ?1, name = ?2, sort_order = ?3, updated_at = ?4 WHERE id = ?5",
             params![f.parent_id, saved.name, f.sort_order, saved.updated_at, f.id],
         )?;
+        if let Some(old) = get_folder(conn, f.id)? {
+            saved.shared = old.shared;
+            saved.created_at = old.created_at;
+        }
     }
     Ok(saved)
+}
+
+/// 更新目录级统一参数。
+pub fn set_folder_shared(conn: &Connection, id: i64, shared: &SharedParams) -> Result<Option<Folder>> {
+    conn.execute(
+        "UPDATE folders SET shared = ?1, updated_at = ?2 WHERE id = ?3",
+        params![to_json(shared), now(), id],
+    )?;
+    get_folder(conn, id)
 }
 
 /// 收集目录及其全部子孙目录的 id（用于移动 / 删除前的范围校验）。

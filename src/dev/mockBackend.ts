@@ -28,7 +28,9 @@ import type {
   MockRule,
   MockStatus,
   Project,
+  AuthConfig,
   RequestSpec,
+  SharedParams,
   SuiteReport,
   TestCase,
   TestCaseResult,
@@ -51,6 +53,91 @@ function isoAt(minutesAgo: number): string {
 
 function kv(key: string, value: string, enabled = true, description = ""): KV {
   return { key, value, enabled, description };
+}
+
+function emptyAuth(): AuthConfig {
+  return {
+    auth_type: "none",
+    bearer_token: "",
+    basic_username: "",
+    basic_password: "",
+    api_key_name: "",
+    api_key_value: "",
+    api_key_in: "header",
+    oauth2_token: "",
+    oauth2_header_prefix: "Bearer",
+    oauth2_add_to: "header",
+    oauth2_query_name: "",
+  };
+}
+
+function emptyShared(): SharedParams {
+  return { headers: [], query: [], cookies: [], auth: emptyAuth() };
+}
+
+function authConfigured(a: AuthConfig | undefined): boolean {
+  const kind = (a?.auth_type ?? "").trim().toLowerCase();
+  return !!kind && kind !== "none";
+}
+
+type SharedKind = "headers" | "query" | "cookies";
+
+// 与 Rust inherit 模块同规则：低优先级在前按 Key 合并，同名启用行覆盖、同名禁用行屏蔽继承
+function mergeSharedLayers(chain: SharedParams[], kind: SharedKind, own: KV[]): KV[] {
+  const ci = kind !== "query";
+  const same = (a: string, b: string) => (ci ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const out: KV[] = [];
+  const apply = (layer: KV[]) => {
+    for (const item of layer) {
+      const key = item.key.trim();
+      if (!key) continue;
+      const pos = out.findIndex((r) => same(r.key.trim(), key));
+      if (pos >= 0) {
+        if (item.enabled) out[pos] = { key: out[pos].key, value: item.value, enabled: true, description: item.description ?? "" };
+        else out.splice(pos, 1);
+      } else if (item.enabled) {
+        out.push({ key, value: item.value, enabled: true, description: item.description ?? "" });
+      }
+    }
+  };
+  for (const layer of chain) apply(layer[kind]);
+  apply(own);
+  return out;
+}
+
+function mockEffectiveSpec(s: MockState, projectId: number, folderId: number, spec: RequestSpec): RequestSpec {
+  const chain: SharedParams[] = [];
+  const proj = s.projects.find((p) => p.id === projectId);
+  if (proj?.shared) chain.push(proj.shared);
+  const folders: SharedParams[] = [];
+  let fid = folderId;
+  for (let depth = 0; depth < 32 && fid > 0; depth++) {
+    const f = s.folders.find((x) => x.id === fid);
+    if (!f) break;
+    if (f.shared) folders.push(f.shared);
+    fid = f.parent_id;
+  }
+  folders.reverse();
+  chain.push(...folders);
+  if (!chain.length) return spec;
+  // 认证与 Rust inherit::pick_auth 同规则：接口自身已配置则用接口的，否则就近取链上第一层已配置的统一认证
+  let auth = spec.auth;
+  if (!authConfigured(auth)) {
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const cand = chain[i].auth;
+      if (authConfigured(cand)) {
+        auth = JSON.parse(JSON.stringify(cand)) as AuthConfig;
+        break;
+      }
+    }
+  }
+  return {
+    ...spec,
+    headers: mergeSharedLayers(chain, "headers", spec.headers),
+    query: mergeSharedLayers(chain, "query", spec.query),
+    cookies: mergeSharedLayers(chain, "cookies", spec.cookies),
+    auth,
+  };
 }
 
 // ---------------------------------------------------------------- 初始数据
@@ -110,14 +197,14 @@ function emptySpec(): RequestSpec {
 function seed() {
   const t0 = isoAt(300);
   const projects: Project[] = [
-    { id: 1, name: "默认项目", description: "首次启动时自动创建，内置一组可直接运行的示例接口", created_at: t0, updated_at: t0 },
-    { id: 2, name: "项目一", description: "演示多项目分层的第二个项目", created_at: t0, updated_at: isoAt(180) },
+    { id: 1, name: "默认项目", description: "首次启动时自动创建，内置一组可直接运行的示例接口", shared: emptyShared(), created_at: t0, updated_at: t0 },
+    { id: 2, name: "项目一", description: "演示多项目分层的第二个项目", shared: emptyShared(), created_at: t0, updated_at: isoAt(180) },
   ];
   const folders: Folder[] = [
-    { id: 10, project_id: 1, parent_id: 0, name: "示例接口", sort_order: 0, created_at: t0, updated_at: t0 },
-    { id: 11, project_id: 1, parent_id: 0, name: "用户中心", sort_order: 1, created_at: t0, updated_at: t0 },
-    { id: 12, project_id: 1, parent_id: 11, name: "认证", sort_order: 0, created_at: t0, updated_at: t0 },
-    { id: 21, project_id: 2, parent_id: 0, name: "订单管理", sort_order: 0, created_at: t0, updated_at: t0 },
+    { id: 10, project_id: 1, parent_id: 0, name: "示例接口", sort_order: 0, shared: emptyShared(), created_at: t0, updated_at: t0 },
+    { id: 11, project_id: 1, parent_id: 0, name: "用户中心", sort_order: 1, shared: emptyShared(), created_at: t0, updated_at: t0 },
+    { id: 12, project_id: 1, parent_id: 11, name: "认证", sort_order: 0, shared: emptyShared(), created_at: t0, updated_at: t0 },
+    { id: 21, project_id: 2, parent_id: 0, name: "订单管理", sort_order: 0, shared: emptyShared(), created_at: t0, updated_at: t0 },
   ];
   const examples: ExamplesInfo = { project_id: 1, folder_id: 10 };
   const api = (over: Partial<ApiDoc>): ApiDoc => ({
@@ -305,11 +392,36 @@ function evalAssertion(a: Assertion, status: number, body: string, headers: KV[]
   return { name, passed: pass, message: pass ? `断言通过（实际值 ${actual.slice(0, 60)}）` : `期望 ${a.value}，实际 ${actual.slice(0, 60)}`, expected: a.value, actual };
 }
 
+// 与 Rust http.rs 一致，把认证配置展开为实际发送的请求头 / 查询参数，仅用于 mock 中的「实际请求」回显
+function applyMockAuth(spec: RequestSpec, url: string, headers: KV[]): string {
+  const auth = spec.auth;
+  if (!auth || !auth.auth_type || auth.auth_type === "none") return url;
+  const addQuery = (name: string, value: string) => {
+    const sep = url.includes("?") ? "&" : "?";
+    url = `${url}${sep}${encodeURIComponent(name)}=${encodeURIComponent(value)}`;
+  };
+  if (auth.auth_type === "bearer") {
+    headers.push(kv("Authorization", `Bearer ${auth.bearer_token}`));
+  } else if (auth.auth_type === "basic") {
+    headers.push(kv("Authorization", `Basic ${btoa(`${auth.basic_username}:${auth.basic_password}`)}`));
+  } else if (auth.auth_type === "apikey") {
+    if (auth.api_key_in === "query") addQuery(auth.api_key_name, auth.api_key_value);
+    else headers.push(kv(auth.api_key_name, auth.api_key_value));
+  } else if (auth.auth_type === "oauth2") {
+    if (auth.oauth2_add_to === "query") addQuery(auth.oauth2_query_name || "access_token", auth.oauth2_token);
+    else headers.push(kv("Authorization", `${auth.oauth2_header_prefix || "Bearer"} ${auth.oauth2_token}`.trim()));
+  }
+  return url;
+}
+
 function fakeOutcome(spec: RequestSpec, projectId: number, host: MockState): ExecuteOutcome {
   if (!spec.url.trim()) throw "请求 URL 不能为空";
   if (spec.url.includes("{{") && spec.url.includes("missing_var")) throw "存在未解析的变量：{{missing_var}}";
   const method = spec.method.toUpperCase();
   const id = nextId();
+  const baseUrl = spec.url.replace(/\{\{\s*baseUrl\s*\}\}/g, "https://dev.api.example.com");
+  const execHeaders: KV[] = spec.headers.map((h) => ({ ...h }));
+  const execUrl = applyMockAuth(spec, baseUrl, execHeaders);
   const bodyObj = { code: 0, message: "ok", id, method, echo: spec.body.slice(0, 200) };
   const body = JSON.stringify(bodyObj, null, 2);
   const status = 200;
@@ -322,7 +434,7 @@ function fakeOutcome(spec: RequestSpec, projectId: number, host: MockState): Exe
   const logs = ["[pre] 请求准备完成", `[post] 响应状态 ${status}`];
   if (spec.post_script.includes("throw")) {
     return {
-      request: { method, url: spec.url, headers: spec.headers, body_preview: spec.body.slice(0, 500) },
+      request: { method, url: execUrl, headers: execHeaders, body_preview: spec.body.slice(0, 500) },
       response: {
         status,
         status_text: "OK",
@@ -344,7 +456,7 @@ function fakeOutcome(spec: RequestSpec, projectId: number, host: MockState): Exe
       global_removals: [],
     };
   }
-  const url = spec.url.replace(/\{\{\s*baseUrl\s*\}\}/g, "https://dev.api.example.com");
+  const url = execUrl;
   host.history.unshift({
     id: nextId(),
     project_id: projectId,
@@ -359,7 +471,7 @@ function fakeOutcome(spec: RequestSpec, projectId: number, host: MockState): Exe
   });
   host.history = host.history.slice(0, host.settings.history_limit);
   return {
-    request: { method, url, headers: spec.headers, body_preview: spec.body.slice(0, 500) },
+    request: { method, url, headers: execHeaders, body_preview: spec.body.slice(0, 500) },
     response: {
       status,
       status_text: "OK",
@@ -743,6 +855,22 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       s.folders.push(created);
       return JSON.parse(JSON.stringify(created));
     }
+    case "set_project_shared": {
+      const id = Number(args.id);
+      const project = s.projects.find((x) => x.id === id);
+      if (!project) throw "项目不存在";
+      project.shared = JSON.parse(JSON.stringify(args.shared));
+      project.updated_at = nowIso();
+      return JSON.parse(JSON.stringify(project));
+    }
+    case "set_folder_shared": {
+      const id = Number(args.id);
+      const folder = s.folders.find((x) => x.id === id);
+      if (!folder) throw "目录不存在";
+      folder.shared = JSON.parse(JSON.stringify(args.shared));
+      folder.updated_at = nowIso();
+      return JSON.parse(JSON.stringify(folder));
+    }
     case "move_folder": {
       const id = Number(args.id);
       const pid = Number(args.project_id);
@@ -878,11 +1006,15 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "send_request": {
       const payload = args.payload as { api_id: number | null; project_id: number; spec: RequestSpec; env_id: number; save_history?: boolean };
       void payload.save_history;
-      return fakeOutcome(payload.spec, payload.project_id, s);
+      const api = payload.api_id ? s.apis.find((a) => a.id === payload.api_id) : undefined;
+      const spec = mockEffectiveSpec(s, api?.project_id ?? payload.project_id, api?.folder_id ?? 0, payload.spec);
+      return fakeOutcome(spec, payload.project_id, s);
     }
     case "download_response": {
-      const payload = args.payload as { project_id: number; spec: RequestSpec };
-      const out = fakeOutcome(payload.spec, Number(payload.project_id ?? 1), s);
+      const payload = args.payload as { api_id?: number | null; project_id: number; spec: RequestSpec };
+      const api = payload.api_id ? s.apis.find((a) => a.id === payload.api_id) : undefined;
+      const eff = mockEffectiveSpec(s, api?.project_id ?? Number(payload.project_id ?? 1), api?.folder_id ?? 0, payload.spec);
+      const out = fakeOutcome(eff, Number(payload.project_id ?? 1), s);
       const name = "mock-download.json";
       return {
         path: `C:\\Users\\mock\\Downloads\\${name}`,

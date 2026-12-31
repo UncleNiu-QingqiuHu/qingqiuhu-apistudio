@@ -37,6 +37,7 @@ const ICONS: Record<string, string[]> = {
   paste: ["M9 3h6a1 1 0 0 1 1 1v1H8V4a1 1 0 0 1 1-1Z", "M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"],
   run: ["M7 4l12 8-12 8V4Z"],
   share: ["M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7", "M16 6l-4-4-4 4", "M12 2v13"],
+  params: ["M21 4h-7", "M10 4H3", "M21 12h-9", "M8 12H3", "M21 20h-5", "M12 20H3", "M14 2v4", "M8 10v4", "M16 18v4"],
   project: ["M6 3v12", "M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", "M18 9a9 9 0 0 1-9 9"],
   move: ["M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z", "M10 13h5", "m13 10 3 3-3 3"],
   copy: ["M9 9h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V11a2 2 0 0 1 2-2Z", "M5 15H4a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1"],
@@ -48,7 +49,7 @@ const menuRect = computed(() => {
   const m = menu.value;
   if (!m) return { x: 8, y: 8 };
   const w = 212;
-  const h = 376;
+  const h = 420;
   return {
     x: Math.max(8, Math.min(m.x, window.innerWidth - w - 8)),
     y: Math.max(8, Math.min(m.y, window.innerHeight - h - 8)),
@@ -65,6 +66,13 @@ const subStyle = computed(() => {
 
 function closeMenu() {
   store.closeFolderMenu();
+}
+
+function openSharedParams() {
+  const folder = menu.value?.folder;
+  if (!folder) return;
+  closeMenu();
+  store.openFolderShared(folder);
 }
 
 function clearSubTimer() {
@@ -686,6 +694,14 @@ async function confirmTarget() {
           </svg>
         </span>
         <span class="ctx-text">{{ t("folderctx.share") }}</span>
+      </button>
+      <button type="button" class="ctx-item" role="menuitem" @click="openSharedParams">
+        <span class="ctx-ico" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path v-for="d in ICONS.params" :key="d" :d="d" />
+          </svg>
+        </span>
+        <span class="ctx-text">{{ t("folderctx.sharedParams") }}</span>
       </button>
 
       <div class="ctx-sep" role="separator"></div>

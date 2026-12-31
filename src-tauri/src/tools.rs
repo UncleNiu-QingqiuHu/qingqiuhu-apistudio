@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use crate::convert;
 use crate::db;
 use crate::http::{self, EngineVars, truncate_chars};
+use crate::inherit;
 use crate::model::*;
 use crate::runner;
 use crate::runtime::Core;
@@ -501,7 +502,8 @@ pub async fn dispatch(core: &Arc<Core>, name: &str, args: &Value) -> Result<Valu
                 match api_id {
                     Some(id) => {
                         let api = db::get_api(&conn, id).map_err(|e| e.to_string())?.ok_or_else(|| format!("接口 {id} 不存在"))?;
-                        let mut spec = api.spec.clone();
+                        // 先合并项目 / 目录统一参数，再用本次调用的参数补丁覆盖
+                        let mut spec = inherit::effective_spec(&conn, api.project_id, api.folder_id, &api.spec);
                         apply_spec_patch(&mut spec, args);
                         (spec, api.name.clone(), api.project_id)
                     }
@@ -510,7 +512,9 @@ pub async fn dispatch(core: &Arc<Core>, name: &str, args: &Value) -> Result<Valu
                         let mut spec = RequestSpec { method: "GET".into(), ..Default::default() };
                         apply_spec_patch(&mut spec, args);
                         spec.url = url;
-                        (spec, String::new(), 0)
+                        let pid = arg_i64(args, "project_id").filter(|v| *v > 0).unwrap_or(0);
+                        let spec = if pid > 0 { inherit::effective_spec(&conn, pid, 0, &spec) } else { spec };
+                        (spec, String::new(), pid)
                     }
                 }
             };

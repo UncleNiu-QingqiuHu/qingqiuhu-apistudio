@@ -7,10 +7,20 @@ export interface KV {
   description?: string;
 }
 
+/** 项目 / 目录级统一参数：接口未覆盖的同名 Key 按 接口 > 目录（就近优先）> 项目 继承。 */
+export interface SharedParams {
+  headers: KV[];
+  query: KV[];
+  cookies: KV[];
+  /** 统一认证；auth_type 为 none 视为未配置，继续向上层继承 */
+  auth?: AuthConfig;
+}
+
 export interface Project {
   id: number;
   name: string;
   description: string;
+  shared?: SharedParams;
   created_at: string;
   updated_at: string;
 }
@@ -21,6 +31,7 @@ export interface Folder {
   parent_id: number;
   name: string;
   sort_order: number;
+  shared?: SharedParams;
   created_at: string;
   updated_at: string;
 }

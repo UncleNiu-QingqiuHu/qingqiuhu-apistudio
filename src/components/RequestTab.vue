@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { t, type MessageKey } from "../i18n";
 import { useAppStore } from "../stores/app";
-import type { KV, ReqMode, RequestTabState } from "../types";
+import type { Folder, KV, ReqMode, RequestTabState, SharedParams } from "../types";
 import CodeGenDialog from "../dialogs/CodeGenDialog.vue";
 import AssertEditor from "./AssertEditor.vue";
 import AuthEditor from "./AuthEditor.vue";
@@ -37,6 +37,97 @@ const paramCount = computed(() => countEnabled(props.tab.spec.query));
 const headerCount = computed(() => countEnabled(props.tab.spec.headers));
 const cookieCount = computed(() => countEnabled(props.tab.spec.cookies));
 const assertionCount = computed(() => props.tab.spec.assertions.filter((a) => a.enabled).length);
+
+// 统一参数继承链：项目 → 顶层目录 → … → 直接所属目录（低优先级在前），与后端 inherit::effective_spec 规则一致
+interface InheritedRow {
+  key: string;
+  value: string;
+  from: string;
+}
+const inheritChain = computed<{ label: string; shared: SharedParams }[]>(() => {
+  const pid = props.tab.project_id;
+  const chain: { label: string; shared: SharedParams }[] = [];
+  const project = store.projects.find((p) => p.id === pid);
+  if (project?.shared) chain.push({ label: t("shared.projectSource", { name: project.name }), shared: project.shared });
+  const folders: Folder[] = store.trees[pid]?.folders ?? store.folders;
+  const path: Folder[] = [];
+  let fid = props.tab.folder_id;
+  for (let depth = 0; depth < 32 && fid > 0; depth++) {
+    const folder = folders.find((f) => f.id === fid);
+    if (!folder) break;
+    path.unshift(folder);
+    fid = folder.parent_id;
+  }
+  for (const folder of path) {
+    if (folder.shared) chain.push({ label: t("shared.folderSource", { name: folder.name }), shared: folder.shared });
+  }
+  return chain;
+});
+
+function sameParamKey(a: string, b: string, caseInsensitive: boolean): boolean {
+  return caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function inheritedRows(kind: "headers" | "query" | "cookies"): InheritedRow[] {
+  const ci = kind !== "query";
+  const merged: InheritedRow[] = [];
+  for (const layer of inheritChain.value) {
+    for (const item of layer.shared[kind]) {
+      const key = item.key.trim();
+      if (!key) continue;
+      const pos = merged.findIndex((r) => sameParamKey(r.key, key, ci));
+      if (item.enabled) {
+        if (pos >= 0) merged[pos] = { key: merged[pos].key, value: item.value, from: layer.label };
+        else merged.push({ key, value: item.value, from: layer.label });
+      } else if (pos >= 0) {
+        merged.splice(pos, 1);
+      }
+    }
+  }
+  const own = kind === "headers" ? props.tab.spec.headers : kind === "query" ? props.tab.spec.query : props.tab.spec.cookies;
+  return merged.filter((row) => !own.some((o) => o.key.trim() && sameParamKey(o.key.trim(), row.key, ci)));
+}
+
+const inheritedHeaders = computed(() => inheritedRows("headers"));
+const inheritedQuery = computed(() => inheritedRows("query"));
+const inheritedCookies = computed(() => inheritedRows("cookies"));
+const currentInherited = computed(() => {
+  if (props.tab.reqTab === "headers") return inheritedHeaders.value;
+  if (props.tab.reqTab === "params") return inheritedQuery.value;
+  if (props.tab.reqTab === "cookies") return inheritedCookies.value;
+  return [];
+});
+
+// 认证为整体配置：接口自身已选择认证方式（非 none）时不显示继承；否则取继承链中最近一层已配置的统一认证
+const inheritedAuth = computed<{ kind: string; detail: string; from: string } | null>(() => {
+  const own = props.tab.spec.auth;
+  if (own && own.auth_type && own.auth_type !== "none") return null;
+  for (let i = inheritChain.value.length - 1; i >= 0; i--) {
+    const layer = inheritChain.value[i];
+    const auth = layer.shared.auth;
+    if (!auth || !auth.auth_type || auth.auth_type === "none") continue;
+    let kind = "";
+    let detail = "";
+    if (auth.auth_type === "bearer") {
+      kind = t("shared.authBearer");
+      detail = auth.bearer_token;
+    } else if (auth.auth_type === "basic") {
+      kind = t("shared.authBasic");
+      detail = `${auth.basic_username}${auth.basic_password ? " / ••••••" : ""}`;
+    } else if (auth.auth_type === "apikey") {
+      kind = t("shared.authApikey");
+      const where = auth.api_key_in === "query" ? "query" : "header";
+      detail = `${auth.api_key_name || "Key"} (${where}): ${auth.api_key_value}`;
+    } else if (auth.auth_type === "oauth2") {
+      kind = t("shared.authOAuth2");
+      detail = auth.oauth2_add_to === "query" ? `${auth.oauth2_query_name || "access_token"}: ${auth.oauth2_token}` : `${auth.oauth2_header_prefix || "Bearer"} ${auth.oauth2_token}`;
+    } else {
+      continue;
+    }
+    return { kind, detail, from: layer.label };
+  }
+  return null;
+});
 
 // 标签切换时复用同一个 RequestTab 实例（避免整块重建），仅收起只属于旧标签的临时浮层与编辑态
 watch(
@@ -293,6 +384,14 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
       </div>
 
       <div class="param-body" @input="mark" @change="mark">
+        <div v-if="currentInherited.length" class="inherit-box">
+          <div class="inherit-title">{{ t("req.inheritTitle", { n: currentInherited.length }) }}</div>
+          <div v-for="(r, i) in currentInherited" :key="`${r.key}-${i}`" class="inherit-row">
+            <span class="inherit-key mono" :title="r.key">{{ r.key }}</span>
+            <span class="inherit-val mono ellipsis" :title="r.value">{{ r.value }}</span>
+            <span class="inherit-from ellipsis" :title="r.from">{{ r.from }}</span>
+          </div>
+        </div>
         <div v-if="tab.reqTab === 'headers'">
           <p class="hint">{{ t("req.headersHint") }}</p>
           <KvEditor v-model:rows="tab.spec.headers" :key-placeholder="t('kv.headerName')" :value-placeholder="t('kv.headerValue')" show-description />
@@ -334,6 +433,14 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
         </div>
 
         <div v-else-if="tab.reqTab === 'auth'">
+          <div v-if="inheritedAuth" class="inherit-box">
+            <div class="inherit-title">{{ t("req.inheritAuthTitle") }}</div>
+            <div class="inherit-row">
+              <span class="inherit-key mono">{{ inheritedAuth.kind }}</span>
+              <span class="inherit-val mono ellipsis" :title="inheritedAuth.detail">{{ inheritedAuth.detail }}</span>
+              <span class="inherit-from ellipsis" :title="inheritedAuth.from">{{ inheritedAuth.from }}</span>
+            </div>
+          </div>
           <AuthEditor v-model="tab.spec.auth" />
         </div>
 
@@ -626,5 +733,46 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
   font-size: 13px;
   color: var(--muted);
   line-height: 1.7;
+}
+.inherit-box {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.inherit-title {
+  font-size: 12px;
+  color: var(--muted);
+}
+.inherit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+.inherit-key {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+}
+.inherit-val {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-2);
+}
+.inherit-from {
+  flex: none;
+  max-width: 40%;
+  font-size: 11.5px;
+  color: var(--muted);
 }
 </style>

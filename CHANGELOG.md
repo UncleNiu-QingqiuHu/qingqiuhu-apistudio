@@ -2,7 +2,7 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
-## [未发布]
+## [0.6.1] - 2026-12-31
 
 ### 新增
 
@@ -11,6 +11,8 @@
 - 文档界面 Markdown 渲染：`DocsView.vue` 对 Markdown 格式不再直接显示源码，改为引入 `marked`（按需动态加载为独立分包，默认 GFM、关闭 `breaks`）渲染为带样式的文档视图（`styles.css` 新增 `.docs-md` 标题、表格、代码块、引用、列表、链接与分隔线样式），渲染时转义内联 HTML 并把链接协议限制为 `http(s)://`、`mailto:`、相对路径或锚点，OpenAPI 3 与静态 HTML 预览保持不变。
 - Windows 安装包品牌化：新增 `src-tauri/tauri.windows.conf.json` 平台配置（仅 Windows 生效，不影响 Linux deb 包名与 macOS），将 `productName` 设为「青丘湖ApiStudio」使桌面快捷方式、开始菜单项、卸载项与安装包文件名显示中文品牌名，同时用 `mainBinaryName: "qingqiuhu-apistudio"` 保持可执行文件与发布脚本、签名验签、更新清单使用的 `qingqiuhu-apistudio.exe` 路径不变；NSIS 安装 / 卸载程序配置 `installerIcon` / `uninstallerIcon` 为 `icons/icon.ico`，并配置由软件 logo 生成的向导图片（`icons/installer-header.bmp` 150×57、`icons/installer-sidebar.bmp` 164×314）与 WiX 的 `wix-banner.bmp`、`wix-dialog.bmp`。
 - Agent 对话框与思考强度：`AiPanel.vue` 的输入区改为圆角边框整体容器，顶部增加可上下拖拽的拉伸条（默认高度 112px，范围 72–420px，双击复位，高度写入 localStorage `apistudio.composerHeight` 持久化），发送按钮移入容器右下角并改为圆形按钮配朝上的纸飞机图标（空输入或生成中为禁用态、生成中显示白色转圈），容器底部工具条新增模型下拉（只列用户刷新得到的真实模型，打开且无缓存时自动向服务商拉取，菜单内含「刷新模型」与「自定义模型…」，不再预置模型名）与思考强度下拉（低 / 中 / 高 / 极致，默认中），选中即写入设置并持久化；`AgentConfig` 新增 `reasoning_effort`（默认 `medium`）与 `context_tokens`（300000 / 600000 / 900000，默认 600000）并移除采样温度字段与请求体中的 `temperature`，`agent.rs` 在非默认档位时映射为 Chat Completions 的 `reasoning_effort`（low / high / xhigh，medium 不附带），每次调用模型前按上下文窗口估算 token 并保留 system 与最新消息裁剪历史；新增 Rust 命令 `list_agent_models`（GET {base}/models，Bearer 鉴权，返回去重排序的模型 id），设置页 AI Agent 卡片新增「刷新模型」按钮、模型候选下拉（datalist）与「上下文窗口」三档分段选择；新增 `effort_normalization_falls_back_to_medium`、`effort_maps_to_chat_completions_param`、`agent_config_defaults_to_medium_effort`、`context_window_only_accepts_three_tiers`、`estimate_tokens_counts_cjk_and_ascii`、`trim_keeps_system_and_newest_within_budget`、`trim_truncates_oversized_last_message`、`parse_model_ids_sorts_and_dedups` 八项单元测试。
+
+- 项目与目录统一参数：`Project` 与 `Folder` 新增 `shared` 字段（包含 Header / Query / Cookie 三组 KV 与统一认证 AuthConfig），SQLite schema 升级到 v6，`projects.shared` 与 `folders.shared` 列以 JSON 保存并为旧库自动补列；新增命令 `set_project_shared` 与 `set_folder_shared`，顶部项目栏原「改名」「统一参数」「删除」三个按钮收敛为「编辑」按钮（新增 `ProjectEditDialog.vue`，重命名、统一参数编辑与删除项目集中在一处，删除时先关闭编辑弹窗再走二次确认），目录右键菜单保留「统一参数…」入口（`SharedParamsDialog.vue`），两处共用新增的 `SharedParamsEditor.vue` 按 Header / 查询参数 / Cookie / 认证四页签编辑；新增 `inherit.rs` 负责继承解析，KV 优先级为接口自身 > 直接目录 > … > 顶层目录 > 项目，按 Key 逐项合并（Header 与 Cookie 忽略大小写、Query 区分大小写），高优先级启用行覆盖同名低优先级项并保留原位置与字段原始大小写，高优先级同名禁用行屏蔽继承，空 Key 行忽略；认证为整体配置（`AuthConfig::is_configured` 判定 `auth_type` 非空且非 `none`），接口自身已选择认证方式时用接口的，否则就近取链上第一层已配置的统一认证，全部未配置时保持 `none`；`send_request`、`download_response`、测试用例与流程执行以及 Agent 的 `send_request` 工具在发出前统一使用合并后的生效定义（临时请求与无 `api_id` 的调用只继承项目级），接口调试面板的 Header / Query / Cookie 页签新增虚线只读提示列出继承项与来源项目或目录，认证页签在接口未自配认证时同样提示将继承的统一认证及来源；新增 `apply_layer_overrides_dedupes_and_blocks`、`query_merge_is_case_sensitive`、`effective_spec_prefers_api_then_nearest_folder_then_project`、`api_with_own_same_key_overrides_all_and_empty_chain_is_noop`、`shared_params_persist_and_survive_rename`、`auth_inherits_nearest_configured_layer_and_api_wins` 六项单元测试，mock 后端同步支持统一参数读写、认证继承并在「实际请求」中展开认证头。
 
 ### 修复
 

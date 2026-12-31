@@ -11,6 +11,7 @@ use crate::convert;
 use crate::db;
 use crate::docs;
 use crate::http::{self, EngineVars};
+use crate::inherit;
 use crate::model::*;
 use crate::runner;
 use crate::runtime::default_db_path;
@@ -273,13 +274,23 @@ pub async fn send_request(state: State<'_, AppState>, payload: SendRequestPayloa
     let core = core(&state);
     let engine = core.engine()?;
     let settings = core.settings()?;
-    let env = {
+    // 合并项目 / 目录统一参数：接口自身配置优先，其次就近目录，最后项目；临时请求（无 api_id）只继承项目级
+    let (spec, env) = {
         let conn = core.db.lock().map_err(|e| e.to_string())?;
-        runner::resolve_env(&conn, &settings, payload.env_id)?
+        let (project_id, folder_id) = match payload.api_id {
+            Some(id) => match db::get_api(&conn, id).map_err(|e| e.to_string())? {
+                Some(api) => (api.project_id, api.folder_id),
+                None => (payload.project_id, 0),
+            },
+            None => (payload.project_id, 0),
+        };
+        let spec = inherit::effective_spec(&conn, project_id, folder_id, &payload.spec);
+        let env = runner::resolve_env(&conn, &settings, payload.env_id)?;
+        (spec, env)
     };
     let outcome = http::execute(
         &engine,
-        &payload.spec,
+        &spec,
         EngineVars { global_vars: &settings.global_vars, env_vars: &env.vars, runtime_vars: &[] },
     )
     .await?;
@@ -318,14 +329,23 @@ pub async fn download_response(
     let core = core(&state);
     let engine = core.engine()?;
     let settings = core.settings()?;
-    let env = {
+    let (spec, env) = {
         let conn = core.db.lock().map_err(|e| e.to_string())?;
-        runner::resolve_env(&conn, &settings, payload.env_id)?
+        let (project_id, folder_id) = match payload.api_id {
+            Some(id) => match db::get_api(&conn, id).map_err(|e| e.to_string())? {
+                Some(api) => (api.project_id, api.folder_id),
+                None => (payload.project_id, 0),
+            },
+            None => (payload.project_id, 0),
+        };
+        let spec = inherit::effective_spec(&conn, project_id, folder_id, &payload.spec);
+        let env = runner::resolve_env(&conn, &settings, payload.env_id)?;
+        (spec, env)
     };
     let dir = download_dir(&app);
     http::download(
         &engine,
-        &payload.spec,
+        &spec,
         EngineVars { global_vars: &settings.global_vars, env_vars: &env.vars, runtime_vars: &[] },
         &dir,
     )
@@ -341,6 +361,24 @@ fn download_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
         .parent()
         .map(|p| p.join("downloads"))
         .unwrap_or_else(|| std::path::PathBuf::from("downloads"))
+}
+
+/// 更新项目级统一参数（Header / Query / Cookie），返回更新后的项目。
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_project_shared(state: State<'_, AppState>, id: i64, shared: SharedParams) -> Result<Project, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    db::set_project_shared(&conn, id, &shared)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "项目不存在".to_string())
+}
+
+/// 更新目录级统一参数（Header / Query / Cookie），返回更新后的目录。
+#[tauri::command(rename_all = "snake_case")]
+pub fn set_folder_shared(state: State<'_, AppState>, id: i64, shared: SharedParams) -> Result<Folder, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    db::set_folder_shared(&conn, id, &shared)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "目录不存在".to_string())
 }
 
 #[tauri::command(rename_all = "snake_case")]

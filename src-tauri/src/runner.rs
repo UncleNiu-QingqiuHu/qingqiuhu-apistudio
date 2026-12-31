@@ -9,6 +9,7 @@ use rusqlite::Connection;
 use crate::assert::extract_value;
 use crate::db;
 use crate::http::{self, EngineVars, HttpEngine, truncate_chars};
+use crate::inherit;
 use crate::model::*;
 
 pub type SharedDb = Arc<Mutex<Connection>>;
@@ -79,11 +80,13 @@ pub async fn run_test_case(db: &SharedDb, engine: &HttpEngine, settings: &AppSet
             return Ok(None);
         };
         let env = resolve_env(conn, settings, case.env_id)?;
-        Ok(Some((api, env)))
+        // 接口实际发送时合并项目 / 目录统一参数（接口自身 > 就近目录 > 项目）
+        let effective = inherit::effective_spec(conn, api.project_id, api.folder_id, &api.spec);
+        Ok(Some((api, env, effective)))
     });
 
-    let (api, env) = match resolved {
-        Ok(Some(pair)) => pair,
+    let (api, env, effective) = match resolved {
+        Ok(Some(triple)) => triple,
         Ok(None) => {
             result.error = Some("关联的接口不存在（可能已被删除）".into());
             return result;
@@ -98,7 +101,7 @@ pub async fn run_test_case(db: &SharedDb, engine: &HttpEngine, settings: &AppSet
     result.method = api.spec.method.clone();
     result.url = api.spec.url.clone();
 
-    let mut spec = api.spec.clone();
+    let mut spec = effective;
     if case.assertions.iter().any(|a| a.enabled) {
         spec.assertions = case.assertions.clone();
     }
@@ -193,15 +196,21 @@ pub async fn run_flow(db: &SharedDb, engine: &HttpEngine, settings: &AppSettings
             api_id: step.api_id,
             ..Default::default()
         };
-        let api = with_db(db, |conn| db::get_api(conn, step.api_id).map_err(|e| e.to_string()))?;
-        let Some(api) = api else {
+        let loaded = with_db(db, |conn| {
+            let api = db::get_api(conn, step.api_id).map_err(|e| e.to_string())?;
+            Ok(api.map(|api| {
+                let effective = inherit::effective_spec(conn, api.project_id, api.folder_id, &api.spec);
+                (api, effective)
+            }))
+        })?;
+        let Some((api, effective)) = loaded else {
             sr.error = Some("步骤关联的接口不存在（可能已被删除）".into());
             sr.results.push(TestResult { name: "接口存在".into(), passed: false, message: sr.error.clone().unwrap_or_default(), expected: None, actual: None });
             step_results.push(sr);
             continue;
         };
         sr.api_name = api.name.clone();
-        let mut spec = api.spec.clone();
+        let mut spec = effective;
         if step.assertions.iter().any(|a| a.enabled) {
             spec.assertions = step.assertions.clone();
         }
