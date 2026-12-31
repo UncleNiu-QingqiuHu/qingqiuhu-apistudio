@@ -2,6 +2,18 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
+## [未发布]
+
+### 新增
+
+- 请求体 JSON 语法高亮：新增 `JsonCodeEditor.vue`，采用透明文字的 textarea 叠在着色镜像层上方的实现保留原生输入、撤销、选区与光标，按行调用 `tokenizeJsonLine` 为键、字符串、数字、布尔、null 与结构符号着色并复用主题 `--json-*` 变量（原 `ResponsePane.vue` 内的 `.tk-*` 样式上移至 `styles.css` 供响应美化与请求体共用），调试与设计两种模式下 Body 类型为 `json` 或 `graphql` 时启用该编辑器、其余类型仍用原 `.code-area` 文本框，镜像层与输入层保持相同字体、行高、内边距并同步滚动位置，聚焦态、占位符与超过 2000 行退化为纯文本的保护一并处理。
+- 接口标签页选择所属目录：`RequestTab.vue` 在功能区接口状态与接口名之间新增目录选择胶囊按钮（所属目录显示完整路径、在根目录时显示短标签「根目录」并在悬停提示给出完整路径，过长自动省略，按钮固定横向排列并收紧内边距避免被全局 `.empty` 样式误伤或挤压变形，下拉菜单按目录树深度缩进列出「项目根目录」与当前项目全部目录并高亮带对勾的当前项，支持点击外部、按 Esc、切换标签或在打开状态下拉时收起），对已保存且无未保存改动的接口切换目录时立即调用 `store.saveTab` 落库并刷新侧栏接口树（与右键「移动至」效果一致），新建标签或存在其它未保存改动时只更新 `tab.folder_id` 并标记未保存、随「保存」或多标签「保存所有标签」一并提交，菜单底部「新建目录…」以当前所选目录为父目录通过 `store.askText` 输入名称并经 `store.createFolder` 创建后自动归属到新目录，`i18n.ts` 补充 `req.folder.*` 中英文文案。
+
+### 变更
+
+- 接口 URL 输入框浅色背景：`styles.css` 在浅色与深色主题下分别新增 `--url-input-bg` 变量（浅色 `#f3f7fc`、深色 `#1c2430`），`RequestTab.vue` 的 `.url-input` 引用该变量作为底色，让长 URL 输入区在白色面板与深色功能区中都能与周围表面区分开，输入框尺寸、边框、聚焦高亮与等宽字体均保持不变。
+- 应用图标与品牌标识更换：新增 `scripts/gen-icons.py`（仅依赖 Pillow，不进入运行时依赖），以 Iconify `thesvg:new-api`（theSVG 集合，MIT 许可）的白色双旋涡与四角星标识叠加 qingqiuhu-linkforge 同款青绿对角渐变（`#2DA4A8→#00565A`）与左上高光的圆角方形底板（铺满画布、按尺寸向下采样），一次生成 favicon 与关于页共用的 `public/logo.svg`、`src-tauri/icons/` 下的 `icon.png`、`128x128.png`、`128x128@2x.png`、`64x64.png`、`32x32.png`、`Square*Logo.png`、`StoreLogo.png`、七档 32 位 BMP 内嵌的 `icon.ico`、十一档 PNG 载荷的 `icon.icns` 与 NSIS / WiX 向导配图 `installer-header.bmp`、`installer-sidebar.bmp`、`wix-banner.bmp`、`wix-dialog.bmp`（配图沿用白底右侧图标与青绿竖向渐变居中图标的原版式和图标位置），并在中英文 README 的「许可」与「开发与构建」章节补充图标图形来源（thesvg:new-api，MIT）与生成方式说明。
+
 ## [0.6.1] - 2026-12-31
 
 ### 新增

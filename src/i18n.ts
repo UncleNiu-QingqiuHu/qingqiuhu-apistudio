@@ -939,6 +939,16 @@ const zh = {
   "req.status.deprecated": "已废弃",
   "req.renameTitle": "修改接口名",
   "req.renameHint": "回车确认，Esc 取消",
+  "req.folder.title": "接口所属目录",
+  "req.folder.menuTitle": "选择目录",
+  "req.folder.rootLabel": "根目录",
+  "req.folder.rootHint": "不归入任何目录，直接放在项目根目录",
+  "req.folder.empty": "当前项目还没有目录",
+  "req.folder.new": "新建目录…",
+  "req.folder.newTitle": "新建目录",
+  "req.folder.newPrompt": "输入新目录名称，创建后该接口将归属到新目录：",
+  "req.folder.newPromptIn": "在「{folder}」下新建子目录，输入目录名称：",
+  "req.folder.newDefault": "新建目录",
 
   // ---------- 设计面板 ----------
   "design.basic": "基本信息",
@@ -2030,6 +2040,16 @@ const en: Record<MessageKey, string> = {
   "req.status.deprecated": "Deprecated",
   "req.renameTitle": "Rename API",
   "req.renameHint": "Enter to confirm, Esc to cancel",
+  "req.folder.title": "API folder",
+  "req.folder.menuTitle": "Choose folder",
+  "req.folder.rootLabel": "Root",
+  "req.folder.rootHint": "No folder — keep the API at the project root",
+  "req.folder.empty": "No folders in this project yet",
+  "req.folder.new": "New folder…",
+  "req.folder.newTitle": "New folder",
+  "req.folder.newPrompt": "Enter a name for the new folder; the API will be placed in it:",
+  "req.folder.newPromptIn": "Create a subfolder under \"{folder}\"; enter its name:",
+  "req.folder.newDefault": "New folder",
 
   // ---------- Design panel ----------
   "design.basic": "Basic info",

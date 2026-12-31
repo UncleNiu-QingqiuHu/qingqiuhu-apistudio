@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { t, type MessageKey } from "../i18n";
-import { useAppStore } from "../stores/app";
+import { errText, useAppStore } from "../stores/app";
 import type { Folder, KV, ReqMode, RequestTabState, SharedParams } from "../types";
 import CodeGenDialog from "../dialogs/CodeGenDialog.vue";
 import AssertEditor from "./AssertEditor.vue";
 import AuthEditor from "./AuthEditor.vue";
 import CasesPanel from "./CasesPanel.vue";
 import DesignPanel from "./DesignPanel.vue";
+import JsonCodeEditor from "./JsonCodeEditor.vue";
 import KvEditor from "./KvEditor.vue";
 import MethodSelect from "./MethodSelect.vue";
 import MockPanel from "./MockPanel.vue";
@@ -29,6 +30,9 @@ const STATUSES = ["developing", "done", "modify", "deprecated"] as const;
 
 const statusOpen = ref(false);
 const statusRef = ref<HTMLElement | null>(null);
+const folderOpen = ref(false);
+const folderRef = ref<HTMLElement | null>(null);
+const folderBusy = ref(false);
 const editingName = ref(false);
 const nameDraft = ref("");
 const nameInput = ref<HTMLInputElement | null>(null);
@@ -134,10 +138,89 @@ watch(
   () => props.tab.key,
   () => {
     statusOpen.value = false;
+    folderOpen.value = false;
     editingName.value = false;
     codegenOpen.value = false;
   },
 );
+
+// 接口所属目录：从当前标签所属项目的目录树快照里取数，按层级深度优先展开供下拉选择
+interface FolderOption {
+  id: number;
+  depth: number;
+  name: string;
+  path: string;
+}
+const folderOptions = computed<FolderOption[]>(() => {
+  const pid = props.tab.project_id || store.activeProjectId;
+  const list: Folder[] = store.trees[pid]?.folders ?? (pid === store.activeProjectId ? store.folders : []);
+  const out: FolderOption[] = [];
+  const walk = (parentId: number, depth: number, prefix: string) => {
+    if (depth > 32) return;
+    for (const f of list.filter((x) => x.parent_id === parentId)) {
+      const path = prefix ? `${prefix} / ${f.name}` : f.name;
+      out.push({ id: f.id, depth, name: f.name, path });
+      walk(f.id, depth + 1, path);
+    }
+  };
+  walk(0, 0, "");
+  return out;
+});
+const currentFolder = computed<FolderOption | null>(() => folderOptions.value.find((f) => f.id === props.tab.folder_id) ?? null);
+const activeFolderId = computed(() => (currentFolder.value ? props.tab.folder_id : 0));
+const folderPath = computed(() => currentFolder.value?.path ?? t("apictx.rootFolder"));
+// 胶囊上根目录用短文案，避免在功能区被挤压成省略号；完整称呼留在 title 与下拉里
+const folderText = computed(() => currentFolder.value?.path ?? t("req.folder.rootLabel"));
+
+function toggleStatusMenu() {
+  if (!statusOpen.value) folderOpen.value = false;
+  statusOpen.value = !statusOpen.value;
+}
+
+function toggleFolderMenu() {
+  if (!folderOpen.value) statusOpen.value = false;
+  folderOpen.value = !folderOpen.value;
+}
+
+/**
+ * 选择接口归属目录：已保存且无未保存改动的接口直接落库并刷新目录树（与侧栏「移动至」一致），
+ * 新建标签或存在其它未保存改动时只更新标签上的目录并标记未保存，随「保存」一并提交。
+ */
+async function pickFolder(id: number) {
+  folderOpen.value = false;
+  if (folderBusy.value || props.tab.folder_id === id) return;
+  props.tab.folder_id = id;
+  if (props.tab.api_id && !props.tab.dirty) {
+    folderBusy.value = true;
+    try {
+      const ok = await store.saveTab(props.tab);
+      if (!ok) mark();
+    } finally {
+      folderBusy.value = false;
+    }
+    return;
+  }
+  mark();
+}
+
+/** 在当前所选目录下新建子目录，并在创建成功后直接把接口归属到该目录。 */
+async function newFolder() {
+  if (folderBusy.value) return;
+  folderOpen.value = false;
+  const parent = currentFolder.value;
+  const name = await store.askText(
+    t("req.folder.newTitle"),
+    parent ? t("req.folder.newPromptIn", { folder: parent.path }) : t("req.folder.newPrompt"),
+    t("req.folder.newDefault"),
+  );
+  if (!name || !name.trim()) return;
+  try {
+    const saved = await store.createFolder(props.tab.project_id || store.activeProjectId, parent?.id ?? 0, name.trim());
+    await pickFolder(saved.id);
+  } catch (e) {
+    store.notify(errText(e), "err");
+  }
+}
 
 function countEnabled(rows: KV[]): number {
   return rows.filter((r) => r.enabled && r.key.trim()).length;
@@ -228,9 +311,9 @@ function cancelName() {
 }
 
 function onDocPointerDown(e: PointerEvent) {
-  if (!statusOpen.value) return;
-  const el = statusRef.value;
-  if (el && !el.contains(e.target as Node)) statusOpen.value = false;
+  const target = e.target as Node;
+  if (statusOpen.value && statusRef.value && !statusRef.value.contains(target)) statusOpen.value = false;
+  if (folderOpen.value && folderRef.value && !folderRef.value.contains(target)) folderOpen.value = false;
 }
 
 onMounted(() => document.addEventListener("pointerdown", onDocPointerDown, true));
@@ -263,7 +346,7 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
           :class="`st-${tab.status}`"
           :title="t('req.status.title')"
           :aria-expanded="statusOpen"
-          @click="statusOpen = !statusOpen"
+          @click="toggleStatusMenu"
         >
           <span class="status-dot"></span>
           <span>{{ statusLabel(tab.status) }}</span>
@@ -280,6 +363,115 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
             @click="pickStatus(s)"
           >
             <span class="status-dot" :class="`st-${s}`"></span>{{ statusLabel(s) }}
+          </button>
+        </div>
+      </div>
+      <!-- 接口所属目录：标签页内直接切换，已保存接口切换后立即落库，未保存标签随保存一并提交 -->
+      <div ref="folderRef" class="folder-dd" @keydown.esc.stop="folderOpen = false">
+        <button
+          type="button"
+          class="folder-btn"
+          :class="{ 'is-root': !currentFolder }"
+          :title="`${t('req.folder.title')}：${folderPath}`"
+          :aria-label="t('req.folder.title')"
+          aria-haspopup="menu"
+          :aria-expanded="folderOpen"
+          :disabled="folderBusy"
+          @click="toggleFolderMenu"
+        >
+          <svg
+            class="folder-ico"
+            viewBox="0 0 24 24"
+            width="13"
+            height="13"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+          </svg>
+          <span class="folder-cur">{{ folderText }}</span>
+          <span class="status-caret" aria-hidden="true">▾</span>
+        </button>
+        <div v-if="folderOpen" class="folder-menu" role="menu">
+          <div class="folder-menu-head">{{ t("req.folder.menuTitle") }}</div>
+          <div class="folder-list">
+            <button
+              type="button"
+              role="menuitemradio"
+              :aria-checked="activeFolderId === 0"
+              class="folder-opt"
+              :class="{ active: activeFolderId === 0 }"
+              :title="t('req.folder.rootHint')"
+              @click="pickFolder(0)"
+            >
+              <svg
+                class="folder-ico"
+                viewBox="0 0 24 24"
+                width="13"
+                height="13"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+              </svg>
+              <span class="folder-name">{{ t("apictx.rootFolder") }}</span>
+              <span v-if="activeFolderId === 0" class="folder-check" aria-hidden="true">✓</span>
+            </button>
+            <button
+              v-for="f in folderOptions"
+              :key="f.id"
+              type="button"
+              role="menuitemradio"
+              :aria-checked="activeFolderId === f.id"
+              class="folder-opt"
+              :class="{ active: activeFolderId === f.id }"
+              :style="{ paddingLeft: `${8 + f.depth * 14}px` }"
+              :title="f.path"
+              @click="pickFolder(f.id)"
+            >
+              <svg
+                class="folder-ico"
+                viewBox="0 0 24 24"
+                width="13"
+                height="13"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+              </svg>
+              <span class="folder-name">{{ f.name }}</span>
+              <span v-if="activeFolderId === f.id" class="folder-check" aria-hidden="true">✓</span>
+            </button>
+            <div v-if="!folderOptions.length" class="folder-empty">{{ t("req.folder.empty") }}</div>
+          </div>
+          <div class="folder-sep" role="separator"></div>
+          <button type="button" role="menuitem" class="folder-opt folder-new" @click="newFolder">
+            <svg
+              class="folder-ico"
+              viewBox="0 0 24 24"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            <span class="folder-name">{{ t("req.folder.new") }}</span>
           </button>
         </div>
       </div>
@@ -426,6 +618,9 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
             <p class="hint">{{ t("req.urlencodedHint") }}</p>
             <KvEditor v-model:rows="tab.spec.urlencoded" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.fieldValue')" show-description />
           </template>
+          <template v-else-if="tab.spec.body_type === 'json' || tab.spec.body_type === 'graphql'">
+            <JsonCodeEditor v-model="tab.spec.body" :placeholder="bodyPlaceholder" :rows="9" />
+          </template>
           <template v-else>
             <textarea v-model="tab.spec.body" class="code-area" rows="9" :placeholder="bodyPlaceholder"></textarea>
             <p v-if="tab.spec.body_type === 'binary'" class="hint">{{ t("req.binaryHint") }}</p>
@@ -533,7 +728,15 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
   position: relative;
   flex: none;
 }
-.status-btn {
+.folder-dd {
+  position: relative;
+  /* 目录胶囊可随工具栏收窄而省略，避免长目录名把右侧名称与操作挤出功能区 */
+  flex: 0 1 auto;
+  min-width: 92px;
+  max-width: 190px;
+}
+.status-btn,
+.folder-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -547,9 +750,115 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
   font-size: 12.5px;
   cursor: pointer;
 }
-.status-btn:hover {
+.status-btn:hover,
+.folder-btn:hover {
   border-color: var(--border-strong);
   color: var(--text);
+}
+.status-btn:disabled,
+.folder-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.folder-btn {
+  flex-direction: row;
+  gap: 5px;
+  padding: 0 9px;
+  max-width: 100%;
+  min-width: 0;
+}
+.folder-btn.is-root {
+  color: var(--muted);
+}
+.folder-ico {
+  flex: none;
+  color: var(--muted);
+}
+.folder-cur {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  min-width: 210px;
+  max-width: 320px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--modal-shadow);
+}
+.folder-menu-head {
+  padding: 4px 8px 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.folder-list {
+  max-height: 280px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.folder-opt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.folder-opt:hover {
+  background: var(--row-hover);
+}
+.folder-opt.active {
+  color: var(--primary);
+  font-weight: 600;
+}
+.folder-opt.active .folder-ico {
+  color: var(--primary);
+}
+.folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.folder-check {
+  flex: none;
+  font-size: 12px;
+}
+.folder-empty {
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.folder-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+.folder-new {
+  color: var(--text-2);
+}
+.folder-new:hover {
+  color: var(--primary);
 }
 .status-dot {
   flex: none;
@@ -676,6 +985,7 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
   min-width: 0;
   height: 38px;
   font-size: 14px;
+  background: var(--url-input-bg);
 }
 .proto-select {
   flex: none;

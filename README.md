@@ -178,7 +178,7 @@ docs/screenshots/           README 界面预览使用的 1600×1000 截图
 docs/cicd-release.md        CI/CD 自动发版说明（流水线、Secrets、发版 SOP 与回滚）
 .github/workflows/          ci.yml（三平台测试与版本校验）与 release.yml（v* 标签四平台自动发版）
 assets/                     随 Release 分发的代码签名根证书 QingqiuhuCodeSignRootCA.cer
-scripts/                    版本同步 sync-version.mjs、发布辅助 scripts/ci/release.mjs、Windows 签名构建 sign-release.ps1
+scripts/                    版本同步 sync-version.mjs、发布辅助 scripts/ci/release.mjs、Windows 签名构建 sign-release.ps1、图标生成 gen-icons.py
 src/                        Vue 3 前端
   App.vue                   应用外壳：顶栏、导航、接口树与全局弹窗
   api.ts / types.ts         Tauri 命令的类型化封装与模型类型
@@ -224,6 +224,7 @@ cd src-tauri && cargo check && cargo test   # Rust 侧检查与单元测试
 
 - `pnpm dev:mock` 使用 `src/dev/` 中的 dev-only Mock 后端，可在普通浏览器中验证全部界面而不启动 Tauri，`pnpm build` 的产物不含 mock 代码。
 - 前端视图通过 `src/api.ts` 调用 Tauri 命令，Rust 侧命令集中在 `src-tauri/src/commands.rs`，GUI 与 MCP 共用 `src-tauri/src/runtime.rs` 中的 `Core`。
+- 应用图标与安装器配图：`public/logo.svg` 与 `src-tauri/icons/` 下各档 PNG、ICO、ICNS、`Square*Logo.png`、`StoreLogo.png` 及 NSIS / WiX 配图统一由 `python scripts/gen-icons.py` 生成（依赖 Pillow，不进入运行时依赖）；更换图标后打包前需执行 `touch src-tauri/build.rs`（或 `cargo clean -p qingqiuhu-apistudio`）触发 Windows 资源重编，否则 Cargo 不会因 `icon.ico` 变化重链主程序，exe 仍保留旧图标（NSIS 安装包直接读取 `icon.ico`，不受影响）。
 
 ## 测试
 
@@ -249,3 +250,4 @@ cd src-tauri && cargo check && cargo test   # Rust 侧检查与单元测试
 ## 许可
 
 本项目基于 MIT License 发布，完整条款见根目录 [LICENSE](LICENSE)，也可在应用内「许可」页查看与复制。
+应用图标使用 Iconify `thesvg:new-api` 图形（[theSVG](https://github.com/glincker/thesvg) 集合，MIT License），配合与 qingqiuhu-linkforge 一致的青绿渐变圆角底板，由仓库内 `scripts/gen-icons.py` 生成。

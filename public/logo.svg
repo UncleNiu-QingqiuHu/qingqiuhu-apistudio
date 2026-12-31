@@ -1,51 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="青丘湖 API Studio">
   <defs>
-    <!-- 与 qingqiuhu-linkforge 同一套图标语言：渐变圆角底板铺满画布 + 左上高光 + 右下品牌辉光 -->
+    <!-- 同一套图标语言：圆角底板铺满画布，底色与高光同 qingqiuhu-linkforge（青绿对角渐变 + 左上柔和光斑） -->
+    <!-- 中央为白色双旋涡与四角星标识（Iconify thesvg:new-api，MIT 许可） -->
     <linearGradient id="tileBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#263e96" />
-      <stop offset="0.55" stop-color="#141d54" />
-      <stop offset="1" stop-color="#0b1028" />
+      <stop offset="0" stop-color="#2da4a8" />
+      <stop offset="1" stop-color="#00565a" />
     </linearGradient>
-    <radialGradient id="tileGlow" gradientUnits="userSpaceOnUse" cx="112" cy="92" r="380">
-      <stop offset="0" stop-color="#8ef4ff" stop-opacity="0.32" />
-      <stop offset="1" stop-color="#8ef4ff" stop-opacity="0" />
+    <radialGradient id="tileGlow" gradientUnits="userSpaceOnUse" cx="130" cy="60" r="320">
+      <stop offset="0.0%" stop-color="#c8f6f7" stop-opacity="0.2745" />
+      <stop offset="6.2%" stop-color="#c8f6f7" stop-opacity="0.2667" />
+      <stop offset="12.5%" stop-color="#c8f6f7" stop-opacity="0.2441" />
+      <stop offset="18.8%" stop-color="#c8f6f7" stop-opacity="0.2188" />
+      <stop offset="25.0%" stop-color="#c8f6f7" stop-opacity="0.1874" />
+      <stop offset="31.2%" stop-color="#c8f6f7" stop-opacity="0.1582" />
+      <stop offset="40.6%" stop-color="#c8f6f7" stop-opacity="0.1234" />
+      <stop offset="50.0%" stop-color="#c8f6f7" stop-opacity="0.0866" />
+      <stop offset="62.5%" stop-color="#c8f6f7" stop-opacity="0.0510" />
+      <stop offset="75.0%" stop-color="#c8f6f7" stop-opacity="0.0235" />
+      <stop offset="87.5%" stop-color="#c8f6f7" stop-opacity="0.0059" />
+      <stop offset="100.0%" stop-color="#c8f6f7" stop-opacity="0.0000" />
     </radialGradient>
-    <radialGradient id="tileGlowPink" gradientUnits="userSpaceOnUse" cx="432" cy="444" r="360">
-      <stop offset="0" stop-color="#ff5fd2" stop-opacity="0.24" />
-      <stop offset="1" stop-color="#ff5fd2" stop-opacity="0" />
-    </radialGradient>
-    <!-- 左弧：青 → 蓝 → 紫；右弧：粉 → 玫红；中心四角星：青蓝 → 紫 -->
-    <linearGradient id="swooshLeft" x1="186" y1="60" x2="146" y2="452" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#2ef2f2" />
-      <stop offset="0.5" stop-color="#4d8dff" />
-      <stop offset="1" stop-color="#a13cf0" />
-    </linearGradient>
-    <linearGradient id="swooshRight" x1="392" y1="52" x2="360" y2="460" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#ff6fb4" />
-      <stop offset="0.55" stop-color="#ff4fc8" />
-      <stop offset="1" stop-color="#e63cf0" />
-    </linearGradient>
-    <linearGradient id="starFill" x1="256" y1="194" x2="256" y2="318" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#3fe6f5" />
-      <stop offset="0.55" stop-color="#4f9dff" />
-      <stop offset="1" stop-color="#9a4cf5" />
-    </linearGradient>
-    <filter id="glyphShadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#03061a" flood-opacity="0.45" />
-    </filter>
   </defs>
 
-  <rect width="512" height="512" rx="112" fill="url(#tileBg)" />
-  <rect width="512" height="512" rx="112" fill="url(#tileGlow)" />
-  <rect width="512" height="512" rx="112" fill="url(#tileGlowPink)" />
+  <rect width="512" height="512" rx="120" fill="url(#tileBg)" />
+  <rect width="512" height="512" rx="120" fill="url(#tileGlow)" />
 
-  <!-- 双弧合围成环，与中心四角星共同构成 API Studio 标识 -->
-  <g filter="url(#glyphShadow)">
-    <path d="M256 60 A196 196 0 0 0 256 452 A229.8 229.8 0 0 1 256 60 Z" fill="url(#swooshLeft)" />
-    <path d="M256 60 A196 196 0 0 1 256 452 A229.8 229.8 0 0 0 256 60 Z" fill="url(#swooshRight)" />
-    <path
-      d="M256 194 C262 234 274 246 310 256 C274 266 262 278 256 318 C250 278 238 266 202 256 C238 246 250 234 256 194 Z"
-      fill="url(#starFill)"
-    />
+  <g transform="translate(92.20 91.00) scale(13.7500)" fill="#fff" fill-rule="evenodd">
+    <path d="M23.078 16.34c-.506 1.323-1.198 2.519-2.117 3.562c-2.378 2.696-5.374 4.057-8.971 4.098a.04.04 0 0 1-.024-.01a.04.04 0 0 1-.013-.023a.04.04 0 0 1 .003-.025a.04.04 0 0 1 .019-.019c1.886-.779 3.454-1.973 4.625-3.639a10.15 10.15 0 0 0 1.626-3.677c.217-.98.33-1.955.282-2.942c-.048-1.018-.152-1.601-.484-2.565c-.386-1.12-.915-2.16-1.627-3.089c-.883-1.154-1.876-1.87-2.9-2.779c-.995-.88-2.19-2.623-1.059-3.754q.576-.575 1.838-.621c2.478-.09 5.011 1.636 6.597 3.453c.75.86 1.38 1.798 1.865 2.837q.73 1.56.978 3.246c.133.915.117 1.441.092 2.365a10.8 10.8 0 0 1-.73 3.582" />
+    <path d="M11.86.01a.04.04 0 0 1 .009.049a.04.04 0 0 1-.018.018C9.964.856 8.396 2.05 7.225 3.716a10.15 10.15 0 0 0-1.626 3.678c-.217.979-.33 1.955-.283 2.941c.049 1.018.154 1.601.486 2.565c.385 1.12.914 2.16 1.626 3.088c.883 1.154 1.876 1.872 2.9 2.78c.995.88 2.19 2.622 1.059 3.753q-.577.577-1.838.622c-2.478.089-5.011-1.636-6.597-3.454c-.75-.86-1.38-1.797-1.865-2.837a11.6 11.6 0 0 1-.978-3.246c-.133-.914-.117-1.44-.091-2.364c.034-1.225.284-2.416.73-3.582c.504-1.323 1.197-2.52 2.116-3.562C5.241 1.402 8.238.04 11.835 0q.014 0 .024.01z" />
+    <path d="m8.721 11.903l2.455-.708l.72-2.48a.066.066 0 0 1 .127.002l.58 2.26q1.164.655 2.622.956a.05.05 0 0 1 .028.075a.05.05 0 0 1-.024.019l-2.382.709a.16.16 0 0 0-.109.108l-.72 2.444a.034.034 0 0 1-.031.027a.034.034 0 0 1-.034-.024l-.713-2.395a.18.18 0 0 0-.128-.128l-2.39-.705a.084.084 0 0 1-.044-.13a.1.1 0 0 1 .043-.03" />
   </g>
 </svg>

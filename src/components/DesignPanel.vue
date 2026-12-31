@@ -4,6 +4,7 @@ import { t, type MessageKey } from "../i18n";
 import { useAppStore } from "../stores/app";
 import type { KV, RequestTabState } from "../types";
 import AssertEditor from "./AssertEditor.vue";
+import JsonCodeEditor from "./JsonCodeEditor.vue";
 import KvEditor from "./KvEditor.vue";
 
 const props = defineProps<{ tab: RequestTabState }>();
@@ -126,6 +127,12 @@ function statusLabel(value: string): string {
           <template v-else-if="tab.spec.body_type === 'urlencoded'">
             <KvEditor v-model:rows="tab.spec.urlencoded" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.fieldValue')" show-description />
           </template>
+          <JsonCodeEditor
+            v-else-if="tab.spec.body_type === 'json' || tab.spec.body_type === 'graphql'"
+            v-model="tab.spec.body"
+            :placeholder="t('req.bodyPh.default')"
+            :rows="8"
+          />
           <textarea v-else v-model="tab.spec.body" class="code-area dp-body-area" rows="8" :placeholder="t('req.bodyPh.default')"></textarea>
         </template>
         <template v-else>

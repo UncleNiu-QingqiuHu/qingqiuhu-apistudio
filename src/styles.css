@@ -28,6 +28,8 @@
   --warn-text: #92400e;
   --purple: #7c3aed;
   --input-bg: #ffffff;
+  /* 接口 URL 输入框：比白色面板略深的淡蓝灰底，让长 URL 输入区在功能区内一眼可辨 */
+  --url-input-bg: #f3f7fc;
   --btn-bg: #ffffff;
   --btn-hover-border: #b9c2cf;
   --ghost-hover: #e9edf3;
@@ -113,6 +115,8 @@
   --warn-text: #fcd34d;
   --purple: #a78bfa;
   --input-bg: #10151c;
+  /* 接口 URL 输入框：深色主题下取比面板稍亮的表面色，与前后的深色功能区拉开层次 */
+  --url-input-bg: #1c2430;
   --btn-bg: #1b222c;
   --btn-hover-border: #4a576a;
   --ghost-hover: rgba(255, 255, 255, 0.07);
@@ -766,6 +770,28 @@ code {
 .code-area:focus {
   border-color: var(--primary);
   background: var(--input-bg);
+}
+
+/* JSON 语法着色：键、字符串、数字、布尔、null、结构符号（响应美化与请求体 JSON 编辑器共用） */
+.tk-key {
+  color: var(--json-key);
+  font-weight: 600;
+}
+.tk-string {
+  color: var(--json-string);
+}
+.tk-number {
+  color: var(--json-number);
+}
+.tk-boolean {
+  color: var(--json-boolean);
+}
+.tk-null {
+  color: var(--json-null);
+  font-style: italic;
+}
+.tk-punct {
+  color: var(--json-punct);
 }
 
 /* ---------- 弹窗 ---------- */

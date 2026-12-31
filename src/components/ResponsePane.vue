@@ -531,27 +531,6 @@ async function copyTextValue(text: string) {
   word-break: normal;
   overflow-x: auto;
 }
-/* JSON 语法着色：键、字符串、数字、布尔、null、结构符号 */
-.tk-key {
-  color: var(--json-key);
-  font-weight: 600;
-}
-.tk-string {
-  color: var(--json-string);
-}
-.tk-number {
-  color: var(--json-number);
-}
-.tk-boolean {
-  color: var(--json-boolean);
-}
-.tk-null {
-  color: var(--json-null);
-  font-style: italic;
-}
-.tk-punct {
-  color: var(--json-punct);
-}
 .preview-frame {
   width: 100%;
   height: 100%;
