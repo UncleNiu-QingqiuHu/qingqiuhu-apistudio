@@ -1,6 +1,6 @@
 # CI/CD 自动发版说明（GitHub Actions）
 
-> 状态：流水线、发布脚本与签名材料已落盘（2026-12-31），对应版本 `v0.6.0`，首次真实运行证据见第 8 节
+> 状态：流水线、发布脚本与签名材料已落盘（2026-12-31），已完成首个自动发版 `v0.6.0`，运行证据见第 8 节
 > 关联文件：`.github/workflows/ci.yml`、`.github/workflows/release.yml`、`scripts/ci/release.mjs`、`scripts/sign-release.ps1`、`scripts/sync-version.mjs`、`src-tauri/crates/qqhu-codesign`、`src-tauri/crates/qqhu-secret`、`assets/QingqiuhuCodeSignRootCA.cer`
 
 ## 1. 流水线结构
@@ -15,7 +15,7 @@
 
 Windows 任务先用 `cargo build --manifest-path src-tauri\Cargo.toml -p qqhu-codesign --bin qqhu-codesign --release --locked` 构建签名 CLI，再从 Secret 解码代码签名 PFX 并导入运行器临时证书库，随后调用 `scripts/sign-release.ps1 -Build -Bundle` 按「构建 `--no-bundle` → 写 NSIS bundle 标记 → 签载荷 → 打包 NSIS（`--no-binary-patching`）→ 签安装包 → 重签更新器 `.sig`」顺序完成构建与 Authenticode 签名，构建结束后用 `qqhu-codesign verify` 校验主程序与 NSIS 安装包，失败即终止；`qqhu-codesign verify` 在 Windows 上额外调用 WinVerifyTrust，未部署根证书的托管运行器会给出 `untrusted`（不属于失败），密码学与内嵌证书链校验通过即退出码为 0。
 
-macOS 任务在 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 注入下执行 `pnpm tauri build --ci --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}'`，以 ad-hoc 签名产出 `.app`、`.app.tar.gz`、`.dmg` 与更新 `.sig`，因没有 Apple Developer ID 与公证凭据，macOS 产物未做 Apple 公证、首次打开需用户在 Finder 中右键打开。
+macOS 任务在 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 注入下先校验运行器架构（`darwin-aarch64` 必须是 `arm64`、`darwin-x86_64` 必须是 `x86_64`），再执行 `pnpm tauri build --ci --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}'`，以 ad-hoc 签名产出 `.app`、`.app.tar.gz`、`.dmg` 与更新 `.sig`；由于 Tauri 会把同一 Cargo 包内的全部 `[[bin]]` 复制进 `.app/Contents/MacOS` 并按 `Cargo.toml` 的 `[[bin]]` 声明顺序逐个 `codesign`，`src-tauri/Cargo.toml` 中 `apistudio-mcp` 的 `[[bin]]` 必须声明在主程序 `qingqiuhu-apistudio` 之前，否则主程序先签时会因 sidecar 尚未签名而报 `code object is not signed at all / In subcomponent: apistudio-mcp`；DMG 打包脚本在托管运行器上偶发 `hdiutil: couldn't eject ... Resource busy`，步骤内对 `pnpm tauri build` 最多重试 3 次并在重试前强制卸载 `bundle/dmg` 下残留的挂载卷，已编译产物直接复用；因没有 Apple Developer ID 与公证凭据，macOS 产物未做 Apple 公证、首次打开需用户在 Finder 中右键打开。`darwin-aarch64` 使用的 `macos-latest`（arm64）在高峰期排队超过 15 分钟会被 GitHub 取消，遇到时在 Actions 页面对该运行选择 `Re-run failed jobs` 即可（已成功的平台任务不会重跑）。
 
 Linux 任务安装 Tauri 打包依赖后执行 `pnpm tauri build --ci --bundles appimage deb`，产出 `.AppImage`、`.AppImage.sig` 与 `.deb`，Linux 侧没有 Authenticode 等价代码签名，更新完整性由 minisign 更新签名覆盖；代码签名时间戳默认依次尝试 DigiCert 与 Sectigo，`qqhu-codesign` 的 TSA token 校验支持 SHA-256 / SHA-384 / SHA-512 三种摘要并为 HTTP 客户端启用 `system-proxy`，本机网络受代理限制时可用 `-Tsa "https://timestamp.sectigo.com"` 覆盖；四个平台的更新签名都使用同一把 minisign 密钥，`latest.json` 的 `signature` 字段嵌入对应平台 `.sig` 文件内容，下载地址指向该平台规范化后的 ASCII 资产名。
 
@@ -63,4 +63,52 @@ pwsh -NoProfile -File scripts\sign-release.ps1 -StoreDir <临时证书库> -Iden
 
 ## 8. 首次运行验证记录
 
-（待 `v0.6.0` 真实运行后补充：CI run ID、三平台测试计数、Release run ID、任务耗时、Release 资产清单与体积、在线 `verify` 结果。）
+### 8.1 CI（三平台全绿）
+
+| 项 | 值 |
+|---|---|
+| 运行 | run `52901657761`（`ci.yml` run #3，提交 `4adb172`，推送 `main` 触发） |
+| 结果 | 4 个任务全部 success，开始 2026-12-31T04:29:52Z，结束 2026-12-31T04:35:07Z |
+| 测试计数 | 每平台 98 个测试全部通过：主程序 63 + `qqhu-codesign` 33 + `qqhu-secret` 2 |
+
+### 8.2 自动发版（`v0.6.0`，Release 工作流）
+
+| 项 | 值 |
+|---|---|
+| 运行 | run `52901674974`（`release.yml` run #3，标签 `v0.6.0` 指向 `4adb172`） |
+| 结果 | 6 个任务全部 success，开始 2026-12-31T04:30:00Z，结束 2026-12-31T04:59:23Z |
+| Release | `https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio/releases/tag/v0.6.0`，draft=false、prerelease=false、isLatest=true，published 2026-12-31T04:59:17Z |
+| 任务耗时 | verify 04:30:02–04:30:08；windows-x86_64 04:30:10–04:38:07；linux-x86_64 04:30:10–04:35:57；darwin-aarch64 04:30:10–04:37:23；darwin-x86_64 04:30:11–04:58:37；publish 04:58:39–04:59:22（均为 UTC） |
+| 在线校验 | publish 末尾 `release.mjs verify` 通过；本机复跑 `node scripts/ci/release.mjs verify --url "https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio/releases/latest/download/latest.json" --version 0.6.0` 四平台均 HTTP 200 |
+
+实际 Release 资产（13 个）：
+
+| 资产 | 大小（字节） |
+|---|---|
+| `latest.json` | 34342 |
+| `qingqiuhu-apistudio_0.6.0_x64-setup.exe` | 10495232 |
+| `qingqiuhu-apistudio_0.6.0_x64-setup.exe.sig` | 452 |
+| `qingqiuhu-apistudio_0.6.0_aarch64.app.tar.gz` | 14639762 |
+| `qingqiuhu-apistudio_0.6.0_aarch64.app.tar.gz.sig` | 440 |
+| `qingqiuhu-apistudio_0.6.0_aarch64.dmg` | 14741497 |
+| `qingqiuhu-apistudio_0.6.0_x86_64.app.tar.gz` | 16245723 |
+| `qingqiuhu-apistudio_0.6.0_x86_64.app.tar.gz.sig` | 440 |
+| `qingqiuhu-apistudio_0.6.0_x86_64.dmg` | 16477359 |
+| `qingqiuhu-apistudio_0.6.0_amd64.AppImage` | 94165496 |
+| `qingqiuhu-apistudio_0.6.0_amd64.AppImage.sig` | 452 |
+| `qingqiuhu-apistudio_0.6.0_amd64.deb` | 16842212 |
+| `QingqiuhuCodeSignRootCA.cer` | 953 |
+
+### 8.3 签名与清单核验
+
+- Windows 构建日志：载荷 3 个可执行文件（`apistudio-mcp.exe`、`qingqiuhu-apistudio.exe`、`qqhu-codesign.exe`）签名并附加时间戳成功、安装包 1 个签名成功，发布前 `qqhu-codesign verify` 对主程序与安装包均通过。
+- 从 Release 下载 `qingqiuhu-apistudio_0.6.0_x64-setup.exe`（10495232 字节，SHA-256 `66b7a6f9f519c9c2f4ea79cdf6ab4ca63a1b6a8de4b0bfb3661d2d8dc8a02782`）与同名 `.sig`：`.sig` 全文与 `latest.json` 的 `platforms["windows-x86_64"].signature` 完全一致，本机 `qqhu-codesign verify` 返回 `[valid]`（Windows 信任校验通过，签名者 `CN=Qingqiuhu Digital Signature`，指纹 `C8:59:6D:…:58:0D:22`，时间戳 2026-12-31T04:38:01Z）。
+- 线上 `latest.json`：version=0.6.0、pub_date=2026-12-31T04:58:52Z、notes 15216 字符（CHANGELOG 的 0.6.0 段落），四平台键齐全，签名长度分别为 452 / 440 / 440 / 452 字符。
+- 本地预验证：`pnpm build` 通过、`cargo test --workspace --locked` 98 个测试全过，`scripts/sign-release.ps1` 在本机完成一次真实签名构建并产出 `[valid]` 的主程序与安装包。
+
+### 8.4 失败的几轮与修复
+
+- 首次 CI（run `52894043530`，提交 `01227ad`）4 个任务一次全绿。
+- release run #1（`52895490462`，标签指向 `01227ad`）暴露两个问题：`darwin-aarch64` 在 `macos-latest`（arm64）排队 15 分钟未分配运行器被 GitHub 取消；`darwin-x86_64`（`macos-15-intel`）在打包阶段 `codesign` 失败，原因是 Tauri 按 `Cargo.toml` 的 `[[bin]]` 顺序先签主程序、此时 sidecar `apistudio-mcp` 尚未签名，报 `code object is not signed at all / In subcomponent: apistudio-mcp`；修复为把 `apistudio-mcp` 的 `[[bin]]` 移到主程序之前，并在 macOS 步骤加入运行器架构校验（提交 `256c1aa`）。
+- release run #2（`52899129033`，标签指向 `256c1aa`）中 `darwin-aarch64`、Windows、Linux 均成功，`darwin-x86_64` 签名通过但在 DMG 打包阶段偶发 `hdiutil: couldn't eject "disk4" - Resource busy` 失败；修复为 macOS 步骤对 `pnpm tauri build` 最多重试 3 次并在重试前强制卸载 `bundle/dmg` 下残留挂载卷（提交 `4adb172`）。
+- release run #3（`52901674974`，标签指向 `4adb172`）四平台构建、签名、清单合并、Release 发布与在线校验全部成功；本轮 `darwin-x86_64` 的 DMG 首次即成功，重试逻辑未触发。
