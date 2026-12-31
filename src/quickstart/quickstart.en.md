@@ -16,7 +16,7 @@ Built with Rust + Tauri 2 and Vue 3, Qingqiuhu ApiStudio brings request editing,
 2. Pick a method and fill in the URL; URL, Params, Headers and Body all accept environment placeholders such as `{{baseUrl}}` and `{{token}}`.
 3. Switch environments from the top bar dropdown, or manage environment and global variables in the Variables view; variables with the same name resolve as global < environment < runtime.
 4. Click "Send" in the top right (shortcut Ctrl+Enter); the response area shows the status code, duration, size and the formatted body.
-5. Click "Save" to keep the request in the tree; recent requests show up in the Recent popover at the top of the navigation rail and in History.
+5. Click "Save" to keep the request in the tree; recent requests show up in the Recent drawer at the top of the navigation rail and in History.
 
 ## Design & mock
 

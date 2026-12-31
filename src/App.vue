@@ -12,6 +12,7 @@ import RequestTab from "./components/RequestTab.vue";
 import RequestTabs from "./components/RequestTabs.vue";
 import ApiContextMenu from "./components/ApiContextMenu.vue";
 import FolderContextMenu from "./components/FolderContextMenu.vue";
+import RecentDrawer from "./components/RecentDrawer.vue";
 import ExportDialog from "./dialogs/ExportDialog.vue";
 import ImportDialog from "./dialogs/ImportDialog.vue";
 import AiPanel from "./components/AiPanel.vue";
@@ -59,9 +60,9 @@ const curlOpen = ref(false);
 const curlText = ref("");
 const curlError = ref("");
 const curlBusy = ref(false);
-// 导航栏顶部「最近」浮层菜单（最近使用的请求）
+// 导航栏顶部「最近」右侧抽屉（最近使用的请求）
 const recentOpen = ref(false);
-const recentItems = computed(() => store.history.slice(0, 12));
+const recentItems = computed(() => store.history.slice(0, 20));
 
 const NAV: { key: ViewKey; labelKey: Parameters<typeof t>[0]; icon: string }[] = [
   { key: "workbench", labelKey: "nav.workbench", icon: "⚡" },
@@ -318,7 +319,6 @@ function toggleNewMenu() {
 
 /** 菜单打开时，点击菜单区域外的任意位置关闭（捕获阶段判断，避免与冒泡顺序耦合）。 */
 function onDocPointerDown(e: PointerEvent) {
-  const target = e.target as Element | null;
   if (newMenuOpen.value) {
     const el = sideNewRef.value;
     if (el && !el.contains(e.target as Node)) newMenuOpen.value = false;
@@ -326,10 +326,6 @@ function onDocPointerDown(e: PointerEvent) {
   if (searchFilterOpen.value) {
     const el = searchFilterRef.value;
     if (el && !el.contains(e.target as Node)) searchFilterOpen.value = false;
-  }
-  if (recentOpen.value) {
-    const inside = !!target && typeof target.closest === "function" && target.closest("[data-recent]");
-    if (!inside) recentOpen.value = false;
   }
 }
 
@@ -604,7 +600,12 @@ function quickStart() {
           :aria-expanded="recentOpen"
           @click="toggleRecent"
         >
-          <span class="rail-icon" aria-hidden="true">↺</span>
+          <span class="rail-icon rail-clock" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7.2V12l3.2 1.9" />
+            </svg>
+          </span>
           <span class="rail-label">{{ t("recent.title") }}</span>
         </button>
         <div class="rail-sep" aria-hidden="true"></div>
@@ -635,37 +636,13 @@ function quickStart() {
       </button>
     </nav>
 
-    <div
-      v-if="recentOpen"
-      class="recent-pop"
-      data-recent
-      :style="{ left: railCollapsed ? '56px' : '92px' }"
-      role="menu"
-      :aria-label="t('recent.menuTitle')"
-    >
-      <div class="recent-head">
-        <span>{{ t("recent.menuTitle") }}</span>
-        <button class="btn xs" type="button" @click="goHistory">{{ t("recent.all") }}</button>
-      </div>
-      <div v-if="!recentItems.length" class="recent-empty">{{ t("recent.empty") }}</div>
-      <div v-else class="recent-list">
-        <button
-          v-for="h in recentItems"
-          :key="h.id"
-          class="recent-item"
-          type="button"
-          role="menuitem"
-          :title="`${h.method} ${h.url}`"
-          @click="openRecent(h)"
-        >
-          <span class="recent-top">
-            <span class="method" :class="`m-${h.method}`">{{ h.method }}</span>
-            <span class="recent-name ellipsis">{{ h.name || h.url }}</span>
-          </span>
-          <span class="recent-url ellipsis">{{ h.url }}</span>
-        </button>
-      </div>
-    </div>
+    <RecentDrawer
+      :open="recentOpen"
+      :items="recentItems"
+      @update:open="recentOpen = $event"
+      @open="openRecent"
+      @history="goHistory"
+    />
 
     <aside class="sidebar" :style="{ width: `${sidebarWidth}px` }">
       <div class="side-head">
@@ -1405,77 +1382,15 @@ function quickStart() {
   margin: 4px 6px;
   background: var(--rail-border);
 }
-.recent-pop {
-  position: fixed;
-  top: 8px;
-  z-index: 80;
-  width: 360px;
-  max-height: 480px;
-  display: flex;
-  flex-direction: column;
-  background: var(--panel);
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  box-shadow: 0 12px 32px var(--modal-shadow);
-  overflow: hidden;
-}
-.recent-head {
-  flex: none;
-  display: flex;
+.rail-recent .rail-clock {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
-  font-weight: 600;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
 }
-.recent-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.recent-item {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 7px 8px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-.recent-item:hover {
-  background: var(--row-hover);
-}
-.recent-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.recent-name {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-}
-.recent-url {
-  font-family: var(--mono);
-  font-size: 11.5px;
-  color: var(--muted);
-  padding-left: 2px;
-}
-.recent-empty {
-  padding: 20px 12px;
-  text-align: center;
-  color: var(--muted);
-  font-size: 13px;
+.rail-recent .rail-clock svg {
+  display: block;
 }
 .sidebar {
   width: 304px;

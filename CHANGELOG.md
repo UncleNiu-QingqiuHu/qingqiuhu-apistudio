@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 「最近」改为左侧抽屉并更换图标：新增 `RecentDrawer.vue` 由 `Teleport` 挂载到 `body`，从左侧滑入宽 460px（右边框与向右投影）、遮罩层铺满视口，支持点击遮罩、右上角关闭按钮或 Esc 关闭，头部为标题与关闭按钮，主体列出最近 20 条历史（每条显示方法徽标、接口名、URL、状态码、耗时与时间并随抽屉独立滚动），底部展示记录条数并提供「查看全部历史」按钮，点击条目沿用 `openHistoryItem` 打开对应接口或按临时请求重放；导航栏「最近」图标由 `↺` 字符替换为内联 SVG 时钟图标（圆形表盘加指针，随当前文字颜色着色），移除原 `.recent-pop` 浮层及其样式与点击外部关闭的全局判断，`i18n` 新增 `recent.count`。
 - 接口树底部新增「新建接口」按钮：位于左侧接口树内容末尾（`App.vue` 的 `.side-scroll` 内、树列表之后），宽度铺满侧边栏内容区、高 38px，采用虚线边框与圆角，边框与文字使用与搜索框后「+」按钮一致的橙色（`#ff8a00`），悬停时边框与文字加深为 `#ea7a00` 并带淡橙色底（`rgba(255, 138, 0, 0.1)`）；按钮在文档流中跟随树内容排布，树条目增多时自动向下推移并在侧边栏滚动区内随内容滚动，无项目时隐藏，点击直接新建接口标签。
 - 生成代码改为右侧抽屉：`CodeGenDialog.vue` 由居中弹窗改为从右侧滑入的抽屉（宽 620px、遮罩点击或 Esc 关闭、头部标题与关闭按钮、工具条语言下拉与重新生成、代码区占满剩余高度并独立滚动、底部显示行数与复制 / 关闭按钮），旧弹窗样式与 `.code-box` 移除。
 - 生成代码语言扩展至 16 种：Rust 侧 `convert::generate_code` 在原有 curl / fetch / axios / python / rust / go 之外新增 `http`（HTTP 原始报文，含请求行、Host、Content-Length）、`win_shell`（PowerShell Invoke-RestMethod）、`java_http`（Java HttpClient）、`java_okhttp`（Java OkHttp）、`kotlin`（Kotlin OkHttp）、`csharp`（C# HttpClient）、`php`（PHP cURL）、`ruby`（Ruby Net::HTTP）、`swift`（Swift URLSession）、`dart`（Dart http），前端下拉按 Shell / HTTP / JavaScript / Python / Java / Kotlin / C# / PHP / Ruby / Go / Rust / Swift / Dart 分组并记住上次选择（localStorage `apistudio.codegenLang`）；mockBackend 同步补齐 16 种语言示例；新增 Rust 单元测试 `generate_code_supports_all_languages` 逐一校验方法、URL、请求头与请求体。
