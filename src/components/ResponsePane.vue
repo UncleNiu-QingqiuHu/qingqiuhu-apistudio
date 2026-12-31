@@ -3,7 +3,7 @@ import { computed } from "vue";
 import { t } from "../i18n";
 import { useAppStore } from "../stores/app";
 import type { HttpResponsePayload, RequestTabState } from "../types";
-import { copyText, formatBytes, formatJsonText, statusClass } from "../utils";
+import { copyText, formatBytes, formatJsonText, isJsonText, statusClass, tokenizeJsonLine } from "../utils";
 
 const props = defineProps<{ tab: RequestTabState }>();
 const store = useAppStore();
@@ -22,6 +22,13 @@ const prettyBody = computed(() => (resp.value ? formatJsonText(resp.value.body, 
 const prettyLines = computed(() => prettyBody.value.split("\n"));
 // 行号美化只对中等长度响应启用，超大响应回退到单个 pre 节点避免生成大量 DOM
 const showLineNumbers = computed(() => props.tab.respView === "pretty" && prettyLines.value.length <= 3000);
+// 仅合法 JSON 且 content_kind 为 json 时着色，其余文本按纯文本渲染
+const isJsonResp = computed(() => !!resp.value && isJsonText(resp.value.body, resp.value.content_kind));
+const prettyTokens = computed(() => (isJsonResp.value ? prettyLines.value.map(tokenizeJsonLine) : []));
+const reqPreview = computed(() => props.tab.outcome?.request.body_preview ?? "");
+const reqPreviewIsJson = computed(() => isJsonText(reqPreview.value));
+const reqPreviewLines = computed(() => reqPreview.value.split("\n"));
+const reqPreviewTokens = computed(() => (reqPreviewIsJson.value ? reqPreviewLines.value.map(tokenizeJsonLine) : []));
 
 const setCookies = computed<CookieRow[]>(() => {
   const list: CookieRow[] = [];
@@ -129,7 +136,7 @@ async function copyTextValue(text: string) {
             <div v-else-if="showLineNumbers" class="code-lines">
               <div v-for="(line, i) in prettyLines" :key="i" class="code-line">
                 <span class="ln" aria-hidden="true">{{ i + 1 }}</span>
-                <span class="lc">{{ line }}</span>
+                <span class="lc"><template v-if="isJsonResp"><span v-for="(tk, j) in prettyTokens[i]" :key="j" :class="tk.type ? 'tk-' + tk.type : undefined">{{ tk.text }}</span></template><template v-else>{{ line }}</template></span>
               </div>
             </div>
             <pre v-else class="code-view">{{ tab.respView === "pretty" ? prettyBody : resp.body }}</pre>
@@ -193,7 +200,8 @@ async function copyTextValue(text: string) {
             </table>
             <template v-if="tab.outcome.request.body_preview">
               <h4 style="margin: 12px 0 6px">{{ t("resp.reqBody") }}</h4>
-              <pre class="code-view">{{ tab.outcome.request.body_preview }}</pre>
+              <pre v-if="reqPreviewIsJson" class="code-view code-json"><template v-for="(tokens, i) in reqPreviewTokens" :key="i"><span v-for="(tk, j) in tokens" :key="j" :class="tk.type ? 'tk-' + tk.type : undefined">{{ tk.text }}</span>{{ i < reqPreviewTokens.length - 1 ? "\n" : "" }}</template></pre>
+              <pre v-else class="code-view">{{ tab.outcome.request.body_preview }}</pre>
             </template>
           </div>
         </div>
@@ -209,12 +217,12 @@ async function copyTextValue(text: string) {
               <span class="test-icon">{{ tr.passed ? "✓" : "✗" }}</span>
               <div class="test-main">
                 <div class="test-name">{{ tr.name }}</div>
-                <div class="test-msg small" :class="tr.passed ? 'muted' : ''">{{ tr.message }}</div>
                 <div v-if="!tr.passed && (tr.expected || tr.actual)" class="small muted">
                   <span v-if="tr.expected !== undefined">{{ t("resp.expected") }}<code>{{ tr.expected }}</code>　</span>
                   <span v-if="tr.actual !== undefined">{{ t("resp.actual") }}<code>{{ tr.actual }}</code></span>
                 </div>
               </div>
+              <span class="test-msg small" :class="tr.passed ? 'muted' : ''">{{ tr.message }}</span>
             </div>
           </div>
         </div>
@@ -363,6 +371,7 @@ async function copyTextValue(text: string) {
 .code-line {
   display: flex;
   padding-right: 16px;
+  min-height: 1.65em;
 }
 .ln {
   flex: none;
@@ -385,6 +394,32 @@ async function copyTextValue(text: string) {
   line-height: 1.6;
   margin: 0;
 }
+.code-json {
+  white-space: pre;
+  word-break: normal;
+  overflow-x: auto;
+}
+/* JSON 语法着色：键、字符串、数字、布尔、null、结构符号 */
+.tk-key {
+  color: var(--json-key);
+  font-weight: 600;
+}
+.tk-string {
+  color: var(--json-string);
+}
+.tk-number {
+  color: var(--json-number);
+}
+.tk-boolean {
+  color: var(--json-boolean);
+}
+.tk-null {
+  color: var(--json-null);
+  font-style: italic;
+}
+.tk-punct {
+  color: var(--json-punct);
+}
 .preview-frame {
   width: 100%;
   height: 100%;
@@ -402,6 +437,7 @@ async function copyTextValue(text: string) {
 }
 .test-item {
   display: flex;
+  align-items: center;
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--border);
@@ -429,12 +465,19 @@ async function copyTextValue(text: string) {
 .test-item.fail .test-icon {
   color: var(--danger);
 }
+.test-main {
+  flex: 1;
+  min-width: 0;
+}
 .test-name {
   font-weight: 600;
   font-size: 14px;
 }
 .test-msg {
-  margin-top: 2px;
+  flex: 0 1 auto;
+  max-width: 58%;
+  text-align: right;
+  line-height: 1.5;
   word-break: break-word;
 }
 .test-item.fail .test-msg {

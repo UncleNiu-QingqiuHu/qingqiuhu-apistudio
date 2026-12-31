@@ -38,7 +38,7 @@ function onInput(field: keyof AuthConfig, e: Event) {
     <template v-if="props.modelValue.auth_type === 'bearer'">
       <div class="row">
         <label class="muted" style="width: 120px">{{ t("auth.token") }}</label>
-        <input class="input" :value="props.modelValue.bearer_token" :placeholder="t('auth.varSupport')" @input="onInput('bearer_token', $event)" />
+        <input class="input auth-input" :value="props.modelValue.bearer_token" :placeholder="t('auth.varSupport')" @input="onInput('bearer_token', $event)" />
       </div>
       <p class="hint">{{ t("auth.bearerHint") }}</p>
     </template>
@@ -46,11 +46,11 @@ function onInput(field: keyof AuthConfig, e: Event) {
     <template v-else-if="props.modelValue.auth_type === 'basic'">
       <div class="row">
         <label class="muted" style="width: 120px">{{ t("auth.username") }}</label>
-        <input class="input" :value="props.modelValue.basic_username" @input="onInput('basic_username', $event)" />
+        <input class="input auth-input" :value="props.modelValue.basic_username" @input="onInput('basic_username', $event)" />
       </div>
       <div class="row">
         <label class="muted" style="width: 120px">{{ t("auth.password") }}</label>
-        <input class="input" type="password" :value="props.modelValue.basic_password" @input="onInput('basic_password', $event)" />
+        <input class="input auth-input" type="password" :value="props.modelValue.basic_password" @input="onInput('basic_password', $event)" />
       </div>
       <p class="hint">{{ t("auth.basicHint") }}</p>
     </template>
@@ -58,11 +58,11 @@ function onInput(field: keyof AuthConfig, e: Event) {
     <template v-else-if="props.modelValue.auth_type === 'apikey'">
       <div class="row">
         <label class="muted" style="width: 120px">{{ t("auth.keyName") }}</label>
-        <input class="input" :value="props.modelValue.api_key_name" :placeholder="t('auth.keyNamePh')" @input="onInput('api_key_name', $event)" />
+        <input class="input auth-input" :value="props.modelValue.api_key_name" :placeholder="t('auth.keyNamePh')" @input="onInput('api_key_name', $event)" />
       </div>
       <div class="row">
         <label class="muted" style="width: 120px">{{ t("auth.keyValue") }}</label>
-        <input class="input" :value="props.modelValue.api_key_value" :placeholder="t('auth.varSupport')" @input="onInput('api_key_value', $event)" />
+        <input class="input auth-input" :value="props.modelValue.api_key_value" :placeholder="t('auth.varSupport')" @input="onInput('api_key_value', $event)" />
       </div>
       <div class="row">
         <label class="muted" style="width: 120px">{{ t("auth.addTo") }}</label>
@@ -76,7 +76,7 @@ function onInput(field: keyof AuthConfig, e: Event) {
     <template v-else-if="props.modelValue.auth_type === 'oauth2'">
       <div class="row">
         <label class="muted" style="width: 120px">{{ t("auth.accessToken") }}</label>
-        <input class="input" :value="props.modelValue.oauth2_token" :placeholder="t('auth.varSupport')" @input="onInput('oauth2_token', $event)" />
+        <input class="input auth-input" :value="props.modelValue.oauth2_token" :placeholder="t('auth.varSupport')" @input="onInput('oauth2_token', $event)" />
       </div>
       <div class="row">
         <label class="muted" style="width: 120px">{{ t("auth.addTo") }}</label>
@@ -88,13 +88,13 @@ function onInput(field: keyof AuthConfig, e: Event) {
       <template v-if="props.modelValue.oauth2_add_to === 'header'">
         <div class="row">
           <label class="muted" style="width: 120px">{{ t("auth.headerPrefix") }}</label>
-          <input class="input" style="width: 280px" :value="props.modelValue.oauth2_header_prefix" placeholder="Bearer" @input="onInput('oauth2_header_prefix', $event)" />
+          <input class="input auth-input" :value="props.modelValue.oauth2_header_prefix" placeholder="Bearer" @input="onInput('oauth2_header_prefix', $event)" />
         </div>
       </template>
       <template v-else>
         <div class="row">
           <label class="muted" style="width: 120px">{{ t("auth.paramName") }}</label>
-          <input class="input" style="width: 280px" :value="props.modelValue.oauth2_query_name" placeholder="access_token" @input="onInput('oauth2_query_name', $event)" />
+          <input class="input auth-input" :value="props.modelValue.oauth2_query_name" placeholder="access_token" @input="onInput('oauth2_query_name', $event)" />
         </div>
       </template>
       <p class="hint">{{ t("auth.oauthHint") }}</p>
@@ -110,6 +110,14 @@ function onInput(field: keyof AuthConfig, e: Event) {
   flex-direction: column;
   gap: 12px;
   padding: 6px 0;
+}
+.auth .row > label {
+  flex: none;
+}
+/* 文本框与下拉框统一宽度，保证各行左对齐 */
+.auth-input {
+  flex: 0 0 280px;
+  width: 280px;
 }
 .hint {
   margin: 0;

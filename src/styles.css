@@ -5,6 +5,9 @@
   --panel-2: #f7f8fa;
   --border: #e2e6ec;
   --border-strong: #cfd6df;
+  /* 行内表格文本框（KV 编辑器等）的默认淡蓝色边框 */
+  --input-border-soft: #b9d2f6;
+  --input-border-soft-hover: #93b7ee;
   --text: #1f2329;
   --text-2: #4b5563;
   --muted: #7b8494;
@@ -36,6 +39,13 @@
   --code-bg: #fbfcfe;
   --inline-code-bg: #eef1f5;
   --inline-code-text: #334155;
+  /* JSON 高亮 */
+  --json-key: #1d4ed8;
+  --json-string: #15803d;
+  --json-number: #b45309;
+  --json-boolean: #7c3aed;
+  --json-null: #7c3aed;
+  --json-punct: #64748b;
   --table-row-border: #edf0f4;
   --table-hover: #f7f9fc;
   --fail-bg: #fffafa;
@@ -81,6 +91,8 @@
   --panel-2: #1a2029;
   --border: #252d39;
   --border-strong: #364152;
+  --input-border-soft: rgba(91, 147, 255, 0.32);
+  --input-border-soft-hover: rgba(91, 147, 255, 0.55);
   --text: #e6eaf0;
   --text-2: #b4bccb;
   --muted: #808b9d;
@@ -112,6 +124,12 @@
   --code-bg: #0f141b;
   --inline-code-bg: rgba(255, 255, 255, 0.08);
   --inline-code-text: #cbd5e1;
+  --json-key: #7aa7ff;
+  --json-string: #86efac;
+  --json-number: #fbbf24;
+  --json-boolean: #c4b5fd;
+  --json-null: #c4b5fd;
+  --json-punct: #94a3b8;
   --table-row-border: #222a35;
   --table-hover: rgba(255, 255, 255, 0.04);
   --fail-bg: rgba(248, 113, 113, 0.06);
@@ -596,25 +614,49 @@ code {
   height: 32px;
   width: 100%;
   padding: 0 8px;
-  border: 1px solid transparent;
+  border: 1px solid var(--input-border-soft);
   border-radius: 5px;
-  background: transparent;
+  background: var(--input-bg);
   font-family: var(--mono);
   font-size: 13px;
   outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 .kv-row input[type="text"]:hover,
 .kv-row input:not([type]):hover {
-  border-color: var(--border);
+  border-color: var(--input-border-soft-hover);
 }
 .kv-row input[type="text"]:focus,
 .kv-row input:not([type]):focus {
   border-color: var(--primary);
-  background: var(--input-bg);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 .kv-head span {
   font-size: 12px;
   color: var(--muted);
+}
+.kv-add {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--input-border-soft);
+  border-radius: 5px;
+  background: var(--input-bg);
+  color: var(--primary);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.kv-add:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.kv-add:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 .kv-row .icon-btn {
   border: none;
@@ -699,6 +741,11 @@ code {
 }
 .tbl tr:hover td {
   background: var(--table-hover);
+}
+/* 列间竖线：表头与单元格均按列分隔 */
+.tbl th + th,
+.tbl td + td {
+  border-left: 1px solid var(--border);
 }
 
 /* ---------- 编辑器占位 ---------- */

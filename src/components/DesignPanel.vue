@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { computed, ref } from "vue";
 import { t, type MessageKey } from "../i18n";
 import { useAppStore } from "../stores/app";
-import type { RequestTabState } from "../types";
+import type { KV, RequestTabState } from "../types";
 import AssertEditor from "./AssertEditor.vue";
 import KvEditor from "./KvEditor.vue";
 
@@ -9,6 +10,15 @@ const props = defineProps<{ tab: RequestTabState }>();
 const store = useAppStore();
 
 const STATUSES = ["developing", "done", "deprecated"] as const;
+type DesignTab = "headers" | "query" | "body" | "assertions";
+const designTab = ref<DesignTab>("headers");
+
+function countEnabled(rows: KV[]): number {
+  return rows.filter((r) => r.enabled && r.key.trim()).length;
+}
+const headerCount = computed(() => countEnabled(props.tab.spec.headers));
+const queryCount = computed(() => countEnabled(props.tab.spec.query));
+const assertionCount = computed(() => props.tab.spec.assertions.filter((a) => a.enabled).length);
 
 function mark() {
   store.touch(props.tab);
@@ -56,49 +66,71 @@ function statusLabel(value: string): string {
         <span class="method" :class="`m-${tab.spec.method}`">{{ tab.spec.method }}</span>
         <span class="dp-url mono ellipsis" :title="tab.spec.url">{{ tab.spec.url || "—" }}</span>
       </div>
-      <div class="dp-card-body">
-        <h4 class="dp-sub">{{ t("design.query") }}</h4>
-        <KvEditor
-          v-model:rows="tab.spec.query"
-          :key-placeholder="t('kv.paramName')"
-          :value-placeholder="t('kv.paramValue')"
-          show-description
-        />
-
-        <h4 class="dp-sub">{{ t("design.headers") }}</h4>
-        <KvEditor
-          v-model:rows="tab.spec.headers"
-          :key-placeholder="t('kv.headerName')"
-          :value-placeholder="t('kv.headerValue')"
-          show-description
-        />
-
-        <h4 class="dp-sub">{{ t("design.body") }}</h4>
-        <div class="row dp-body-row">
-          <label class="muted small">{{ t("design.bodyType") }}</label>
-          <select v-model="tab.spec.body_type" class="select dp-body-type">
-            <option value="none">{{ t("req.body.none") }}</option>
-            <option value="json">application/json</option>
-            <option value="xml">application/xml</option>
-            <option value="text">text/plain</option>
-            <option value="html">text/html</option>
-            <option value="form_data">multipart/form-data</option>
-            <option value="urlencoded">application/x-www-form-urlencoded</option>
-            <option value="graphql">{{ t("req.body.graphql") }}</option>
-            <option value="binary">{{ t("req.body.binary") }}</option>
-          </select>
-        </div>
-        <p v-if="tab.spec.body_type === 'none'" class="hint">{{ t("design.bodyNone") }}</p>
-        <template v-else-if="tab.spec.body_type === 'form_data'">
-          <KvEditor v-model:rows="tab.spec.form_data" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.formValuePh')" show-description />
+      <div class="tabs dp-tabs" role="tablist">
+        <button type="button" class="tab" role="tab" :aria-selected="designTab === 'headers'" :class="{ active: designTab === 'headers' }" @click="designTab = 'headers'">
+          {{ t("req.tab.headers") }} <em v-if="headerCount">{{ headerCount }}</em>
+        </button>
+        <button type="button" class="tab" role="tab" :aria-selected="designTab === 'query'" :class="{ active: designTab === 'query' }" @click="designTab = 'query'">
+          {{ t("req.tab.params") }} <em v-if="queryCount">{{ queryCount }}</em>
+        </button>
+        <button type="button" class="tab" role="tab" :aria-selected="designTab === 'body'" :class="{ active: designTab === 'body' }" @click="designTab = 'body'">
+          {{ t("req.tab.body") }} <em v-if="tab.spec.body_type !== 'none'">●</em>
+        </button>
+        <button
+          type="button"
+          class="tab"
+          role="tab"
+          :aria-selected="designTab === 'assertions'"
+          :class="{ active: designTab === 'assertions' }"
+          @click="designTab = 'assertions'"
+        >
+          {{ t("req.tab.assertions") }} <em v-if="assertionCount">{{ assertionCount }}</em>
+        </button>
+      </div>
+      <div class="dp-card-body dp-pane">
+        <template v-if="designTab === 'headers'">
+          <KvEditor
+            v-model:rows="tab.spec.headers"
+            :key-placeholder="t('kv.headerName')"
+            :value-placeholder="t('kv.headerValue')"
+            show-description
+          />
         </template>
-        <template v-else-if="tab.spec.body_type === 'urlencoded'">
-          <KvEditor v-model:rows="tab.spec.urlencoded" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.fieldValue')" show-description />
+        <template v-else-if="designTab === 'query'">
+          <KvEditor
+            v-model:rows="tab.spec.query"
+            :key-placeholder="t('kv.paramName')"
+            :value-placeholder="t('kv.paramValue')"
+            show-description
+          />
         </template>
-        <textarea v-else v-model="tab.spec.body" class="code-area dp-body-area" rows="8" :placeholder="t('req.bodyPh.default')"></textarea>
-
-        <h4 class="dp-sub">{{ t("design.assertions") }}</h4>
-        <AssertEditor v-model="tab.spec.assertions" />
+        <template v-else-if="designTab === 'body'">
+          <div class="row dp-body-row">
+            <label class="muted small">{{ t("design.bodyType") }}</label>
+            <select v-model="tab.spec.body_type" class="select dp-body-type">
+              <option value="none">{{ t("req.body.none") }}</option>
+              <option value="json">application/json</option>
+              <option value="xml">application/xml</option>
+              <option value="text">text/plain</option>
+              <option value="html">text/html</option>
+              <option value="form_data">multipart/form-data</option>
+              <option value="urlencoded">application/x-www-form-urlencoded</option>
+              <option value="graphql">{{ t("req.body.graphql") }}</option>
+              <option value="binary">{{ t("req.body.binary") }}</option>
+            </select>
+          </div>
+          <p v-if="tab.spec.body_type === 'none'" class="hint">{{ t("design.bodyNone") }}</p>
+          <template v-else-if="tab.spec.body_type === 'form_data'">
+            <KvEditor v-model:rows="tab.spec.form_data" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.formValuePh')" show-description />
+          </template>
+          <template v-else-if="tab.spec.body_type === 'urlencoded'">
+            <KvEditor v-model:rows="tab.spec.urlencoded" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.fieldValue')" show-description />
+          </template>
+          <textarea v-else v-model="tab.spec.body" class="code-area dp-body-area" rows="8" :placeholder="t('req.bodyPh.default')"></textarea>
+        </template>
+        <template v-else>
+          <AssertEditor v-model="tab.spec.assertions" />
+        </template>
       </div>
     </section>
   </div>
@@ -158,11 +190,18 @@ function statusLabel(value: string): string {
   font-weight: 400;
   color: var(--text-2);
 }
-.dp-sub {
-  margin: 8px 0 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-2);
+.dp-tabs {
+  padding: 0 10px 0 12px;
+  flex: none;
+}
+.dp-tabs em {
+  font-style: normal;
+  color: var(--primary);
+  font-size: 12.5px;
+  margin-left: 3px;
+}
+.dp-pane {
+  min-height: 210px;
 }
 .dp-body-row {
   gap: 10px;
