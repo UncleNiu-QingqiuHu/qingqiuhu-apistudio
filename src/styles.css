@@ -1312,3 +1312,28 @@ code {
   top: 0;
   z-index: 1;
 }
+
+/* 接口树行尾「…」更多操作按钮：全局样式，供 App.vue 与 FolderNode.vue 共用 */
+.row-more {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.row-more:hover {
+  background: var(--ghost-hover);
+  color: var(--text);
+}
+.row-more:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+  color: var(--text);
+}

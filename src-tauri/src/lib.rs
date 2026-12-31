@@ -77,6 +77,7 @@ pub fn run() {
             commands::list_folders,
             commands::save_folder,
             commands::delete_folder,
+            commands::move_folder,
             commands::list_apis,
             commands::get_api,
             commands::save_api,

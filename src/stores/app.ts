@@ -130,6 +130,10 @@ export const useAppStore = defineStore("app", () => {
   const history = ref<HistoryItem[]>([]);
   const tabs = ref<RequestTabState[]>([]);
   const activeTabKey = ref("");
+  // 接口树接口行的右键菜单：记录目标接口与鼠标位置，菜单组件全局挂载在 App
+  const apiMenu = ref<{ api: ApiDoc; x: number; y: number } | null>(null);
+  // 接口树目录行的右键菜单：与接口右键菜单互斥展示
+  const folderMenu = ref<{ folder: Folder; x: number; y: number } | null>(null);
   const currentView = ref<ViewKey>("workbench");
   const mockStatus = ref<MockStatus>({ running: false, port: 3658, url: "", rule_count: 0, logs: [] });
   const toast = ref<{ text: string; kind: "info" | "ok" | "warn" | "err"; id: number } | null>(null);
@@ -500,6 +504,24 @@ export const useAppStore = defineStore("app", () => {
     closeTab(key);
   }
 
+  function openApiMenu(apiDoc: ApiDoc, x: number, y: number) {
+    folderMenu.value = null;
+    apiMenu.value = { api: apiDoc, x, y };
+  }
+
+  function closeApiMenu() {
+    apiMenu.value = null;
+  }
+
+  function openFolderMenu(folder: Folder, x: number, y: number) {
+    apiMenu.value = null;
+    folderMenu.value = { folder, x, y };
+  }
+
+  function closeFolderMenu() {
+    folderMenu.value = null;
+  }
+
   function touch(tab: RequestTabState) {
     tab.dirty = true;
   }
@@ -615,6 +637,8 @@ export const useAppStore = defineStore("app", () => {
     history,
     tabs,
     activeTabKey,
+    apiMenu,
+    folderMenu,
     currentView,
     mockStatus,
     toast,
@@ -653,6 +677,10 @@ export const useAppStore = defineStore("app", () => {
     activateTab,
     closeTab,
     closeTabGuarded,
+    openApiMenu,
+    closeApiMenu,
+    openFolderMenu,
+    closeFolderMenu,
     touch,
     saveTab,
     sendTab,

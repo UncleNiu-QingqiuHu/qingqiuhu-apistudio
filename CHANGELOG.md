@@ -6,6 +6,9 @@
 
 ### 新增
 
+- 接口树目录右键菜单：新增 `FolderContextMenu.vue` 与 store 的 `folderMenu / openFolderMenu / closeFolderMenu`，在 `FolderNode.vue` 的目录行绑定右键事件（与接口右键菜单互斥展示，按 Esc、点击外部、失焦或缩放关闭并按视口边界自动调整位置），菜单包含「新建」子菜单（HTTP、GraphQL 以 POST + GraphQL 请求体新建标签、目录新建子目录）、「粘贴接口/文本」（粘贴 cURL 命令或 http(s) 地址，cURL 走 `parse_curl`，保存到该目录后自动打开）、「全部运行」（顺序调用 `send_request` 且 `save_history=false`，结束后汇总成功与失败数量）、「分享」（合并目录及子目录下全部接口为一份 OpenAPI 3.0 文档复制到剪贴板）、「复制到其他项目」（递归复制目录、子目录与接口）、「移动至」（弹窗选择目标项目与目录，同项目移动时过滤自身与子孙目录）、「复制」（同级生成「{name} 副本」并递归复制）、「编辑」与「删除」；示例图中的 SSE、WebSocket、Socket.IO、gRPC、TCP 客户端与 Markdown 均为当前不支持的类型，未放置空按钮，「复制到其他分支」按项目 / 目录能力对应为「复制到其他项目」。
+- 目录跨项目移动：Rust 侧新增 `db::folder_subtree_ids`、`db::move_folder` 与 `commands::move_folder`，移动目录时子目录与未删除接口的项目归属一并迁移（回收站中的接口留在原项目），命令层校验目标目录不属于当前目录子树与目标项目；前端 `api.moveFolder` 与 mockBackend 同步支持，并更新已打开标签的归属项目；新增 Rust 单元测试 `move_folder_moves_subtree_and_apis_across_projects`。
+- 接口树右键菜单：新增 `ApiContextMenu.vue` 与 store 的 `apiMenu / openApiMenu / closeApiMenu`，接口树目录内接口（`FolderNode.vue`）、置顶示例接口与项目根接口（`App.vue`）右击均可弹出菜单，支持按 Esc、点击菜单外部、窗口失焦或缩放时关闭并按视口边界自动调整位置；菜单项包括「分享」（把单个接口转成 OpenAPI 3.0 片段复制到剪贴板，含当前环境解析出的 `servers`、Query 与 Header 参数、请求体示例与 200 响应）、「复制为 cURL」「复制为 Fetch 代码」（走现有 `generate_code`）、「复制到其他项目」（弹窗选择目标项目与目录后新建副本）、「移动至」（弹窗选择目标项目与目录，同步更新已打开标签的归属项目与目录，支持同项目换目录）、「复制」（复制按当前环境变量替换后的接口 URL）、「克隆」（同目录生成「{name} 副本」并自动打开，重名自动递增）与「删除」（沿用二次确认并进入回收站）；分支等本应用不存在的概念按项目 / 目录能力对应实现。
 - JSON 高亮美化：`src/utils.ts` 新增 `tokenizeJsonLine` 与 `isJsonText`，按行把格式化后的 JSON 切分为键、字符串、数字、布尔、null 与结构符号；响应区「美化」视图（合法 JSON 且 `content_kind=json`、行数不超过 3000）与「实际请求」的请求体预览按类型着色，新增主题变量 `--json-key / --json-string / --json-number / --json-boolean / --json-null / --json-punct`（浅色与深色各自适配），并为 `.code-line` 增加最小行高避免空行塌陷；「原始」视图保持纯文本不着色，非法 JSON 或超大响应自动回退纯文本。
 - 接口工作区布局重排：工作台顶部新增已打开接口标签栏 `RequestTabs.vue`（方法徽标、名称、未保存圆点、关闭按钮与新建按钮，支持中键关闭、滚轮横向滚动与激活标签自动滚入视野，切换他项目标签时同步切换项目），其下依次为功能区、请求方法 / URL 与发送保存行、参数页签、字段值编辑区与响应区；功能区提供「设计 / 调试 / 接口用例 / 一键压测 / Mock」五种真实模式，以及接口状态下拉与行内修改接口名（点击名称进入编辑，回车确认、Esc 取消），请求编辑区原有的名称与环境下拉框收敛到功能区与顶栏。
 - 接口状态持久化：`ApiDoc` 新增 `status` 字段（developing / done / deprecated，对应开发中 / 已完成 / 已废弃），`apis` 表新增 `status` 列并将 schema 升至 v5，旧库启动时自动补列并回填开发中，保存接口时规范化空值；协作分享包缺少该字段时按开发中归一化后再比较，避免旧分享包被误判为冲突；新增 Rust 单元测试 `api_status_persists_and_defaults` 覆盖默认值、修改与清空回退。
@@ -36,6 +39,9 @@
 
 ### 变更
 
+- 修复目录行「…」按钮带原生边框的问题：`.row-more` 样式此前写在 `App.vue` 的 `scoped` 样式块里，只能作用于 App 自身模板，`FolderNode.vue` 目录节点里的同名按钮拿不到样式而退回浏览器默认按钮外观；现将 `.row-more` 移到全局 `src/styles.css` 供两处共用，按钮在目录行与接口行均为无边框透明底、悬停浅灰底、聚焦显示主题色环。
+- 接口树目录行与接口行的行内操作收拢为「…」按钮：`FolderNode.vue` 目录行移除「接口 / 目录 / 改 / 删」四个小按钮，改为悬停行尾显示 `…` 图标按钮（`node.moreActions`），`FolderNode.vue` 目录内接口行与 `App.vue` 示例接口、项目根接口行同样在行尾悬停显示 `…`，点击后以按钮位置为锚点弹出对应右键菜单（目录菜单或接口菜单），与右键功能完全一致；两个菜单组件无需改动，原有右键入口保留。
+- 接口树接口行移除行尾「删」按钮：目录内接口（`FolderNode.vue`）、置顶示例接口与项目根接口（`App.vue`）不再在行尾显示删除按钮，删除统一改由右键菜单的「删除」入口执行（二次确认后进入回收站）；目录行的「删」按钮保持不变。
 - 表格列竖线与测试结果行末状态：全局 `.tbl` 增加列间竖线（`.tbl th + th, .tbl td + td { border-left: 1px solid var(--border) }`，首列不加线），响应头、Cookie、实际请求、历史记录、Mock 日志、回收站等所有表格统一生效；响应区「测试结果」卡片改为名称居左、结果说明（通过或失败原因）右对齐置于行末，失败时的期望 / 实际值仍显示在名称下方。
 - KV 编辑器去掉与表头重复的行内占位符：`KvEditor.vue` 中参数名、参数值、描述三个输入框不再设置 `placeholder`（表头已标明列名，避免空行里重复出现「Header 名称 / Header 值 / 说明」），改为 `aria-label` 保留无障碍名称；影响调试模式与设计模式下 Header、Query、Cookie、form-data、urlencoded 以及 Mock 响应头等所有复用位置。
 - 修复「认证」页签文本框左对齐问题：`AuthEditor.vue` 中 Bearer Token、Basic 用户名 / 密码、API Key 名称 / 值、OAuth2 Access Token 等文本框此前只有全局 `.input { width: 100% }`，在 flex 行内被撑满导致与固定 120px 标签重叠错位；现统一加 `.auth-input`（`flex: 0 0 280px; width: 280px`），并为行内标签设置 `flex: none`，所有认证方式的输入框与下拉框左边缘对齐到同一位置、宽度一致为 280px。

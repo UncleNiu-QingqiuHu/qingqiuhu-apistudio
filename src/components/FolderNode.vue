@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { t } from "../i18n";
-import { errText, useAppStore } from "../stores/app";
+import { useAppStore } from "../stores/app";
 import type { ApiDoc, Folder } from "../types";
 
 // 目录节点：folders / apis 由上层按当前项目传入（置顶示例接口也从同一套清单里渲染）
@@ -18,54 +18,27 @@ const collapsed = ref(false);
 const childFolders = computed(() => props.folders.filter((f) => f.parent_id === props.folder.id));
 const folderApis = computed(() => props.apis.filter((a) => a.folder_id === props.folder.id));
 
-async function addSubFolder() {
-  const name = await store.askText(t("folder.newTitle"), t("folder.newPrompt"), t("folder.newDefault"));
-  if (!name || !name.trim()) return;
-  try {
-    await store.createFolder(props.projectId, props.folder.id, name.trim());
-    collapsed.value = false;
-  } catch (e) {
-    store.notify(errText(e), "err");
-  }
+function openFolderMenu(e: MouseEvent) {
+  store.openFolderMenu(props.folder, e.clientX, e.clientY);
 }
 
-async function rename() {
-  const name = await store.askText(t("folder.renameTitle"), t("folder.renamePrompt"), props.folder.name);
-  if (!name || !name.trim()) return;
-  try {
-    await store.renameFolder(props.folder, name.trim());
-  } catch (e) {
-    store.notify(errText(e), "err");
-  }
-}
-
-async function remove() {
-  try {
-    await store.deleteFolder(props.folder);
-  } catch (e) {
-    store.notify(errText(e), "err");
-  }
-}
-
-async function newApi() {
-  // 在非当前项目的目录里新建接口时先切到该项目，保证顶部项目、环境与保存位置一致
-  if (props.projectId !== store.activeProjectId) {
-    try {
-      await store.selectProject(props.projectId);
-    } catch (e) {
-      store.notify(errText(e), "err");
-      return;
-    }
-  }
-  store.createTab({ folderId: props.folder.id });
+/** 行尾「…」按钮打开菜单：以按钮左下角为锚点，保证菜单紧贴触发按钮。 */
+function openFolderMenuAt(e: MouseEvent) {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  store.openFolderMenu(props.folder, Math.round(r.left), Math.round(r.bottom + 4));
 }
 
 function openApi(apiDoc: ApiDoc) {
   void store.openApi(apiDoc);
 }
 
-function removeApi(apiDoc: ApiDoc) {
-  void store.deleteApi(apiDoc);
+function openApiMenu(apiDoc: ApiDoc, e: MouseEvent) {
+  store.openApiMenu(apiDoc, e.clientX, e.clientY);
+}
+
+function openApiMenuAt(apiDoc: ApiDoc, e: MouseEvent) {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  store.openApiMenu(apiDoc, Math.round(r.left), Math.round(r.bottom + 4));
 }
 
 const apiPad = computed(() => `${props.depth * 14 + 16}px`);
@@ -73,14 +46,28 @@ const apiPad = computed(() => `${props.depth * 14 + 16}px`);
 
 <template>
   <div class="folder-node">
-    <div class="tree-row" :style="{ paddingLeft: `${props.depth * 14}px` }" @click="collapsed = !collapsed">
+    <div
+      class="tree-row folder-row"
+      :style="{ paddingLeft: `${props.depth * 14}px` }"
+      @click="collapsed = !collapsed"
+      @contextmenu.prevent.stop="openFolderMenu"
+    >
       <span class="caret">{{ collapsed ? "▸" : "▾" }}</span>
       <span class="tree-name ellipsis" :title="folder.name">{{ folder.name }}</span>
       <span class="tree-actions" @click.stop>
-        <button class="mini" :title="t('node.addApiTitle')" @click="newApi">{{ t("node.btnApi") }}</button>
-        <button class="mini" :title="t('node.addFolderTitle')" @click="addSubFolder">{{ t("node.btnFolder") }}</button>
-        <button class="mini" :title="t('node.renameTitle')" @click="rename">{{ t("node.btnRename") }}</button>
-        <button class="mini danger" :title="t('node.deleteTitle')" @click="remove">{{ t("node.btnDelete") }}</button>
+        <button
+          type="button"
+          class="row-more"
+          :title="t('node.moreActions')"
+          :aria-label="t('node.moreActions')"
+          @click="openFolderMenuAt"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+            <circle cx="5" cy="12" r="1.6" />
+            <circle cx="12" cy="12" r="1.6" />
+            <circle cx="19" cy="12" r="1.6" />
+          </svg>
+        </button>
       </span>
     </div>
     <div v-show="!collapsed">
@@ -100,11 +87,24 @@ const apiPad = computed(() => `${props.depth * 14 + 16}px`);
         :class="{ active: store.activeTab?.api_id === api.id }"
         :style="{ paddingLeft: apiPad }"
         @click="openApi(api)"
+        @contextmenu.prevent.stop="openApiMenu(api, $event)"
       >
         <span class="method" :class="`m-${api.method}`">{{ api.method }}</span>
         <span class="tree-name ellipsis" :title="api.url">{{ api.name }}</span>
         <span class="tree-actions" @click.stop>
-          <button class="mini danger" :title="t('node.deleteApiTitle')" @click="removeApi(api)">{{ t("node.btnDelete") }}</button>
+          <button
+            type="button"
+            class="row-more"
+            :title="t('node.moreActions')"
+            :aria-label="t('node.moreActions')"
+            @click="openApiMenuAt(api, $event)"
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+              <circle cx="5" cy="12" r="1.6" />
+              <circle cx="12" cy="12" r="1.6" />
+              <circle cx="19" cy="12" r="1.6" />
+            </svg>
+          </button>
         </span>
       </div>
       <div v-if="!childFolders.length && !folderApis.length" class="tree-empty" :style="{ paddingLeft: `${props.depth * 14 + 20}px` }">

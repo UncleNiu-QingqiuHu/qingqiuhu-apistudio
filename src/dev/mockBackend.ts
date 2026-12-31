@@ -682,6 +682,20 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       s.folders.push(created);
       return JSON.parse(JSON.stringify(created));
     }
+    case "move_folder": {
+      const id = Number(args.id);
+      const pid = Number(args.project_id);
+      const parentId = Number(args.parent_id);
+      const root = s.folders.find((f) => f.id === id);
+      if (!root) throw "目录不存在";
+      const ids = [id];
+      for (let i = 0; i < ids.length; i++) for (const f of s.folders) if (f.parent_id === ids[i]) ids.push(f.id);
+      if (parentId && ids.includes(parentId)) throw "不能把目录移动到其自身或子目录下";
+      root.parent_id = parentId;
+      for (const f of s.folders) if (ids.includes(f.id)) f.project_id = pid;
+      for (const a of s.apis) if (ids.includes(a.folder_id)) a.project_id = pid;
+      return null;
+    }
     case "delete_folder": {
       const root = Number(args.id);
       const ids = [root];

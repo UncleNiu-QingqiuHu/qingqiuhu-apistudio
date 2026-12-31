@@ -830,6 +830,47 @@ pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
     Ok(saved)
 }
 
+/// 收集目录及其全部子孙目录的 id（用于移动 / 删除前的范围校验）。
+pub fn folder_subtree_ids(conn: &Connection, id: i64) -> Result<Vec<i64>> {
+    let mut ids = vec![id];
+    let mut i = 0;
+    while i < ids.len() {
+        let children: Vec<i64> = {
+            let mut stmt = conn.prepare("SELECT id FROM folders WHERE parent_id = ?1")?;
+            let rows = stmt.query_map(params![ids[i]], |r| r.get(0))?;
+            rows.collect::<Result<Vec<_>>>()?
+        };
+        ids.extend(children);
+        i += 1;
+    }
+    Ok(ids)
+}
+
+/// 移动目录到指定项目与父目录（parent_id = 0 表示项目根目录）：子目录与未删除接口的归属项目一并跟随搬迁，
+/// 回收站中的接口保持在原项目内；调用方需先校验目标父目录不在当前目录子树内。
+pub fn move_folder(conn: &Connection, id: i64, target_project_id: i64, target_parent_id: i64) -> Result<()> {
+    write_tx(conn, |tx| {
+        let Some(folder) = get_folder(tx, id)? else { return Ok(()) };
+        let ids = folder_subtree_ids(tx, id)?;
+        let t = now();
+        tx.execute(
+            "UPDATE folders SET parent_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![target_parent_id, t, id],
+        )?;
+        for fid in &ids {
+            tx.execute(
+                "UPDATE folders SET project_id = ?1, updated_at = ?2 WHERE id = ?3",
+                params![target_project_id, t, fid],
+            )?;
+            tx.execute(
+                "UPDATE apis SET project_id = ?1 WHERE project_id = ?2 AND folder_id = ?3 AND deleted_at IS NULL",
+                params![target_project_id, folder.project_id, fid],
+            )?;
+        }
+        Ok(())
+    })
+}
+
 /// 删除目录及其全部子目录，目录内的接口一并删除。
 pub fn delete_folder(conn: &Connection, id: i64) -> Result<()> {
     write_tx(conn, |tx| {
@@ -2052,6 +2093,42 @@ mod tests {
         updated.status = "  ".into();
         save_api(&conn, &updated).unwrap();
         assert_eq!(get_api(&conn, created.id).unwrap().unwrap().status, API_STATUS_DEFAULT);
+    }
+
+    #[test]
+    fn move_folder_moves_subtree_and_apis_across_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = init(&dir.path().join("move.db")).unwrap();
+        let p1 = {
+            let saved = save_project(&conn, &Project { name: "源项目".into(), ..Default::default() }).unwrap();
+            saved.id
+        };
+        let p2 = save_project(&conn, &Project { name: "目标项目".into(), ..Default::default() }).unwrap().id;
+        let root = save_folder(&conn, &Folder { project_id: p1, parent_id: 0, name: "待移动".into(), ..Default::default() }).unwrap();
+        let child = save_folder(&conn, &Folder { project_id: p1, parent_id: root.id, name: "子目录".into(), ..Default::default() }).unwrap();
+        let target = save_folder(&conn, &Folder { project_id: p2, parent_id: 0, name: "目标目录".into(), ..Default::default() }).unwrap();
+        let api_a = save_api(&conn, &ApiDoc { project_id: p1, folder_id: root.id, name: "根接口".into(), ..Default::default() }).unwrap();
+        let api_b = save_api(&conn, &ApiDoc { project_id: p1, folder_id: child.id, name: "子接口".into(), ..Default::default() }).unwrap();
+        // 子树收集应包含目录自身与子目录
+        let mut ids = folder_subtree_ids(&conn, root.id).unwrap();
+        ids.sort();
+        let mut expect = vec![root.id, child.id];
+        expect.sort();
+        assert_eq!(ids, expect);
+        // 跨项目移动到目标目录下
+        move_folder(&conn, root.id, p2, target.id).unwrap();
+        let moved_root = get_folder(&conn, root.id).unwrap().unwrap();
+        let moved_child = get_folder(&conn, child.id).unwrap().unwrap();
+        assert_eq!((moved_root.project_id, moved_root.parent_id), (p2, target.id));
+        assert_eq!((moved_child.project_id, moved_child.parent_id), (p2, root.id));
+        assert_eq!(get_api(&conn, api_a.id).unwrap().unwrap().project_id, p2);
+        assert_eq!(get_api(&conn, api_b.id).unwrap().unwrap().project_id, p2);
+        assert!(list_folders(&conn, p1).unwrap().is_empty());
+        assert!(list_apis(&conn, p1).unwrap().is_empty());
+        // 同项目内换父目录：挂到项目根目录
+        move_folder(&conn, root.id, p2, 0).unwrap();
+        assert_eq!(get_folder(&conn, root.id).unwrap().unwrap().parent_id, 0);
+        assert_eq!(get_folder(&conn, child.id).unwrap().unwrap().parent_id, root.id);
     }
 
 }

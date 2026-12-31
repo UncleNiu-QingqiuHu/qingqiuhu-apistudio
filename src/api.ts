@@ -51,6 +51,8 @@ export const api = {
   listFolders: (project_id: number) => invoke<Folder[]>("list_folders", { project_id }),
   saveFolder: (folder: Folder) => invoke<Folder>("save_folder", { folder }),
   deleteFolder: (id: number) => invoke<void>("delete_folder", { id }),
+  moveFolder: (id: number, project_id: number, parent_id: number) =>
+    invoke<void>("move_folder", { id, project_id, parent_id }),
   listApis: (project_id: number) => invoke<ApiDoc[]>("list_apis", { project_id }),
   getApi: (id: number) => invoke<ApiDoc | null>("get_api", { id }),
   saveApi: (api: ApiDoc) => invoke<ApiDoc>("save_api", { api }),

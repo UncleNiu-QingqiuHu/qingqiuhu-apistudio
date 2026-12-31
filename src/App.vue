@@ -10,6 +10,8 @@ import type { ApiDoc, HistoryItem, ViewKey } from "./types";
 import FolderNode from "./components/FolderNode.vue";
 import RequestTab from "./components/RequestTab.vue";
 import RequestTabs from "./components/RequestTabs.vue";
+import ApiContextMenu from "./components/ApiContextMenu.vue";
+import FolderContextMenu from "./components/FolderContextMenu.vue";
 import ExportDialog from "./dialogs/ExportDialog.vue";
 import ImportDialog from "./dialogs/ImportDialog.vue";
 import AiPanel from "./components/AiPanel.vue";
@@ -402,6 +404,15 @@ function openApiRow(apiDoc: ApiDoc) {
   void store.openApi(apiDoc);
 }
 
+function openApiMenu(apiDoc: ApiDoc, e: MouseEvent) {
+  store.openApiMenu(apiDoc, e.clientX, e.clientY);
+}
+
+function openApiMenuAt(apiDoc: ApiDoc, e: MouseEvent) {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  store.openApiMenu(apiDoc, Math.round(r.left), Math.round(r.bottom + 4));
+}
+
 /** 当前打开的请求对应的接口行高亮为激活态。 */
 function isActiveApi(apiDoc: ApiDoc): boolean {
   return store.activeTab?.api_id === apiDoc.id;
@@ -546,11 +557,24 @@ function quickStart() {
               class="tree-row api-row examples-api"
               :class="{ active: isActiveApi(api) }"
               @click="openApiRow(api)"
+              @contextmenu.prevent.stop="openApiMenu(api, $event)"
             >
               <span class="method" :class="`m-${api.method}`">{{ api.method }}</span>
               <span class="tree-name ellipsis" :title="api.url">{{ api.name }}</span>
               <span class="tree-actions" @click.stop>
-                <button class="mini danger" :title="t('node.deleteApiTitle')" @click="store.deleteApi(api)">{{ t("node.btnDelete") }}</button>
+                <button
+                  type="button"
+                  class="row-more"
+                  :title="t('node.moreActions')"
+                  :aria-label="t('node.moreActions')"
+                  @click="openApiMenuAt(api, $event)"
+                >
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+                    <circle cx="5" cy="12" r="1.6" />
+                    <circle cx="12" cy="12" r="1.6" />
+                    <circle cx="19" cy="12" r="1.6" />
+                  </svg>
+                </button>
               </span>
             </div>
             <div v-if="!examplesApis.length" class="tree-empty">{{ t("side.examplesEmpty") }}</div>
@@ -575,11 +599,24 @@ function quickStart() {
             class="tree-row api-row root-api"
             :class="{ active: isActiveApi(api) }"
             @click="openApiRow(api)"
+            @contextmenu.prevent.stop="openApiMenu(api, $event)"
           >
             <span class="method" :class="`m-${api.method}`">{{ api.method }}</span>
             <span class="tree-name ellipsis" :title="api.url">{{ api.name }}</span>
             <span class="tree-actions" @click.stop>
-              <button class="mini danger" :title="t('node.deleteApiTitle')" @click="store.deleteApi(api)">{{ t("node.btnDelete") }}</button>
+              <button
+                type="button"
+                class="row-more"
+                :title="t('node.moreActions')"
+                :aria-label="t('node.moreActions')"
+                @click="openApiMenuAt(api, $event)"
+              >
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  <circle cx="5" cy="12" r="1.6" />
+                  <circle cx="12" cy="12" r="1.6" />
+                  <circle cx="19" cy="12" r="1.6" />
+                </svg>
+              </button>
             </span>
           </div>
           <div v-if="!rootFolders.length && !rootApis.length" class="empty side-empty">
@@ -747,6 +784,8 @@ function quickStart() {
       </div>
     </div>
 
+    <ApiContextMenu />
+    <FolderContextMenu />
     <ImportDialog v-model:open="importOpen" @imported="onImported" />
     <ExportDialog v-model:open="exportOpen" :project-id="store.activeProjectId" :project-name="store.activeProject?.name ?? ''" />
 

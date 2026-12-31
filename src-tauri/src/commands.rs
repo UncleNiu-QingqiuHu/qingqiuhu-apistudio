@@ -126,6 +126,36 @@ pub fn save_folder(state: State<'_, AppState>, folder: Folder) -> Result<Folder,
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub fn move_folder(
+    state: State<'_, AppState>,
+    id: i64,
+    project_id: i64,
+    parent_id: i64,
+) -> Result<(), String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    let folder = db::get_folder(&conn, id).map_err(|e| e.to_string())?.ok_or_else(|| "目录不存在".to_string())?;
+    if folder.project_id == project_id && folder.parent_id == parent_id {
+        return Ok(());
+    }
+    // 目标父目录不能是当前目录自身或子孙，且必须属于目标项目
+    let subtree = db::folder_subtree_ids(&conn, id).map_err(|e| e.to_string())?;
+    if parent_id != 0 {
+        if subtree.contains(&parent_id) {
+            return Err("不能把目录移动到其自身或子目录下".into());
+        }
+        let parent = db::get_folder(&conn, parent_id).map_err(|e| e.to_string())?.ok_or_else(|| "目标目录不存在".to_string())?;
+        if parent.project_id != project_id {
+            return Err("目标目录不属于目标项目".into());
+        }
+    }
+    let target_project = db::get_project(&conn, project_id).map_err(|e| e.to_string())?.ok_or_else(|| "目标项目不存在".to_string())?;
+    db::move_folder(&conn, id, project_id, parent_id).map_err(|e| e.to_string())?;
+    let detail = if folder.project_id == project_id { "移动到其它目录" } else { "移动到其它项目" };
+    let _ = db::add_changelog(&conn, project_id, "update", "folder", &folder.name, &format!("{detail}（{}）", target_project.name));
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub fn delete_folder(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let before = db::get_folder(&conn, id).ok().flatten();
