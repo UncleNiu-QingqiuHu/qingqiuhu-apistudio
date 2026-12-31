@@ -11,6 +11,8 @@ const props = defineProps<{
   projectId: number;
   folders: Folder[];
   apis: ApiDoc[];
+  /** 搜索过滤时强制展开目录，保证命中项可见 */
+  forceExpand?: boolean;
 }>();
 const store = useAppStore();
 const collapsed = ref(false);
@@ -70,7 +72,7 @@ const apiPad = computed(() => `${props.depth * 14 + 16}px`);
         </button>
       </span>
     </div>
-    <div v-show="!collapsed">
+    <div v-show="!collapsed || forceExpand">
       <FolderNode
         v-for="f in childFolders"
         :key="f.id"

@@ -25,7 +25,7 @@ const MODES: { key: ReqMode; labelKey: MessageKey }[] = [
   { key: "perf", labelKey: "req.mode.perf" },
   { key: "mock", labelKey: "req.mode.mock" },
 ];
-const STATUSES = ["developing", "done", "deprecated"] as const;
+const STATUSES = ["developing", "done", "modify", "deprecated"] as const;
 
 const statusOpen = ref(false);
 const statusRef = ref<HTMLElement | null>(null);
@@ -357,7 +357,6 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
   min-height: 44px;
   padding: 0 14px;
   border-bottom: 1px solid var(--border);
-  overflow: hidden;
   white-space: nowrap;
 }
 .mode-tabs {
@@ -428,6 +427,14 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, 
 .st-done > .status-dot,
 .status-dot.st-done {
   background: var(--ok);
+}
+.st-modify > .status-dot,
+.status-dot.st-modify {
+  background: #f59e0b;
+}
+.st-deprecated > .status-dot,
+.status-dot.st-deprecated {
+  background: #ef4444;
 }
 .status-caret {
   font-size: 10px;

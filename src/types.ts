@@ -70,7 +70,7 @@ export interface ApiDoc extends RequestSpec {
   folder_id: number;
   name: string;
   description: string;
-  /** 接口状态：developing / done / deprecated */
+  /** 接口状态：developing / done / modify / deprecated */
   status: string;
   sort_order: number;
   created_at: string;

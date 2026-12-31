@@ -9,7 +9,7 @@ import KvEditor from "./KvEditor.vue";
 const props = defineProps<{ tab: RequestTabState }>();
 const store = useAppStore();
 
-const STATUSES = ["developing", "done", "deprecated"] as const;
+const STATUSES = ["developing", "done", "modify", "deprecated"] as const;
 type DesignTab = "headers" | "query" | "body" | "assertions";
 const designTab = ref<DesignTab>("headers");
 

@@ -2,11 +2,11 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api } from "./api";
-import { t, toggleLocale, locale } from "./i18n";
-import { errText, useAppStore } from "./stores/app";
+import { t, toggleLocale, locale, type MessageKey } from "./i18n";
+import { emptySpec, errText, useAppStore } from "./stores/app";
 import { theme, toggleTheme } from "./theme";
 import { downloadPercent, initUpdater, updateStatus } from "./updater";
-import type { ApiDoc, HistoryItem, ViewKey } from "./types";
+import type { ApiDoc, HistoryItem, RequestSpec, ViewKey } from "./types";
 import FolderNode from "./components/FolderNode.vue";
 import RequestTab from "./components/RequestTab.vue";
 import RequestTabs from "./components/RequestTabs.vue";
@@ -43,9 +43,22 @@ const aiDragging = ref(false);
 const closeDialog = ref(false);
 const closeRemember = ref(true);
 let unlistenClose: UnlistenFn | null = null;
-// 接口树头部「新建」下拉菜单（新建接口 / 新建目录）
+// 接口树头部「+」新建面板（新建接口 / GraphQL / 目录 与 cURL、文件导入）
 const newMenuOpen = ref(false);
 const sideNewRef = ref<HTMLElement | null>(null);
+const newAddRef = ref<HTMLElement | null>(null);
+const newPanelPos = ref({ x: 0, y: 0 });
+const newPanelStyle = computed(() => {
+  const w = 392;
+  const x = Math.max(8, Math.min(newPanelPos.value.x - 40, window.innerWidth - w - 8));
+  const y = Math.max(8, Math.min(newPanelPos.value.y, window.innerHeight - 344));
+  return { left: `${x}px`, top: `${y}px` };
+});
+// 根目录 cURL 导入弹窗
+const curlOpen = ref(false);
+const curlText = ref("");
+const curlError = ref("");
+const curlBusy = ref(false);
 // 导航栏顶部「最近」浮层菜单（最近使用的请求）
 const recentOpen = ref(false);
 const recentItems = computed(() => store.history.slice(0, 12));
@@ -85,6 +98,18 @@ const sidebarWidth = ref(readSidebarWidth());
 const sideDragging = ref(false);
 // 置顶示例接口分组默认展开
 const examplesOpen = ref(true);
+// 接口树搜索：关键字（名称 / URL / 描述）与接口状态筛选，搜索时目录只保留命中路径并强制展开
+const searchText = ref("");
+const searchStatus = ref("");
+const SEARCH_STATUSES = ["developing", "done", "modify", "deprecated"] as const;
+const searching = computed(() => searchText.value.trim() !== "" || searchStatus.value !== "");
+// 状态筛选下拉：自绘弹层替代原生 select，选项带状态圆点
+const searchFilterOpen = ref(false);
+const searchFilterRef = ref<HTMLElement | null>(null);
+const searchStatusOptions = computed(() => [
+  { value: "", label: t("side.searchAll") },
+  ...SEARCH_STATUSES.map((s) => ({ value: s as string, label: statusLabel(s) })),
+]);
 
 function clampAiWidth(value: number): number {
   const rail = railCollapsed.value ? RAIL_WIDTH_COLLAPSED : RAIL_WIDTH;
@@ -170,6 +195,44 @@ const currentFolders = computed(() => {
 const rootFolders = computed(() => currentFolders.value.filter((f) => f.parent_id === 0));
 const rootApis = computed(() => store.apis.filter((a) => a.folder_id === 0));
 
+function statusLabel(status: string): string {
+  return t(`req.status.${status}` as MessageKey);
+}
+function pickSearchStatus(value: string) {
+  searchFilterOpen.value = false;
+  searchStatus.value = value;
+}
+function apiMatches(apiDoc: ApiDoc): boolean {
+  const st = searchStatus.value;
+  if (st && (apiDoc.status || "developing") !== st) return false;
+  const kw = searchText.value.trim().toLowerCase();
+  if (!kw) return true;
+  return [apiDoc.name, apiDoc.url, apiDoc.description, apiDoc.method].some((v) => (v || "").toLowerCase().includes(kw));
+}
+const visibleExamples = computed(() => (searching.value ? examplesApis.value.filter(apiMatches) : examplesApis.value));
+const matchedApis = computed(() => (searching.value ? store.apis.filter(apiMatches) : store.apis));
+const visibleFolders = computed(() => {
+  if (!searching.value) return currentFolders.value;
+  const keep = new Set<number>();
+  for (const a of matchedApis.value) {
+    let fid = a.folder_id;
+    while (fid) {
+      if (keep.has(fid)) break;
+      keep.add(fid);
+      fid = currentFolders.value.find((f) => f.id === fid)?.parent_id ?? 0;
+    }
+  }
+  return currentFolders.value.filter((f) => keep.has(f.id));
+});
+const visibleRootFolders = computed(() => visibleFolders.value.filter((f) => f.parent_id === 0));
+const visibleRootApis = computed(() => matchedApis.value.filter((a) => a.folder_id === 0));
+const searchEmpty = computed(() => searching.value && matchedApis.value.length === 0 && visibleExamples.value.length === 0);
+function clearSearch() {
+  searchText.value = "";
+  searchStatus.value = "";
+  searchFilterOpen.value = false;
+}
+
 function openQuickstart() {
   store.goto("quickstart");
 }
@@ -246,6 +309,10 @@ onUnmounted(() => {
 
 function toggleNewMenu() {
   if (!store.activeProject) return;
+  if (!newMenuOpen.value) {
+    const r = newAddRef.value?.getBoundingClientRect();
+    if (r) newPanelPos.value = { x: r.left, y: r.bottom + 8 };
+  }
   newMenuOpen.value = !newMenuOpen.value;
 }
 
@@ -255,6 +322,10 @@ function onDocPointerDown(e: PointerEvent) {
   if (newMenuOpen.value) {
     const el = sideNewRef.value;
     if (el && !el.contains(e.target as Node)) newMenuOpen.value = false;
+  }
+  if (searchFilterOpen.value) {
+    const el = searchFilterRef.value;
+    if (el && !el.contains(e.target as Node)) searchFilterOpen.value = false;
   }
   if (recentOpen.value) {
     const inside = !!target && typeof target.closest === "function" && target.closest("[data-recent]");
@@ -284,6 +355,92 @@ function pickNew(kind: "api" | "folder") {
   newMenuOpen.value = false;
   if (kind === "api") newRootApi();
   else void newRootFolder();
+}
+
+function newGraphqlRoot() {
+  newMenuOpen.value = false;
+  if (!store.activeProject) {
+    store.notify(t("store.needProject"), "err");
+    return;
+  }
+  store.createTab({
+    folderId: 0,
+    name: t("side.graphqlName"),
+    prefill: {
+      method: "POST",
+      body_type: "graphql",
+      body: '{\n  "query": "",\n  "variables": {}\n}',
+    },
+  });
+}
+
+function openCurlImport() {
+  newMenuOpen.value = false;
+  curlText.value = "";
+  curlError.value = "";
+  curlOpen.value = true;
+}
+
+function openImportDialog() {
+  newMenuOpen.value = false;
+  importOpen.value = true;
+}
+
+function curlSuggestName(url: string): string {
+  const clean = url.replace(/^(\{\{[^}]+\}\})+/, "").split("#")[0].split("?")[0];
+  const m = clean.match(/^https?:\/\/[^/]+(\/.*)?$/i);
+  const path = m ? (m[1] ?? "") : clean;
+  const seg = path.split("/").filter(Boolean).pop() ?? "";
+  if (!seg) return t("side.curlDefaultName");
+  try {
+    return decodeURIComponent(seg);
+  } catch {
+    return seg;
+  }
+}
+
+async function confirmCurlImport() {
+  if (curlBusy.value) return;
+  const pid = store.activeProjectId;
+  if (!pid) {
+    store.notify(t("store.needProject"), "err");
+    return;
+  }
+  const text = curlText.value.trim();
+  curlError.value = "";
+  if (!/^curl\b/i.test(text) && !/^https?:\/\//i.test(text)) {
+    curlError.value = t("side.curlNeed");
+    return;
+  }
+  curlBusy.value = true;
+  try {
+    let spec: RequestSpec;
+    if (/^https?:\/\//i.test(text)) {
+      spec = { ...emptySpec(), url: text };
+    } else {
+      spec = await api.parseCurl(text);
+    }
+    const saved = await api.saveApi({
+      id: 0,
+      project_id: pid,
+      folder_id: 0,
+      name: curlSuggestName(spec.url),
+      description: "",
+      status: "developing",
+      sort_order: 0,
+      created_at: "",
+      updated_at: "",
+      ...spec,
+    });
+    await store.reloadTreeFor(saved.project_id || pid);
+    curlOpen.value = false;
+    store.notify(t("side.curlSaved", { name: saved.name }), "ok");
+    await store.openApi(saved);
+  } catch (err) {
+    curlError.value = t("side.curlInvalid", { err: errText(err) });
+  } finally {
+    curlBusy.value = false;
+  }
 }
 
 async function chooseClose(action: "tray" | "exit") {
@@ -515,9 +672,69 @@ function quickStart() {
         <span class="ellipsis side-title" :title="store.activeProject?.name ?? t('side.noProject')">
           {{ store.activeProject?.name ?? t("side.noProject") }}
         </span>
+      </div>
+      <div class="side-search">
+        <div class="search-box">
+          <svg class="search-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.2-3.2" />
+          </svg>
+          <input
+            v-model="searchText"
+            class="search-input"
+            type="text"
+            :placeholder="t('side.searchPh')"
+            :aria-label="t('side.searchPh')"
+            :disabled="!store.activeProject"
+            @keydown.esc="clearSearch"
+          />
+          <button
+            v-if="searchText"
+            type="button"
+            class="search-clear"
+            :title="t('side.searchClear')"
+            :aria-label="t('side.searchClear')"
+            @click="clearSearch"
+          >
+            ×
+          </button>
+          <div ref="searchFilterRef" class="search-filter">
+            <button
+              type="button"
+              class="search-filter-btn"
+              :title="t('side.searchFilter')"
+              :aria-label="t('side.searchFilter')"
+              :aria-expanded="searchFilterOpen"
+              :disabled="!store.activeProject"
+              @click="searchFilterOpen = !searchFilterOpen"
+            >
+              <span class="search-dot" :class="searchStatus ? `st-${searchStatus}` : 'dot-all'" aria-hidden="true"></span>
+              <span>{{ searchStatus ? statusLabel(searchStatus) : t("side.searchAll") }}</span>
+              <svg class="search-caret" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+            <div v-if="searchFilterOpen" class="search-filter-menu" role="listbox">
+              <button
+                v-for="opt in searchStatusOptions"
+                :key="opt.value"
+                type="button"
+                role="option"
+                class="search-opt"
+                :class="{ active: searchStatus === opt.value }"
+                :aria-selected="searchStatus === opt.value"
+                @click="pickSearchStatus(opt.value)"
+              >
+                <span class="search-dot" :class="opt.value ? `st-${opt.value}` : 'dot-all'" aria-hidden="true"></span>
+                <span>{{ opt.label }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
         <div ref="sideNewRef" class="side-new">
           <button
-            class="btn xs"
+            ref="newAddRef"
+            class="search-add"
             type="button"
             :title="t('side.newMenuTitle')"
             :aria-label="t('side.newMenuTitle')"
@@ -525,11 +742,52 @@ function quickStart() {
             :disabled="!store.activeProject"
             @click="toggleNewMenu"
           >
-            + {{ t("side.newBtn") }} ▾
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
           </button>
-          <div v-if="newMenuOpen" class="side-new-menu" role="menu">
-            <button type="button" role="menuitem" @click="pickNew('api')">{{ t("side.newApiTitle") }}</button>
-            <button type="button" role="menuitem" @click="pickNew('folder')">{{ t("side.newFolderTitle") }}</button>
+          <div v-if="newMenuOpen" class="new-panel" :style="newPanelStyle" role="menu">
+            <div class="new-panel-title">{{ t("side.addPanelTitle") }}</div>
+            <div class="new-grid">
+              <button type="button" class="new-card" role="menuitem" @click="pickNew('api')">
+                <span class="new-badge badge-http" aria-hidden="true">H</span>
+                <span class="ellipsis">{{ t("side.newHttp") }}</span>
+              </button>
+              <button type="button" class="new-card" role="menuitem" @click="newGraphqlRoot">
+                <span class="new-badge badge-gql" aria-hidden="true">G</span>
+                <span class="ellipsis">{{ t("side.newGraphql") }}</span>
+              </button>
+              <button type="button" class="new-card span2" role="menuitem" @click="pickNew('folder')">
+                <span class="new-badge badge-dir" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+                  </svg>
+                </span>
+                <span class="ellipsis">{{ t("side.newFolderTitle") }}</span>
+              </button>
+            </div>
+            <div class="new-panel-title">{{ t("side.importTitle") }}</div>
+            <div class="new-grid">
+              <button type="button" class="new-card" role="menuitem" @click="openCurlImport">
+                <span class="new-badge badge-curl" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 3v12" />
+                    <path d="m7 10 5 5 5-5" />
+                    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                  </svg>
+                </span>
+                <span class="ellipsis">{{ t("side.importCurl") }}</span>
+              </button>
+              <button type="button" class="new-card" role="menuitem" :title="t('side.importOtherHint')" @click="openImportDialog">
+                <span class="new-badge badge-file" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 3v5h5" />
+                    <path d="M6 3h8l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
+                  </svg>
+                </span>
+                <span class="ellipsis">{{ t("side.importOther") }}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -545,14 +803,14 @@ function quickStart() {
           <span class="ellipsis qs-entry-text">{{ t("quick.entry") }}</span>
         </button>
 
-        <div v-if="examplesFolder" class="examples-block">
+        <div v-if="examplesFolder && (!searching || visibleExamples.length)" class="examples-block">
           <div class="tree-row examples-head" @click="examplesOpen = !examplesOpen">
             <span class="caret">{{ examplesOpen ? "▾" : "▸" }}</span>
             <span class="tree-name ellipsis" :title="t('side.examplesTitle')">{{ t("side.examplesTitle") }}</span>
           </div>
           <template v-if="examplesOpen">
             <div
-              v-for="api in examplesApis"
+              v-for="api in visibleExamples"
               :key="api.id"
               class="tree-row api-row examples-api"
               :class="{ active: isActiveApi(api) }"
@@ -577,24 +835,25 @@ function quickStart() {
                 </button>
               </span>
             </div>
-            <div v-if="!examplesApis.length" class="tree-empty">{{ t("side.examplesEmpty") }}</div>
+            <div v-if="!visibleExamples.length" class="tree-empty">{{ t("side.examplesEmpty") }}</div>
           </template>
         </div>
 
-        <div class="tree-sep" aria-hidden="true"></div>
+        <div v-if="!searching || !searchEmpty" class="tree-sep" aria-hidden="true"></div>
 
         <template v-if="store.activeProject">
           <FolderNode
-            v-for="f in rootFolders"
+            v-for="f in visibleRootFolders"
             :key="f.id"
             :folder="f"
             :depth="0"
             :project-id="store.activeProjectId"
-            :folders="currentFolders"
-            :apis="store.apis"
+            :folders="visibleFolders"
+            :apis="matchedApis"
+            :force-expand="searching"
           />
           <div
-            v-for="api in rootApis"
+            v-for="api in visibleRootApis"
             :key="api.id"
             class="tree-row api-row root-api"
             :class="{ active: isActiveApi(api) }"
@@ -619,7 +878,8 @@ function quickStart() {
               </button>
             </span>
           </div>
-          <div v-if="!rootFolders.length && !rootApis.length" class="empty side-empty">
+          <div v-if="searchEmpty" class="side-search-empty">{{ t("side.searchEmpty") }}</div>
+          <div v-else-if="!searching && !rootFolders.length && !rootApis.length" class="empty side-empty">
             <span>{{ t("side.projectEmpty") }}</span>
             <button class="btn sm" @click="newRootApi">{{ t("side.firstApi") }}</button>
           </div>
@@ -786,6 +1046,26 @@ function quickStart() {
 
     <ApiContextMenu />
     <FolderContextMenu />
+    <div v-if="curlOpen" class="modal-mask" @click.self="curlOpen = false">
+      <div class="modal wide">
+        <div class="modal-head">{{ t("side.curlTitle") }}</div>
+        <div class="modal-body">
+          <p class="muted small" style="margin: 0 0 8px; line-height: 1.6">{{ t("side.curlTip") }}</p>
+          <textarea
+            v-model="curlText"
+            class="textarea code-area"
+            rows="7"
+            :placeholder="t('side.curlPh')"
+            @input="curlError = ''"
+          ></textarea>
+          <div v-if="curlError" class="pill err" style="margin-top: 8px">{{ curlError }}</div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" @click="curlOpen = false">{{ t("common.cancel") }}</button>
+          <button class="btn primary" :disabled="curlBusy" @click="confirmCurlImport">{{ t("common.save") }}</button>
+        </div>
+      </div>
+    </div>
     <ImportDialog v-model:open="importOpen" @imported="onImported" />
     <ExportDialog v-model:open="exportOpen" :project-id="store.activeProjectId" :project-name="store.activeProject?.name ?? ''" />
 
@@ -1242,9 +1522,283 @@ function quickStart() {
   font-weight: 650;
   font-size: 14px;
 }
+.side-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  flex: none;
+}
+.search-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--input-bg);
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.search-box:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+.search-ico {
+  flex: none;
+  color: var(--muted);
+}
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.search-input::placeholder {
+  color: var(--muted);
+}
+.search-input:disabled {
+  cursor: not-allowed;
+}
+.search-clear {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--ghost-hover);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.search-clear:hover {
+  color: var(--text);
+}
+.search-filter {
+  position: relative;
+  flex: none;
+  padding-left: 5px;
+  border-left: 1px solid var(--border);
+}
+.search-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.search-dot.dot-all {
+  color: var(--muted);
+}
+.search-dot.st-developing {
+  color: var(--primary);
+}
+.search-dot.st-done {
+  color: var(--m-get);
+}
+.search-dot.st-modify {
+  color: #f59e0b;
+}
+.search-dot.st-deprecated {
+  color: #ef4444;
+}
+.search-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.search-filter-btn:hover {
+  background: var(--row-hover);
+  color: var(--text);
+}
+.search-filter-btn:disabled {
+  cursor: not-allowed;
+}
+.search-caret {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.12s;
+}
+.search-filter-btn[aria-expanded="true"] .search-caret {
+  transform: rotate(180deg);
+}
+.search-filter-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: -4px;
+  z-index: 230;
+  min-width: 124px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--modal-shadow);
+}
+.search-opt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.search-opt:hover {
+  background: var(--row-hover);
+}
+.search-opt.active {
+  color: var(--primary);
+  font-weight: 600;
+}
+.search-add {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: #ff8a00;
+  color: #fff;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.search-add:hover {
+  background: #ea7a00;
+}
+.search-add:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.search-add:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+.side-search-empty {
+  padding: 18px 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
 .side-new {
   position: relative;
   flex: none;
+}
+.new-panel {
+  position: fixed;
+  z-index: 220;
+  width: 392px;
+  max-width: calc(100vw - 16px);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px var(--modal-shadow);
+  cursor: default;
+}
+.new-panel-title {
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 2px 2px 0;
+}
+.new-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.new-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  height: 42px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.new-card:hover {
+  border-color: var(--primary);
+  background: var(--row-hover);
+}
+.new-card:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+.new-card.span2 {
+  grid-column: 1 / -1;
+}
+.new-badge {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+.badge-http {
+  background: #e5484d;
+}
+.badge-gql {
+  background: #e535ab;
+}
+.badge-dir {
+  background: #8b5cf6;
+}
+.badge-curl {
+  background: #f97316;
+}
+.badge-file {
+  background: #3b82f6;
 }
 .side-new-menu {
   position: absolute;
