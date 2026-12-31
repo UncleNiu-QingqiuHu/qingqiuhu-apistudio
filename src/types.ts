@@ -70,6 +70,8 @@ export interface ApiDoc extends RequestSpec {
   folder_id: number;
   name: string;
   description: string;
+  /** 接口状态：developing / done / deprecated */
+  status: string;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -340,6 +342,8 @@ export interface SendRequestPayload {
 // ------------------------- 前端本地类型 -------------------------
 
 export type ReqTabKey = "params" | "headers" | "cookies" | "auth" | "body" | "pre" | "post" | "assertions";
+/** 接口页功能模式：设计 / 调试 / 接口用例 / 一键压测 / Mock */
+export type ReqMode = "design" | "debug" | "cases" | "perf" | "mock";
 export type RespTabKey = "body" | "headers" | "cookies" | "request" | "tests" | "console";
 export type RespView = "pretty" | "raw" | "preview";
 
@@ -350,6 +354,8 @@ export interface RequestTabState {
   folder_id: number;
   name: string;
   description: string;
+  status: string;
+  mode: ReqMode;
   spec: RequestSpec;
   dirty: boolean;
   sending: boolean;

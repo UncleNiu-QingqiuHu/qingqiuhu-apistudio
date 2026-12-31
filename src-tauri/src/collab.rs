@@ -147,6 +147,10 @@ fn api_same(a: &ApiDoc, b: &ApiDoc) -> bool {
         c.sort_order = 0;
         c.created_at.clear();
         c.updated_at.clear();
+        // 旧分享包没有 status 字段，与本地默认状态对齐，避免被误判为冲突
+        if c.status.trim().is_empty() {
+            c.status = crate::db::API_STATUS_DEFAULT.to_string();
+        }
         serde_json::to_string(&c).unwrap_or_default()
     };
     normalize(a) == normalize(b)

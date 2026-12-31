@@ -243,6 +243,9 @@ pub struct ApiDoc {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// 接口状态：developing（开发中）/ done（已完成）/ deprecated（已废弃），空值按 developing 处理
+    #[serde(default)]
+    pub status: String,
     #[serde(default)]
     pub sort_order: i64,
     #[serde(flatten)]

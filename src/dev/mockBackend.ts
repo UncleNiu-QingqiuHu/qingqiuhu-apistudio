@@ -125,6 +125,7 @@ function seed() {
     folder_id: 0,
     name: "未命名接口",
     description: "",
+    status: "developing",
     sort_order: 0,
     created_at: t0,
     updated_at: t0,
@@ -710,7 +711,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     case "save_api": {
       const a = args.api as ApiDoc;
       if (!a.url?.trim()) throw "接口 URL 不能为空";
-      const clean: ApiDoc = { ...a, name: a.name?.trim() || "未命名接口" };
+      const clean: ApiDoc = { ...a, name: a.name?.trim() || "未命名接口", status: a.status?.trim() || "developing" };
       if (clean.id) {
         const idx = s.apis.findIndex((x) => x.id === clean.id);
         if (idx < 0) throw "接口不存在";
@@ -756,6 +757,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
           project_id: t.project_id,
           folder_id: folderOk ? t.folder_id : 0,
           name: t.name,
+          status: "developing",
           method: t.method,
           url: t.url,
           created_at: nowIso(),
@@ -965,7 +967,7 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       let apiCount = 0;
       let folderCount = 0;
       const pushDoc = (over: Partial<ApiDoc>) => {
-        s.apis.push({ ...emptySpec(), id: nextId(), project_id: pid, folder_id: 0, name: "未命名接口", description: "", sort_order: 0, created_at: nowIso(), updated_at: nowIso(), ...over });
+        s.apis.push({ ...emptySpec(), status: "developing", id: nextId(), project_id: pid, folder_id: 0, name: "未命名接口", description: "", sort_order: 0, created_at: nowIso(), updated_at: nowIso(), ...over });
         apiCount++;
       };
       if (parsed.format === "qingqiuhu-apistudio" && Array.isArray(parsed.apis)) {

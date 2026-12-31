@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::model::*;
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 /// 内置示例接口的目录名与 meta 标记键。
 ///
@@ -175,6 +175,7 @@ fn create_schema(conn: &Connection) -> Result<()> {
             folder_id   INTEGER NOT NULL DEFAULT 0,
             name        TEXT NOT NULL,
             description TEXT NOT NULL DEFAULT '',
+            status      TEXT NOT NULL DEFAULT 'developing',
             sort_order  INTEGER NOT NULL DEFAULT 0,
             spec        TEXT NOT NULL,
             created_at  TEXT NOT NULL,
@@ -263,6 +264,10 @@ fn create_schema(conn: &Connection) -> Result<()> {
         conn.execute("ALTER TABLE apis ADD COLUMN deleted_at TEXT", [])?;
     }
     conn.execute("CREATE INDEX IF NOT EXISTS idx_apis_deleted ON apis(deleted_at)", [])?;
+    // schema v5：接口状态列（开发中 / 已完成 / 已废弃），旧库补列并按开发中回填
+    if !has_column(conn, "apis", "status")? {
+        conn.execute("ALTER TABLE apis ADD COLUMN status TEXT NOT NULL DEFAULT 'developing'", [])?;
+    }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
 }
@@ -858,21 +863,31 @@ pub fn delete_folder(conn: &Connection, id: i64) -> Result<()> {
 // 接口
 // ---------------------------------------------------------------------------
 
-const API_COLS: &str = "id, project_id, folder_id, name, description, sort_order, spec, created_at, updated_at";
+const API_COLS: &str = "id, project_id, folder_id, name, description, status, sort_order, spec, created_at, updated_at";
+
+/// 接口状态默认值：开发中。
+pub const API_STATUS_DEFAULT: &str = "developing";
+
+fn normalize_api_status(raw: &str) -> String {
+    let s = raw.trim();
+    if s.is_empty() { API_STATUS_DEFAULT.to_string() } else { s.to_string() }
+}
 
 fn row_to_api(row: &rusqlite::Row<'_>) -> Result<ApiDoc> {
-    let spec_raw: String = row.get(6)?;
+    let spec_raw: String = row.get(7)?;
     let spec: RequestSpec = from_json(&spec_raw);
+    let status: String = row.get(5)?;
     Ok(ApiDoc {
         id: row.get(0)?,
         project_id: row.get(1)?,
         folder_id: row.get(2)?,
         name: row.get(3)?,
         description: row.get(4)?,
-        sort_order: row.get(5)?,
+        status: normalize_api_status(&status),
+        sort_order: row.get(6)?,
         spec,
-        created_at: row.get(7)?,
-        updated_at: row.get(8)?,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
     })
 }
 
@@ -898,19 +913,21 @@ pub fn save_api(conn: &Connection, a: &ApiDoc) -> Result<ApiDoc> {
     if saved.spec.body_type.trim().is_empty() {
         saved.spec.body_type = "none".into();
     }
+    saved.status = normalize_api_status(&a.status);
     if saved.project_id == 0 {
         saved.project_id = conn.query_row("SELECT id FROM projects ORDER BY id ASC LIMIT 1", [], |r| r.get(0))?;
     }
     saved.updated_at = t.clone();
     if a.id == 0 {
         conn.execute(
-            "INSERT INTO apis (project_id, folder_id, name, description, sort_order, spec, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO apis (project_id, folder_id, name, description, status, sort_order, spec, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 saved.project_id,
                 saved.folder_id,
                 saved.name,
                 saved.description,
+                saved.status,
                 saved.sort_order,
                 to_json(&saved.spec),
                 t,
@@ -930,12 +947,13 @@ pub fn save_api(conn: &Connection, a: &ApiDoc) -> Result<ApiDoc> {
         }
         conn.execute(
             "UPDATE apis SET project_id = ?1, folder_id = ?2, name = ?3, description = ?4,
-                    sort_order = ?5, spec = ?6, updated_at = ?7 WHERE id = ?8",
+                    status = ?5, sort_order = ?6, spec = ?7, updated_at = ?8 WHERE id = ?9",
             params![
                 saved.project_id,
                 saved.folder_id,
                 saved.name,
                 saved.description,
+                saved.status,
                 saved.sort_order,
                 to_json(&saved.spec),
                 saved.updated_at,
@@ -1994,6 +2012,8 @@ mod tests {
         }
         let conn = init(&path).unwrap();
         assert!(has_column(&conn, "apis", "deleted_at").unwrap());
+        // schema v5：旧库补 status 列并按开发中回填
+        assert!(has_column(&conn, "apis", "status").unwrap());
         let idx: i64 = conn.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_apis_deleted'",
             [],
@@ -2004,12 +2024,34 @@ mod tests {
         let apis = list_apis(&conn, 1).unwrap();
         // 升级时旧接口原样保留，同时按新规则为老库补种 6 个示例接口
         assert_eq!(apis.len(), 7);
-        assert!(apis.iter().any(|a| a.name == "旧接口"));
+        let legacy = apis.iter().find(|a| a.name == "旧接口").unwrap();
+        assert_eq!(legacy.status, API_STATUS_DEFAULT);
         drop(conn);
         // 再次打开不应报错（补列与建索引均幂等，且示例不重复写入）
         let conn = init(&path).unwrap();
         assert!(has_column(&conn, "apis", "deleted_at").unwrap());
         assert_eq!(list_apis(&conn, 1).unwrap().len(), 7);
+    }
+
+    #[test]
+    fn api_status_persists_and_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = init(&dir.path().join("status.db")).unwrap();
+        let project_id = list_projects(&conn).unwrap()[0].id;
+        let base = ApiDoc { project_id, name: "状态接口".into(), ..Default::default() };
+        // 未指定状态时落库为开发中
+        let created = save_api(&conn, &base).unwrap();
+        assert_eq!(created.status, API_STATUS_DEFAULT);
+        assert_eq!(get_api(&conn, created.id).unwrap().unwrap().status, API_STATUS_DEFAULT);
+        // 修改状态后重新读取保持一致
+        let mut updated = created.clone();
+        updated.status = "done".into();
+        save_api(&conn, &updated).unwrap();
+        assert_eq!(get_api(&conn, created.id).unwrap().unwrap().status, "done");
+        // 清空状态回退为开发中
+        updated.status = "  ".into();
+        save_api(&conn, &updated).unwrap();
+        assert_eq!(get_api(&conn, created.id).unwrap().unwrap().status, API_STATUS_DEFAULT);
     }
 
 }

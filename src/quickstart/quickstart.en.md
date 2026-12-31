@@ -38,7 +38,11 @@ Assertions, scripts and the response viewer are the core of debugging: encode re
 
 ## One-click load testing
 
-This version does not ship a built-in one-click load-testing panel yet: if you need concurrent load testing, generate curl, Python or Go code for the current request and hand it to an external load-testing tool, or use a test suite under Automated tests to validate responses in batches.
+Switch to Load Test in the mode bar at the top of the request page, set concurrency and total requests and click Start: the panel fires concurrent requests using the current request definition, shows live progress, and reports success rate, QPS, total time, average latency and P50 / P95 / P99 / max latency, together with status-code distribution, latency buckets and error samples.
+
+- Load-test traffic is not written to request history and does not write back environment variables, so regular debugging records and variable values stay clean.
+- You can click Stop at any time; statistics are still computed from the samples already completed.
+- To validate response content, switch to Cases and turn the current assertions into repeatable test cases.
 
 ## Automated tests
 

@@ -9,6 +9,7 @@ import { downloadPercent, initUpdater, updateStatus } from "./updater";
 import type { ApiDoc, HistoryItem, ViewKey } from "./types";
 import FolderNode from "./components/FolderNode.vue";
 import RequestTab from "./components/RequestTab.vue";
+import RequestTabs from "./components/RequestTabs.vue";
 import ExportDialog from "./dialogs/ExportDialog.vue";
 import ImportDialog from "./dialogs/ImportDialog.vue";
 import AiPanel from "./components/AiPanel.vue";
@@ -657,7 +658,12 @@ function quickStart() {
         <main class="main">
           <template v-if="store.currentView === 'workbench'">
             <div class="workbench-body">
-              <RequestTab v-if="store.activeTab" :key="store.activeTab.key" :tab="store.activeTab" />
+              <template v-if="store.tabs.length">
+                <RequestTabs />
+                <div class="workbench-pane">
+                  <RequestTab v-if="store.activeTab" :key="store.activeTab.key" :tab="store.activeTab" />
+                </div>
+              </template>
               <div v-else class="empty welcome">
                 <h3>{{ t("welcome.title") }}</h3>
                 <p>{{ t("welcome.desc") }}</p>
@@ -1452,6 +1458,15 @@ function quickStart() {
 .workbench-body {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.workbench-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
 .welcome {

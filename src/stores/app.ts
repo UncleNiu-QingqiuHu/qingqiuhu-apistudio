@@ -417,6 +417,8 @@ export const useAppStore = defineStore("app", () => {
       folder_id: init?.apiDoc?.folder_id ?? init?.folderId ?? 0,
       name: init?.apiDoc?.name ?? init?.name ?? t("common.unnamedApi"),
       description: init?.apiDoc?.description ?? "",
+      status: init?.apiDoc?.status || "developing",
+      mode: "debug",
       spec,
       dirty: !init?.apiDoc,
       sending: false,
@@ -445,6 +447,7 @@ export const useAppStore = defineStore("app", () => {
         existing.spec = pickSpec(apiDoc);
         existing.name = apiDoc.name;
         existing.description = apiDoc.description;
+        existing.status = apiDoc.status || "developing";
         existing.folder_id = apiDoc.folder_id;
       }
       return;
@@ -465,6 +468,17 @@ export const useAppStore = defineStore("app", () => {
       }
     }
     createTab({ name: item.name || t("history.historyRequest"), prefill: { method: item.method, url: item.url } });
+  }
+
+  /** 切换到指定标签页；标签属于其它项目时同步切换项目，保证环境与接口树上下文一致。 */
+  async function activateTab(key: string) {
+    const tab = tabs.value.find((x) => x.key === key);
+    if (!tab) return;
+    activeTabKey.value = key;
+    currentView.value = "workbench";
+    if (tab.project_id && tab.project_id !== activeProjectId.value && projects.value.some((p) => p.id === tab.project_id)) {
+      await selectProject(tab.project_id);
+    }
   }
 
   function closeTab(key: string) {
@@ -499,6 +513,7 @@ export const useAppStore = defineStore("app", () => {
         folder_id: tab.folder_id,
         name: tab.name.trim() || t("common.unnamedApi"),
         description: tab.description,
+        status: tab.status || "developing",
         sort_order: 0,
         created_at: "",
         updated_at: "",
@@ -506,6 +521,7 @@ export const useAppStore = defineStore("app", () => {
       const saved = await api.saveApi(doc);
       tab.api_id = saved.id;
       tab.name = saved.name;
+      tab.status = saved.status || "developing";
       tab.folder_id = saved.folder_id;
       tab.project_id = saved.project_id;
       tab.dirty = false;
@@ -634,6 +650,7 @@ export const useAppStore = defineStore("app", () => {
     createTab,
     openApi,
     openHistoryItem,
+    activateTab,
     closeTab,
     closeTabGuarded,
     touch,

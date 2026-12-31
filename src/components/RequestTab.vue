@@ -1,18 +1,37 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { t } from "../i18n";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { t, type MessageKey } from "../i18n";
 import { useAppStore } from "../stores/app";
-import type { KV, RequestTabState } from "../types";
+import type { KV, ReqMode, RequestTabState } from "../types";
 import CodeGenDialog from "../dialogs/CodeGenDialog.vue";
 import AssertEditor from "./AssertEditor.vue";
 import AuthEditor from "./AuthEditor.vue";
+import CasesPanel from "./CasesPanel.vue";
+import DesignPanel from "./DesignPanel.vue";
 import KvEditor from "./KvEditor.vue";
 import MethodSelect from "./MethodSelect.vue";
+import MockPanel from "./MockPanel.vue";
+import PerfPanel from "./PerfPanel.vue";
 import ResponsePane from "./ResponsePane.vue";
 
 const props = defineProps<{ tab: RequestTabState }>();
 const store = useAppStore();
 const codegenOpen = ref(false);
+
+const MODES: { key: ReqMode; labelKey: MessageKey }[] = [
+  { key: "design", labelKey: "req.mode.design" },
+  { key: "debug", labelKey: "req.mode.debug" },
+  { key: "cases", labelKey: "req.mode.cases" },
+  { key: "perf", labelKey: "req.mode.perf" },
+  { key: "mock", labelKey: "req.mode.mock" },
+];
+const STATUSES = ["developing", "done", "deprecated"] as const;
+
+const statusOpen = ref(false);
+const statusRef = ref<HTMLElement | null>(null);
+const editingName = ref(false);
+const nameDraft = ref("");
+const nameInput = ref<HTMLInputElement | null>(null);
 
 const paramCount = computed(() => countEnabled(props.tab.spec.query));
 const headerCount = computed(() => countEnabled(props.tab.spec.headers));
@@ -21,6 +40,10 @@ const assertionCount = computed(() => props.tab.spec.assertions.filter((a) => a.
 
 function countEnabled(rows: KV[]): number {
   return rows.filter((r) => r.enabled && r.key.trim()).length;
+}
+
+function statusLabel(value: string): string {
+  return t(`req.status.${value}` as MessageKey);
 }
 
 const bodyPlaceholder = computed(() => {
@@ -50,140 +73,269 @@ function save() {
   void store.saveTab(props.tab);
 }
 
-function onEnvChange(e: Event) {
-  void store.selectEnv(Number((e.target as HTMLSelectElement).value));
+function onUrlEnter() {
+  if (props.tab.mode === "debug") send();
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if (props.tab.mode !== "debug") return;
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
     e.stopPropagation();
     send();
   }
 }
+
+function pickStatus(s: string) {
+  statusOpen.value = false;
+  if (props.tab.status === s) return;
+  props.tab.status = s;
+  mark();
+}
+
+async function startNameEdit() {
+  nameDraft.value = props.tab.name;
+  editingName.value = true;
+  await nextTick();
+  nameInput.value?.focus();
+  nameInput.value?.select();
+}
+
+function commitName() {
+  if (!editingName.value) return;
+  const next = nameDraft.value.trim();
+  if (next && next !== props.tab.name) {
+    props.tab.name = next;
+    mark();
+  }
+  editingName.value = false;
+}
+
+function cancelName() {
+  editingName.value = false;
+}
+
+function onDocPointerDown(e: PointerEvent) {
+  if (!statusOpen.value) return;
+  const el = statusRef.value;
+  if (el && !el.contains(e.target as Node)) statusOpen.value = false;
+}
+
+onMounted(() => document.addEventListener("pointerdown", onDocPointerDown, true));
+onUnmounted(() => document.removeEventListener("pointerdown", onDocPointerDown, true));
 </script>
 
 <template>
   <div class="rt" @keydown="onKeydown">
-    <div class="rt-head" @input="mark" @change="mark">
-      <div class="row">
-        <input v-model="tab.name" class="input name-input" :placeholder="t('req.namePh')" />
-        <select class="select env-select" :value="store.activeEnvId" :title="t('req.envTitle')" @change="onEnvChange">
-          <option v-for="e in store.environments" :key="e.id" :value="e.id">{{ t("top.envPrefix", { name: e.name }) }}</option>
-        </select>
-        <span v-if="tab.dirty" class="pill warn">{{ t("req.unsaved") }}</span>
-        <span v-if="tab.api_id" class="muted small">#{{ tab.api_id }}</span>
-        <span class="spacer"></span>
-        <button class="btn" :title="t('req.codegenTitle')" @click="codegenOpen = true">{{ t("req.codegen") }}</button>
-        <button class="btn" @click="save">{{ t("req.save") }}</button>
-        <button class="btn primary" :disabled="tab.sending" @click="send">{{ tab.sending ? t("req.sending") : t("req.send") }}</button>
+    <!-- 功能区：设计 / 调试 / 接口用例 / 一键压测 / Mock + 接口状态 + 修改接口名 -->
+    <div class="mode-bar">
+      <div class="mode-tabs" role="tablist">
+        <button
+          v-for="m in MODES"
+          :key="m.key"
+          type="button"
+          class="mode-tab"
+          :class="{ active: tab.mode === m.key }"
+          role="tab"
+          :aria-selected="tab.mode === m.key"
+          @click="tab.mode = m.key"
+        >
+          {{ t(m.labelKey) }}
+        </button>
       </div>
-      <div class="row url-row">
-        <MethodSelect v-model="tab.spec.method" />
-        <input
-          v-model="tab.spec.url"
-          class="input url-input mono"
-          :placeholder="t('req.urlPh')"
-        />
-      </div>
-    </div>
-
-    <div class="tabs rt-tabs">
-      <button type="button" class="tab" :class="{ active: tab.reqTab === 'params' }" @click="tab.reqTab = 'params'">
-        {{ t("req.tab.params") }} <em v-if="paramCount">{{ paramCount }}</em>
-      </button>
-      <button type="button" class="tab" :class="{ active: tab.reqTab === 'headers' }" @click="tab.reqTab = 'headers'">
-        {{ t("req.tab.headers") }} <em v-if="headerCount">{{ headerCount }}</em>
-      </button>
-      <button type="button" class="tab" :class="{ active: tab.reqTab === 'cookies' }" @click="tab.reqTab = 'cookies'">
-        {{ t("req.tab.cookies") }} <em v-if="cookieCount">{{ cookieCount }}</em>
-      </button>
-      <button type="button" class="tab" :class="{ active: tab.reqTab === 'auth' }" @click="tab.reqTab = 'auth'">
-        {{ t("req.tab.auth") }} <em v-if="tab.spec.auth.auth_type !== 'none'">●</em>
-      </button>
-      <button type="button" class="tab" :class="{ active: tab.reqTab === 'body' }" @click="tab.reqTab = 'body'">
-        {{ t("req.tab.body") }} <em v-if="tab.spec.body_type !== 'none'">●</em>
-      </button>
-      <button type="button" class="tab" :class="{ active: tab.reqTab === 'pre' }" @click="tab.reqTab = 'pre'">
-        {{ t("req.tab.pre") }} <em v-if="tab.spec.pre_script.trim()">●</em>
-      </button>
-      <button type="button" class="tab" :class="{ active: tab.reqTab === 'post' }" @click="tab.reqTab = 'post'">
-        {{ t("req.tab.post") }} <em v-if="tab.spec.post_script.trim()">●</em>
-      </button>
-      <button type="button" class="tab" :class="{ active: tab.reqTab === 'assertions' }" @click="tab.reqTab = 'assertions'">
-        {{ t("req.tab.assertions") }} <em v-if="assertionCount">{{ assertionCount }}</em>
-      </button>
-    </div>
-
-    <div class="rt-req" @input="mark" @change="mark">
-      <div v-if="tab.reqTab === 'params'">
-        <p class="hint">{{ t("req.paramsHint") }}</p>
-        <KvEditor v-model:rows="tab.spec.query" :key-placeholder="t('kv.paramName')" :value-placeholder="t('kv.paramValue')" show-description />
-      </div>
-
-      <div v-else-if="tab.reqTab === 'headers'">
-        <p class="hint">{{ t("req.headersHint") }}</p>
-        <KvEditor v-model:rows="tab.spec.headers" :key-placeholder="t('kv.headerName')" :value-placeholder="t('kv.headerValue')" show-description />
-      </div>
-
-      <div v-else-if="tab.reqTab === 'cookies'">
-        <p class="hint">{{ t("req.cookiesHint") }}</p>
-        <KvEditor v-model:rows="tab.spec.cookies" :key-placeholder="t('kv.cookieName')" :value-placeholder="t('kv.cookieValue')" show-description />
-      </div>
-
-      <div v-else-if="tab.reqTab === 'auth'">
-        <AuthEditor v-model="tab.spec.auth" />
-      </div>
-
-      <div v-else-if="tab.reqTab === 'body'">
-        <div class="row" style="margin-bottom: 10px">
-          <label class="muted small">{{ t("req.bodyType") }}</label>
-          <select v-model="tab.spec.body_type" class="select" style="width: 280px">
-            <option value="none">{{ t("req.body.none") }}</option>
-            <option value="json">application/json</option>
-            <option value="xml">application/xml</option>
-            <option value="text">text/plain</option>
-            <option value="html">text/html</option>
-            <option value="form_data">multipart/form-data</option>
-            <option value="urlencoded">application/x-www-form-urlencoded</option>
-            <option value="graphql">{{ t("req.body.graphql") }}</option>
-            <option value="binary">{{ t("req.body.binary") }}</option>
-          </select>
+      <span class="mode-sep" aria-hidden="true"></span>
+      <div ref="statusRef" class="status-dd">
+        <button
+          type="button"
+          class="status-btn"
+          :class="`st-${tab.status}`"
+          :title="t('req.status.title')"
+          :aria-expanded="statusOpen"
+          @click="statusOpen = !statusOpen"
+        >
+          <span class="status-dot"></span>
+          <span>{{ statusLabel(tab.status) }}</span>
+          <span class="status-caret" aria-hidden="true">▾</span>
+        </button>
+        <div v-if="statusOpen" class="status-menu" role="menu">
+          <button
+            v-for="s in STATUSES"
+            :key="s"
+            type="button"
+            role="menuitem"
+            class="status-opt"
+            :class="{ active: tab.status === s }"
+            @click="pickStatus(s)"
+          >
+            <span class="status-dot" :class="`st-${s}`"></span>{{ statusLabel(s) }}
+          </button>
         </div>
-        <p v-if="tab.spec.body_type === 'none'" class="hint">{{ t("req.bodyNoneHint") }}</p>
-        <template v-else-if="tab.spec.body_type === 'form_data'">
-          <p class="hint">{{ t("req.formHint") }}</p>
-          <KvEditor v-model:rows="tab.spec.form_data" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.formValuePh')" show-description />
+      </div>
+      <div class="name-edit">
+        <template v-if="editingName">
+          <input
+            ref="nameInput"
+            v-model="nameDraft"
+            class="name-input"
+            :title="t('req.renameHint')"
+            @keydown.enter.prevent="commitName"
+            @keydown.esc.prevent="cancelName"
+            @blur="commitName"
+          />
         </template>
-        <template v-else-if="tab.spec.body_type === 'urlencoded'">
-          <p class="hint">{{ t("req.urlencodedHint") }}</p>
-          <KvEditor v-model:rows="tab.spec.urlencoded" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.fieldValue')" show-description />
-        </template>
-        <template v-else>
-          <textarea v-model="tab.spec.body" class="code-area" rows="9" :placeholder="bodyPlaceholder"></textarea>
-          <p v-if="tab.spec.body_type === 'binary'" class="hint">{{ t("req.binaryHint") }}</p>
-        </template>
+        <button
+          v-else
+          type="button"
+          class="api-name"
+          :title="`${t('req.renameTitle')}：${t('req.renameHint')}`"
+          :aria-label="t('req.renameTitle')"
+          @click="startNameEdit"
+        >
+          <span class="ellipsis">{{ tab.name }}</span>
+          <svg
+            class="name-pen"
+            viewBox="0 0 24 24"
+            width="12"
+            height="12"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 20h9" />
+            <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+          </svg>
+        </button>
+        <span v-if="tab.dirty" class="pill warn">{{ t("req.unsaved") }}</span>
+        <span v-if="tab.api_id" class="muted small mono">#{{ tab.api_id }}</span>
       </div>
-
-      <div v-else-if="tab.reqTab === 'pre'">
-        <p class="hint">{{ t("req.preHint") }}</p>
-        <textarea v-model="tab.spec.pre_script" class="code-area" rows="10" :placeholder="t('req.prePh')"></textarea>
-      </div>
-
-      <div v-else-if="tab.reqTab === 'post'">
-        <p class="hint">{{ t("req.postHint") }}</p>
-        <textarea v-model="tab.spec.post_script" class="code-area" rows="10" :placeholder="t('req.postPh')"></textarea>
-      </div>
-
-      <div v-else>
-        <p class="hint">{{ t("req.assertHint") }}</p>
-        <AssertEditor v-model="tab.spec.assertions" />
-      </div>
+      <span class="spacer"></span>
+      <button type="button" class="btn sm" :title="t('req.codegenTitle')" @click="codegenOpen = true">{{ t("req.codegen") }}</button>
     </div>
 
-    <div class="rt-resp">
-      <ResponsePane :tab="tab" />
+    <!-- 接口类型 + URL + 发送 / 保存 -->
+    <div class="url-row" @input="mark" @change="mark">
+      <MethodSelect v-model="tab.spec.method" />
+      <input
+        v-model="tab.spec.url"
+        class="input url-input mono"
+        :placeholder="t('req.urlPh')"
+        @keydown.enter.prevent="onUrlEnter"
+      />
+      <button v-if="tab.mode === 'debug'" type="button" class="btn primary send-btn" :disabled="tab.sending" @click="send">
+        {{ tab.sending ? t("req.sending") : t("req.send") }}
+      </button>
+      <button v-if="tab.mode === 'debug' || tab.mode === 'design'" type="button" class="btn save-btn" @click="save">
+        {{ t("req.save") }}
+      </button>
     </div>
+
+    <!-- 调试：字段页签 → 字段值设置区 → 响应区 -->
+    <template v-if="tab.mode === 'debug'">
+      <div class="tabs param-tabs" role="tablist">
+        <button type="button" class="tab" :class="{ active: tab.reqTab === 'headers' }" @click="tab.reqTab = 'headers'">
+          {{ t("req.tab.headers") }} <em v-if="headerCount">{{ headerCount }}</em>
+        </button>
+        <button type="button" class="tab" :class="{ active: tab.reqTab === 'params' }" @click="tab.reqTab = 'params'">
+          {{ t("req.tab.params") }} <em v-if="paramCount">{{ paramCount }}</em>
+        </button>
+        <button type="button" class="tab" :class="{ active: tab.reqTab === 'body' }" @click="tab.reqTab = 'body'">
+          {{ t("req.tab.body") }} <em v-if="tab.spec.body_type !== 'none'">●</em>
+        </button>
+        <button type="button" class="tab" :class="{ active: tab.reqTab === 'auth' }" @click="tab.reqTab = 'auth'">
+          {{ t("req.tab.auth") }} <em v-if="tab.spec.auth.auth_type !== 'none'">●</em>
+        </button>
+        <button type="button" class="tab" :class="{ active: tab.reqTab === 'cookies' }" @click="tab.reqTab = 'cookies'">
+          {{ t("req.tab.cookies") }} <em v-if="cookieCount">{{ cookieCount }}</em>
+        </button>
+        <button type="button" class="tab" :class="{ active: tab.reqTab === 'pre' }" @click="tab.reqTab = 'pre'">
+          {{ t("req.tab.pre") }} <em v-if="tab.spec.pre_script.trim()">●</em>
+        </button>
+        <button type="button" class="tab" :class="{ active: tab.reqTab === 'post' }" @click="tab.reqTab = 'post'">
+          {{ t("req.tab.post") }} <em v-if="tab.spec.post_script.trim()">●</em>
+        </button>
+        <button type="button" class="tab" :class="{ active: tab.reqTab === 'assertions' }" @click="tab.reqTab = 'assertions'">
+          {{ t("req.tab.assertions") }} <em v-if="assertionCount">{{ assertionCount }}</em>
+        </button>
+      </div>
+
+      <div class="param-body" @input="mark" @change="mark">
+        <div v-if="tab.reqTab === 'headers'">
+          <p class="hint">{{ t("req.headersHint") }}</p>
+          <KvEditor v-model:rows="tab.spec.headers" :key-placeholder="t('kv.headerName')" :value-placeholder="t('kv.headerValue')" show-description />
+        </div>
+
+        <div v-else-if="tab.reqTab === 'params'">
+          <p class="hint">{{ t("req.paramsHint") }}</p>
+          <KvEditor v-model:rows="tab.spec.query" :key-placeholder="t('kv.paramName')" :value-placeholder="t('kv.paramValue')" show-description />
+        </div>
+
+        <div v-else-if="tab.reqTab === 'body'">
+          <div class="row body-type-row">
+            <label class="muted small">{{ t("req.bodyType") }}</label>
+            <select v-model="tab.spec.body_type" class="select body-type-select">
+              <option value="none">{{ t("req.body.none") }}</option>
+              <option value="json">application/json</option>
+              <option value="xml">application/xml</option>
+              <option value="text">text/plain</option>
+              <option value="html">text/html</option>
+              <option value="form_data">multipart/form-data</option>
+              <option value="urlencoded">application/x-www-form-urlencoded</option>
+              <option value="graphql">{{ t("req.body.graphql") }}</option>
+              <option value="binary">{{ t("req.body.binary") }}</option>
+            </select>
+          </div>
+          <p v-if="tab.spec.body_type === 'none'" class="hint">{{ t("req.bodyNoneHint") }}</p>
+          <template v-else-if="tab.spec.body_type === 'form_data'">
+            <p class="hint">{{ t("req.formHint") }}</p>
+            <KvEditor v-model:rows="tab.spec.form_data" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.formValuePh')" show-description />
+          </template>
+          <template v-else-if="tab.spec.body_type === 'urlencoded'">
+            <p class="hint">{{ t("req.urlencodedHint") }}</p>
+            <KvEditor v-model:rows="tab.spec.urlencoded" :key-placeholder="t('kv.fieldName')" :value-placeholder="t('kv.fieldValue')" show-description />
+          </template>
+          <template v-else>
+            <textarea v-model="tab.spec.body" class="code-area" rows="9" :placeholder="bodyPlaceholder"></textarea>
+            <p v-if="tab.spec.body_type === 'binary'" class="hint">{{ t("req.binaryHint") }}</p>
+          </template>
+        </div>
+
+        <div v-else-if="tab.reqTab === 'auth'">
+          <AuthEditor v-model="tab.spec.auth" />
+        </div>
+
+        <div v-else-if="tab.reqTab === 'cookies'">
+          <p class="hint">{{ t("req.cookiesHint") }}</p>
+          <KvEditor v-model:rows="tab.spec.cookies" :key-placeholder="t('kv.cookieName')" :value-placeholder="t('kv.cookieValue')" show-description />
+        </div>
+
+        <div v-else-if="tab.reqTab === 'pre'">
+          <p class="hint">{{ t("req.preHint") }}</p>
+          <textarea v-model="tab.spec.pre_script" class="code-area" rows="10" :placeholder="t('req.prePh')"></textarea>
+        </div>
+
+        <div v-else-if="tab.reqTab === 'post'">
+          <p class="hint">{{ t("req.postHint") }}</p>
+          <textarea v-model="tab.spec.post_script" class="code-area" rows="10" :placeholder="t('req.postPh')"></textarea>
+        </div>
+
+        <div v-else>
+          <p class="hint">{{ t("req.assertHint") }}</p>
+          <AssertEditor v-model="tab.spec.assertions" />
+        </div>
+      </div>
+
+      <div class="resp-wrap">
+        <ResponsePane :tab="tab" />
+      </div>
+    </template>
+
+    <DesignPanel v-else-if="tab.mode === 'design'" :tab="tab" />
+    <CasesPanel v-else-if="tab.mode === 'cases'" :tab="tab" />
+    <PerfPanel v-else-if="tab.mode === 'perf'" :tab="tab" />
+    <MockPanel v-else :tab="tab" />
 
     <CodeGenDialog v-model:open="codegenOpen" :spec="tab.spec" />
   </div>
@@ -197,76 +349,231 @@ function onKeydown(e: KeyboardEvent) {
   min-height: 0;
   background: var(--panel);
 }
-.rt-head {
-  padding: 12px 16px;
+.mode-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.mode-tabs {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  height: 44px;
+}
+.mode-tab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.12s, border-color 0.12s;
+}
+.mode-tab:hover {
+  color: var(--text);
+}
+.mode-tab.active {
+  color: var(--primary);
+  font-weight: 600;
+  border-bottom-color: var(--primary);
+}
+.mode-sep {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  background: var(--border);
+}
+.status-dd {
+  position: relative;
+  flex: none;
+}
+.status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.status-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.st-developing > .status-dot,
+.status-dot.st-developing {
+  background: var(--primary);
+}
+.st-done > .status-dot,
+.status-dot.st-done {
+  background: var(--ok);
+}
+.status-caret {
+  font-size: 10px;
+  color: var(--muted);
+}
+.status-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  min-width: 124px;
+  padding: 4px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  border-bottom: 1px solid var(--border);
-  flex: none;
+  gap: 2px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--modal-shadow);
 }
-.rt-head .row {
-  gap: 10px;
-  flex-wrap: wrap;
+.status-opt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
 }
-.name-input {
-  flex: 1 1 180px;
-  width: auto;
-  max-width: 280px;
+.status-opt:hover {
+  background: var(--row-hover);
+}
+.status-opt.active {
+  color: var(--primary);
   font-weight: 600;
 }
-.env-select {
-  width: 180px;
+.name-edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.api-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 280px;
+  min-width: 0;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.api-name:hover {
+  background: var(--row-hover);
+  color: var(--primary);
+}
+.name-pen {
   flex: none;
+  opacity: 0.55;
+}
+.api-name:hover .name-pen {
+  opacity: 1;
+}
+.name-input {
+  width: 240px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--primary);
+  border-radius: 5px;
+  background: var(--input-bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 .url-row {
+  flex: none;
+  display: flex;
+  align-items: center;
   gap: 8px;
-  flex-wrap: nowrap !important;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
 }
 .url-input {
   flex: 1;
+  min-width: 0;
   height: 38px;
   font-size: 14px;
-  min-width: 0;
 }
-.rt-tabs {
+.send-btn {
+  height: 38px;
+  min-width: 84px;
+  font-weight: 600;
+}
+.save-btn {
+  height: 38px;
+}
+.param-tabs {
   padding: 0 10px 0 12px;
+  flex: none;
 }
-.rt-tabs em {
+.param-tabs em {
   font-style: normal;
   color: var(--primary);
   font-size: 12.5px;
   margin-left: 3px;
 }
-.rt-req {
-  margin: 12px 16px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel-2);
-  flex: 0 1 auto;
-  max-height: 40%;
+.param-body {
+  flex: 1 1 0;
+  min-height: 110px;
   overflow: auto;
-  min-height: 140px;
+  padding: 12px 16px;
 }
-.rt-resp {
-  flex: 1;
-  min-height: 0;
+.resp-wrap {
+  flex: 1.3 1 0;
+  min-height: 210px;
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
+  min-width: 0;
+}
+.body-type-row {
+  margin-bottom: 10px;
+}
+.body-type-select {
+  width: 280px;
 }
 .hint {
   margin: 0 0 10px;
   font-size: 13px;
   color: var(--muted);
   line-height: 1.7;
-}
-.hint code {
-  background: var(--inline-code-bg);
-  padding: 1px 5px;
-  border-radius: 4px;
-  color: var(--inline-code-text);
-  font-size: 12.5px;
 }
 </style>

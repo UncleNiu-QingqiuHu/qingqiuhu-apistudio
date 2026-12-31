@@ -19,6 +19,9 @@ const tests = computed(() => props.tab.outcome?.tests ?? []);
 const testStat = computed(() => store.countTests(tests.value));
 const logs = computed(() => props.tab.outcome?.logs ?? []);
 const prettyBody = computed(() => (resp.value ? formatJsonText(resp.value.body, resp.value.content_kind) : ""));
+const prettyLines = computed(() => prettyBody.value.split("\n"));
+// 行号美化只对中等长度响应启用，超大响应回退到单个 pre 节点避免生成大量 DOM
+const showLineNumbers = computed(() => props.tab.respView === "pretty" && prettyLines.value.length <= 3000);
 
 const setCookies = computed<CookieRow[]>(() => {
   const list: CookieRow[] = [];
@@ -54,66 +57,81 @@ async function copyTextValue(text: string) {
 
 <template>
   <div class="resp">
-    <div v-if="tab.sendError" class="err-box">
-      <strong>{{ t("resp.failed") }}</strong>{{ tab.sendError }}
-    </div>
-
-    <div v-else-if="!resp || !tab.outcome" class="empty resp-empty">
-      <p>{{ t("resp.empty1") }}</p>
-      <p class="small">{{ t("resp.empty2") }}</p>
-    </div>
-
-    <template v-else>
-      <div class="resp-head">
-        <span class="pill" :class="statusClass(resp.status)">{{ resp.status }} {{ resp.status_text }}</span>
-        <span class="pill">{{ t("resp.duration", { ms: resp.duration_ms }) }}</span>
-        <span class="pill">{{ t("resp.size", { size: formatBytes(resp.size_bytes) }) }}</span>
-        <span v-if="resp.truncated" class="pill warn" :title="t('resp.truncatedTitle')">{{ t("resp.truncated") }}</span>
-        <span v-if="tests.length" class="pill" :class="testStat.failed ? 'err' : 'ok'">
-          {{ t("resp.testStat", { passed: testStat.passed, failed: testStat.failed }) }}
-        </span>
-        <span v-if="tab.outcome.script_error" class="pill warn" :title="tab.outcome.script_error">{{ t("resp.scriptError") }}</span>
-        <span class="spacer"></span>
-        <span class="muted small">{{ t("resp.actualRequest", { method: tab.outcome.request.method, url: tab.outcome.request.url }) }}</span>
-      </div>
-
-      <div class="tabs resp-tabs">
+    <!-- 响应页签 + 右侧状态码 / 耗时 / 大小 -->
+    <div class="resp-top">
+      <div class="tabs resp-tabs" role="tablist">
         <button type="button" class="tab" :class="{ active: tab.respTab === 'body' }" @click="tab.respTab = 'body'">{{ t("resp.tab.body") }}</button>
         <button type="button" class="tab" :class="{ active: tab.respTab === 'headers' }" @click="tab.respTab = 'headers'">
-          {{ t("resp.tab.headers") }} <em>{{ resp.headers.length }}</em>
+          {{ t("resp.tab.headers") }} <em v-if="resp">{{ resp.headers.length }}</em>
         </button>
         <button type="button" class="tab" :class="{ active: tab.respTab === 'cookies' }" @click="tab.respTab = 'cookies'">
-          {{ t("resp.tab.cookies") }} <em>{{ setCookies.length }}</em>
+          {{ t("resp.tab.cookies") }} <em v-if="resp">{{ setCookies.length }}</em>
         </button>
         <button type="button" class="tab" :class="{ active: tab.respTab === 'request' }" @click="tab.respTab = 'request'">{{ t("resp.tab.request") }}</button>
         <button type="button" class="tab" :class="{ active: tab.respTab === 'tests' }" @click="tab.respTab = 'tests'">
-          {{ t("resp.tab.tests") }} <em>{{ tests.length }}</em>
+          {{ t("resp.tab.tests") }} <em v-if="tests.length">{{ tests.length }}</em>
         </button>
         <button type="button" class="tab" :class="{ active: tab.respTab === 'console' }" @click="tab.respTab = 'console'">
-          {{ t("resp.tab.console") }} <em>{{ logs.length }}</em>
+          {{ t("resp.tab.console") }} <em v-if="logs.length">{{ logs.length }}</em>
         </button>
       </div>
+      <span class="spacer"></span>
+      <div v-if="resp" class="resp-meta">
+        <span class="pill" :class="statusClass(resp.status)">{{ resp.status }} {{ resp.status_text }}</span>
+        <span class="resp-meta-txt" :title="t('resp.duration', { ms: resp.duration_ms })">{{ resp.duration_ms }} ms</span>
+        <span class="resp-meta-dot" aria-hidden="true">·</span>
+        <span class="resp-meta-txt" :title="t('resp.size', { size: formatBytes(resp.size_bytes) })">{{ formatBytes(resp.size_bytes) }}</span>
+        <span v-if="tests.length" class="pill" :class="testStat.failed ? 'err' : 'ok'">
+          {{ t("resp.testStat", { passed: testStat.passed, failed: testStat.failed }) }}
+        </span>
+        <span v-if="resp.truncated" class="pill warn" :title="t('resp.truncatedTitle')">{{ t("resp.truncated") }}</span>
+        <span v-if="tab.outcome?.script_error" class="pill warn" :title="tab.outcome.script_error">{{ t("resp.scriptError") }}</span>
+      </div>
+    </div>
 
-      <div class="resp-body">
+    <div class="resp-body">
+      <div v-if="tab.sendError" class="err-box">
+        <strong>{{ t("resp.failed") }}</strong>{{ tab.sendError }}
+      </div>
+
+      <div v-else-if="!resp || !tab.outcome" class="empty resp-empty">
+        <p>{{ t("resp.empty1") }}</p>
+        <p class="small">{{ t("resp.empty2") }}</p>
+      </div>
+
+      <template v-else>
         <!-- 响应体 -->
         <div v-if="tab.respTab === 'body'" class="pane">
           <div class="row toolbar">
             <div class="seg">
-              <button :class="{ on: tab.respView === 'pretty' }" @click="tab.respView = 'pretty'">{{ t("resp.pretty") }}</button>
-              <button :class="{ on: tab.respView === 'raw' }" @click="tab.respView = 'raw'">{{ t("resp.raw") }}</button>
-              <button v-if="resp.content_kind === 'html'" :class="{ on: tab.respView === 'preview' }" @click="tab.respView = 'preview'">{{ t("resp.preview") }}</button>
+              <button type="button" :class="{ on: tab.respView === 'pretty' }" @click="tab.respView = 'pretty'">{{ t("resp.pretty") }}</button>
+              <button type="button" :class="{ on: tab.respView === 'raw' }" @click="tab.respView = 'raw'">{{ t("resp.raw") }}</button>
+              <button
+                v-if="resp.content_kind === 'html'"
+                type="button"
+                :class="{ on: tab.respView === 'preview' }"
+                @click="tab.respView = 'preview'"
+              >
+                {{ t("resp.preview") }}
+              </button>
             </div>
             <span class="pill info">{{ resp.content_kind.toUpperCase() }}</span>
             <span class="spacer"></span>
-            <button class="btn sm" @click="copyBody">{{ t("common.copy") }}</button>
+            <button type="button" class="btn sm" @click="copyBody">{{ t("common.copy") }}</button>
           </div>
-          <div class="scroll">
+          <div class="scroll" :class="{ 'code-scroll': showLineNumbers || tab.respView === 'raw' }">
             <iframe
               v-if="tab.respView === 'preview' && resp.content_kind === 'html'"
               class="preview-frame"
               sandbox=""
               :srcdoc="resp.body"
             ></iframe>
+            <div v-else-if="showLineNumbers" class="code-lines">
+              <div v-for="(line, i) in prettyLines" :key="i" class="code-line">
+                <span class="ln" aria-hidden="true">{{ i + 1 }}</span>
+                <span class="lc">{{ line }}</span>
+              </div>
+            </div>
             <pre v-else class="code-view">{{ tab.respView === "pretty" ? prettyBody : resp.body }}</pre>
           </div>
         </div>
@@ -209,13 +227,17 @@ async function copyTextValue(text: string) {
             <div v-if="!logs.length && !tab.outcome.script_error" class="empty">{{ t("resp.noLogs") }}</div>
           </div>
         </div>
-      </div>
+      </template>
+    </div>
 
-      <div class="resp-foot">
-        <button class="btn xs" @click="copyTextValue(resp.body)">{{ t("resp.copyRaw") }}</button>
-        <button class="btn xs" @click="copyTextValue(tab.outcome.request.url)">{{ t("resp.copyUrl") }}</button>
-      </div>
-    </template>
+    <div v-if="resp && tab.outcome" class="resp-foot">
+      <span class="muted small ellipsis resp-actual" :title="tab.outcome.request.url">
+        {{ t("resp.actualRequest", { method: tab.outcome.request.method, url: tab.outcome.request.url }) }}
+      </span>
+      <span class="spacer"></span>
+      <button type="button" class="btn xs" @click="copyTextValue(resp.body)">{{ t("resp.copyRaw") }}</button>
+      <button type="button" class="btn xs" @click="copyTextValue(tab.outcome.request.url)">{{ t("resp.copyUrl") }}</button>
+    </div>
   </div>
 </template>
 
@@ -227,8 +249,56 @@ async function copyTextValue(text: string) {
   height: 100%;
   background: var(--panel);
 }
+.resp-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 12px 0 8px;
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+.resp-tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  border-bottom: none;
+  padding: 0;
+}
+.resp-tabs em {
+  font-style: normal;
+  color: var(--muted);
+  font-size: 12px;
+  margin-left: 2px;
+}
+.resp-meta {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.resp-meta-txt {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.resp-meta-dot {
+  color: var(--muted);
+}
+.resp-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .resp-empty {
   flex: 1;
+  padding: 24px 16px;
+  gap: 6px;
+}
+.resp-empty p {
+  margin: 0;
 }
 .err-box {
   margin: 12px 16px;
@@ -240,29 +310,6 @@ async function copyTextValue(text: string) {
   font-size: 13.5px;
   line-height: 1.6;
   word-break: break-word;
-}
-.resp-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
-}
-.resp-tabs {
-  padding: 0 10px 0 12px;
-}
-.resp-tabs em {
-  font-style: normal;
-  color: var(--muted);
-  font-size: 12px;
-  margin-left: 2px;
-}
-.resp-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
 }
 .pane {
   flex: 1;
@@ -287,6 +334,7 @@ async function copyTextValue(text: string) {
   padding: 5px 12px;
   cursor: pointer;
   font-size: 13px;
+  font-family: inherit;
   color: var(--text);
 }
 .seg button + button {
@@ -303,11 +351,39 @@ async function copyTextValue(text: string) {
   overflow: auto;
   padding: 10px 16px;
 }
+.code-scroll {
+  padding: 8px 0 12px;
+}
+.code-lines {
+  min-width: max-content;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.code-line {
+  display: flex;
+  padding-right: 16px;
+}
+.ln {
+  flex: none;
+  width: 52px;
+  padding-right: 14px;
+  text-align: right;
+  color: var(--muted);
+  opacity: 0.75;
+  user-select: none;
+}
+.lc {
+  flex: 1;
+  white-space: pre;
+  color: var(--text);
+}
 .code-view {
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 13px;
   line-height: 1.6;
+  margin: 0;
 }
 .preview-frame {
   width: 100%;
@@ -380,9 +456,15 @@ async function copyTextValue(text: string) {
 }
 .resp-foot {
   display: flex;
+  align-items: center;
   gap: 8px;
-  padding: 8px 16px;
+  padding: 6px 16px;
   border-top: 1px solid var(--border);
   flex: none;
+  min-width: 0;
+}
+.resp-actual {
+  min-width: 0;
+  flex: 0 1 auto;
 }
 </style>
