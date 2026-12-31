@@ -2,10 +2,11 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
-## [未发布]
+## [0.6.0] - 2026-12-31
 
 ### 新增
 
+- GitHub Actions 自动发版流水线：新增 `.github/workflows/ci.yml`，在拉取请求、推送 `main` 与手工触发时执行版本号四处一致校验、前端类型检查与构建，以及 Windows / Ubuntu / macOS Intel 三平台的 Rust 工作区全量测试；新增 `.github/workflows/release.yml`，在推送 `v*` 标签时由 `verify` 任务先校验标签、四处版本号与 `CHANGELOG` 条目一致，再由四个平台并行构建（Windows 在 `qqhu-codesign` 签名 CLI 与自签代码签名身份下完成载荷与 NSIS 安装包 Authenticode 签名并做验签，macOS 以 ad-hoc 签名产出双架构产物，Linux 产出 AppImage 与 deb），四平台全部成功后由 `publish` 任务合并清单生成 `latest.json`、创建或更新带 `latest` 标记的 GitHub Release，并在线上校验 `latest.json` 版本、四平台签名与资产可达；新增 `scripts/ci/release.mjs` 提供 `check` / `notes` / `stage` / `manifest` / `verify` 五个零依赖子命令，替代原单平台手工脚本 `make-update-manifest.ps1`，发布不再依赖本机手工生成清单。
 - 「最近」改为左侧抽屉并更换图标：新增 `RecentDrawer.vue` 由 `Teleport` 挂载到 `body`，从左侧滑入宽 460px（右边框与向右投影）、遮罩层铺满视口，支持点击遮罩、右上角关闭按钮或 Esc 关闭，头部为标题与关闭按钮，主体列出最近 20 条历史（每条显示方法徽标、接口名、URL、状态码、耗时与时间并随抽屉独立滚动），底部展示记录条数并提供「查看全部历史」按钮，点击条目沿用 `openHistoryItem` 打开对应接口或按临时请求重放；导航栏「最近」图标由 `↺` 字符替换为内联 SVG 时钟图标（圆形表盘加指针，随当前文字颜色着色），移除原 `.recent-pop` 浮层及其样式与点击外部关闭的全局判断，`i18n` 新增 `recent.count`。
 - 接口树底部新增「新建接口」按钮：位于左侧接口树内容末尾（`App.vue` 的 `.side-scroll` 内、树列表之后），宽度铺满侧边栏内容区、高 38px，采用虚线边框与圆角，边框与文字使用与搜索框后「+」按钮一致的橙色（`#ff8a00`），悬停时边框与文字加深为 `#ea7a00` 并带淡橙色底（`rgba(255, 138, 0, 0.1)`）；按钮在文档流中跟随树内容排布，树条目增多时自动向下推移并在侧边栏滚动区内随内容滚动，无项目时隐藏，点击直接新建接口标签。
 - 生成代码改为右侧抽屉：`CodeGenDialog.vue` 由居中弹窗改为从右侧滑入的抽屉（宽 620px、遮罩点击或 Esc 关闭、头部标题与关闭按钮、工具条语言下拉与重新生成、代码区占满剩余高度并独立滚动、底部显示行数与复制 / 关闭按钮），旧弹窗样式与 `.code-box` 移除。
@@ -45,6 +46,9 @@
 
 ### 变更
 
+- 更新签名密钥轮换为带口令的 `.keys/updater-v2.key`，`src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey` 同步替换为新公钥，旧的无口令联调密钥 `updater.key` 停止使用；签名私钥与口令仅保存在本机 `.keys`（已 gitignore）与 GitHub Secrets，不入库。
+- 签名工具链落地仓库内：移植 `qqhu-codesign` 与 `qqhu-secret` 为 `src-tauri/crates` 下的工作区成员（`qqhu-codesign` 提供 `ca` / `cert` / `sign` / `verify` 子命令与纯 Rust Authenticode / RFC 3161 实现），仓库内附带自签根证书 `assets/QingqiuhuCodeSignRootCA.cer` 随 Release 分发，域内机器经 GPO 部署该根证书后签名即显示为受信任发布者；`scripts/sign-release.ps1` 按「构建 `--no-bundle` → 写 NSIS bundle 标记 → 签载荷 → 打包 `--no-binary-patching` → 签安装包 → 重算更新 `.sig`」顺序执行，并为备用 TSA Sectigo 的 SHA-384 摘要 token 补齐校验支持、为时间戳请求启用 `system-proxy`，避免 DigiCert 不可达时回退失败。
+- `pnpm version:sync` 新增 `--check` 模式（仅校验 `package.json`、`Cargo.toml`、`tauri.conf.json`、`Cargo.lock` 四处版本一致，不写文件），CI 前端任务在构建前调用它以在合并前拦截版本漂移；同步更新 README「发布与在线更新」章节并新增 `docs/cicd-release.md` 说明流水线、Secrets、发版 SOP 与回滚。
 - 接口状态扩展为四种：新增「需修改」（`modify`，英文 Needs changes），工作台状态下拉、设计模式状态下拉与搜索状态筛选统一为 开发中 / 已完成 / 需修改 / 已废弃，状态圆点依次为主题蓝、绿色、黄色与红色；旧数据默认值仍为开发中，无需迁移。
 - 修复接口工作台状态下拉菜单显示异常：`RequestTab.vue` 的 `.mode-bar` 此前设置 `overflow: hidden` 把绝对定位的 `.status-menu` 裁剪在 44px 高度的模式栏内，导致点击后只露出半截；现移除该裁剪，四项状态菜单可完整弹出并可正常点击。
 - 「+」新建面板移除 GraphQL 的 Beta 标记；同步删除无用的 `side.beta` 词条与 `.new-tag` 样式。

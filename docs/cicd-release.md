@@ -1,0 +1,66 @@
+# CI/CD 自动发版说明（GitHub Actions）
+
+> 状态：流水线、发布脚本与签名材料已落盘（2026-12-31），对应版本 `v0.6.0`，首次真实运行证据见第 8 节
+> 关联文件：`.github/workflows/ci.yml`、`.github/workflows/release.yml`、`scripts/ci/release.mjs`、`scripts/sign-release.ps1`、`scripts/sync-version.mjs`、`src-tauri/crates/qqhu-codesign`、`src-tauri/crates/qqhu-secret`、`assets/QingqiuhuCodeSignRootCA.cer`
+
+## 1. 流水线结构
+
+`ci.yml` 在拉取请求、推送 `main` 与手工触发时运行，其中 `frontend` 任务在 Ubuntu 上执行 `pnpm install --frozen-lockfile`、`node scripts/sync-version.mjs --check` 与 `pnpm build`（含 `vue-tsc` 类型检查），`rust` 任务在 `windows-latest`、`ubuntu-24.04`、`macos-15-intel` 三平台矩阵上先安装 Linux 的 `libwebkit2gtk-4.1-dev` 等系统依赖并构建前端产物，再执行 `cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml` 运行主程序与 `qqhu-codesign`、`qqhu-secret` 两个工作区成员的全量测试，所有第三方 Action 均按提交 SHA 锁定并对 `src-tauri -> target` 的 Cargo 构建产物做缓存。
+
+`release.yml` 由推送 `v*` 语义化标签触发，先由 `verify` 任务调用 `scripts/ci/release.mjs check` 校验标签版本与 `src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`package.json`、`src-tauri/tauri.conf.json` 四处版本号以及 `CHANGELOG.md` 条目完全一致，任何一处不一致立即失败且不进入构建；随后 `build` 任务在四个平台并行构建，其中 `windows-latest` 产出 `windows-x86_64`，`ubuntu-24.04` 产出 `linux-x86_64`，`macos-latest`（Apple Silicon）产出 `darwin-aarch64`，`macos-15-intel` 产出 `darwin-x86_64`，每个平台构建完成后由 `release.mjs stage` 把产物复制为 ASCII 资产名（`qingqiuhu-apistudio_<版本>_<架构>…`）并写出该平台的清单片段；四个平台全部成功后 `publish` 任务合并清单片段生成 `latest.json`、从 `CHANGELOG.md` 抽取本版本发布说明、复制根证书资产，并创建或更新带 `latest` 标记的 GitHub Release，最后调用 `release.mjs verify` 在线校验 `releases/latest/download/latest.json` 版本、四个平台键与各资产下载地址均可达。
+
+与 `qingqiuhu-linkforge` 的差异：本项目没有根 `Cargo.toml`，主程序包位于 `src-tauri/Cargo.toml`，本次在其中新增 `[workspace]` 并把 `crates/qqhu-codesign` 与 `crates/qqhu-secret` 作为成员加入，因此 Cargo 目标目录为 `src-tauri/target`，`release.mjs stage` 与 `sign-release.ps1` 的产物路径均按 `src-tauri/target/release` 与 `src-tauri/target/release/bundle` 适配；`productName` 与可执行文件名本身为 ASCII 的 `qingqiuhu-apistudio`，资产名规范化后与 Tauri 原始文件名保持一致。
+
+## 2. 各平台构建与签名边界
+
+Windows 任务先用 `cargo build --manifest-path src-tauri\Cargo.toml -p qqhu-codesign --bin qqhu-codesign --release --locked` 构建签名 CLI，再从 Secret 解码代码签名 PFX 并导入运行器临时证书库，随后调用 `scripts/sign-release.ps1 -Build -Bundle` 按「构建 `--no-bundle` → 写 NSIS bundle 标记 → 签载荷 → 打包 NSIS（`--no-binary-patching`）→ 签安装包 → 重签更新器 `.sig`」顺序完成构建与 Authenticode 签名，构建结束后用 `qqhu-codesign verify` 校验主程序与 NSIS 安装包，失败即终止；`qqhu-codesign verify` 在 Windows 上额外调用 WinVerifyTrust，未部署根证书的托管运行器会给出 `untrusted`（不属于失败），密码学与内嵌证书链校验通过即退出码为 0。
+
+macOS 任务在 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 注入下执行 `pnpm tauri build --ci --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}'`，以 ad-hoc 签名产出 `.app`、`.app.tar.gz`、`.dmg` 与更新 `.sig`，因没有 Apple Developer ID 与公证凭据，macOS 产物未做 Apple 公证、首次打开需用户在 Finder 中右键打开。
+
+Linux 任务安装 Tauri 打包依赖后执行 `pnpm tauri build --ci --bundles appimage deb`，产出 `.AppImage`、`.AppImage.sig` 与 `.deb`，Linux 侧没有 Authenticode 等价代码签名，更新完整性由 minisign 更新签名覆盖；代码签名时间戳默认依次尝试 DigiCert 与 Sectigo，`qqhu-codesign` 的 TSA token 校验支持 SHA-256 / SHA-384 / SHA-512 三种摘要并为 HTTP 客户端启用 `system-proxy`，本机网络受代理限制时可用 `-Tsa "https://timestamp.sectigo.com"` 覆盖；四个平台的更新签名都使用同一把 minisign 密钥，`latest.json` 的 `signature` 字段嵌入对应平台 `.sig` 文件内容，下载地址指向该平台规范化后的 ASCII 资产名。
+
+## 3. GitHub Secrets 清单
+
+以下四项仓库 Secret 配置在 `UncleNiu-QingqiuHu/qingqiuhu-apistudio` 的 `Settings → Secrets and variables → Actions` 中（也可用 `gh secret set` 或 GitHub API 写入）：
+
+| Secret 名称 | 内容 | 本机来源 |
+|---|---|---|
+| `TAURI_SIGNING_PRIVATE_KEY` | minisign 更新私钥全文（单行 base64，无引号无多余空行） | `.keys/updater-v2.key` |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 对应更新私钥口令 | `.keys/updater-v2.key.pass` |
+| `QQHU_CODESIGN_PFX_BASE64` | 代码签名身份 PFX 的 Base64 单行文本 | `.keys/codesign-ci.pfx` 做 Base64 编码 |
+| `QQHU_CODESIGN_PFX_PASSWORD` | 上述 PFX 的导出密码 | `.keys/codesign-ci.pfx.pass` |
+
+配对自检方法：用与 Secret 完全相同的 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 执行 `tauri signer sign` 探针，正确口令必须退出码 0、错误口令必须非 0；把 `QQHU_CODESIGN_PFX_BASE64` 解码回文件并以相同口令执行 `qqhu-codesign cert import --store <临时库>`，列出的身份指纹必须与 `Qingqiuhu Digital Signature` 一致。`.keys/` 已被 `.gitignore` 排除，私钥、PFX 与口令存入密码管理器后应删除明文口令文件。
+
+## 4. 更新密钥轮换与代码签名材料
+
+本轮已生成带口令的新更新密钥 `.keys/updater-v2.key`（口令 `.keys/updater-v2.key.pass`）并替换 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，旧的无口令联调密钥 `.keys/updater.key` 停止使用；由于仓库此前没有任何 GitHub Release，轮换不影响任何存量客户端，`v0.6.0` 是首个由新密钥签名的版本。
+
+代码签名复用青丘湖统一的自签根 CA `Qingqiuhu Digital Signature Root CA`（指纹 `37:C0:CB:AF:4E:DE:E7:37:F4:D2:E1:48:DA:64:C3:09:14:4B:80:BF:BD:49:23:06:76:B1:61:94:F1:10:CA:D1`）与叶证书 `Qingqiuhu Digital Signature`（指纹 `C8:59:6D:BC:65:D5:51:9F:1B:2F:14:AC:43:65:00:1D:2B:1E:23:86:71:7A:CE:D7:E5:F3:0A:CB:2E:58:0D:22`，有效期至 2028-12-28），根证书资产 `assets/QingqiuhuCodeSignRootCA.cer`（SHA-256 `37c0cbaf4edee737f4d2e148da64c309144b80bfbd49230676b16194f110cad1`）随每个 Release 分发，与 `qingqiuhu-linkforge` 使用同一份域名内 GPO 信任根，不需要重新分发根证书；叶证书到期前用 `qqhu-codesign cert issue` 就地换发并重新导出 PFX 更新两个代码签名 Secret 即可。
+
+## 5. 发版操作步骤
+
+1. 修改代码后只改 `package.json` 的 `version`，执行 `pnpm version:sync` 同步 `src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 与 `src-tauri/Cargo.lock`，并用 `pnpm version:sync --check` 确认四处一致；在 `CHANGELOG.md` 顶部新增 `## [<版本>] - <日期>` 段落（`release.mjs check` 以 `^## \[<版本>\]` 匹配，`notes` 取该标题到下一个 `## [` 之间的内容作为发布说明）。
+2. 提交并推送 `main`：`git add -A && git commit -m "release: v0.6.0" && git push origin main`，推送后 `ci.yml` 自动在 Ubuntu 前端与三平台 Rust 上运行，等待全绿。
+3. 打标签并推送：`git tag -a v0.6.0 -m "v0.6.0" && git push origin v0.6.0`；标签必须打在包含当前工作流的提交上，同名标签已存在且需要重触发时先删除远端与本地标签再重建。
+4. 观察 `release.yml`：预期任务顺序为 `校验发布版本` → 四个 `构建 <platform>` → `汇总清单并发布 GitHub Release`，任一构建失败则整个流程失败且不会创建 Release，修复后重推标签即可；`publish` 对已存在 Release 使用 `gh release upload --clobber` 覆盖并刷新 `latest`。
+5. 发布后核验三项：`node scripts/ci/release.mjs verify --url "https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio/releases/latest/download/latest.json" --version 0.6.0`、`gh release view v0.6.0 --json isLatest,assets,url` 与 `curl -sL "https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio/releases/latest/download/latest.json" | head -40`。
+
+## 6. 回滚与应急
+
+构建阶段失败、尚未产生 Release 时，修复后删除并重建同名标签重推即可，或在该运行的 Actions 页面选择 `Re-run failed jobs`；已发布版本存在严重缺陷时执行 `gh release edit vX.Y.Z --prerelease` 把该版本移出 `latest`，GitHub 的 `releases/latest` 会回退到上一个正式 Release，但已安装更高版本的客户端不会自动降级（Tauri 更新器只升不降），需通知用户手工重装上一版本；替换单个资产时用 `gh release upload vX.Y.Z <新资产> --clobber` 后重新执行 `release.mjs verify`，注意 `latest.json` 中的 `signature` 必须与同批资产匹配；彻底撤下用 `gh release delete vX.Y.Z --yes --cleanup-tag`。更新密钥或口令疑似泄露时立即按第 4 节生成新密钥、替换 `pubkey` 与两个更新签名 Secret 并升版本发布，旧客户端因内置旧公钥需要手工重装一次；代码签名 PFX 或口令泄露时重新导出 PFX 并更新两个代码签名 Secret，若签名身份本身泄露需重建叶证书（必要时重建根 CA 并重新通过 GPO 分发根证书）。
+
+## 7. 本地预验证
+
+```bash
+node scripts/ci/release.mjs check --tag v0.6.0          # 期望四处一致 + CHANGELOG 为是，退出码 0
+node scripts/ci/release.mjs check --tag v0.7.0          # 期望退出码 1
+node scripts/ci/release.mjs notes --version 0.6.0 | head -6
+pnpm version:sync --check
+node --check scripts/ci/release.mjs && pnpm dlx js-yaml .github/workflows/ci.yml > /dev/null && pnpm dlx js-yaml .github/workflows/release.yml > /dev/null
+pwsh -NoProfile -File scripts\sign-release.ps1 -StoreDir <临时证书库> -IdentityId <身份id> -Build -Bundle
+```
+
+## 8. 首次运行验证记录
+
+（待 `v0.6.0` 真实运行后补充：CI run ID、三平台测试计数、Release run ID、任务耗时、Release 资产清单与体积、在线 `verify` 结果。）

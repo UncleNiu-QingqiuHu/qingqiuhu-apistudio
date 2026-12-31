@@ -32,8 +32,12 @@ dist-ssr
 *.db-wal
 *.db-shm
 
-# 更新签名私钥（仅本机与 CI Secret 保存，禁止入库）
+# 更新签名私钥与证书签名材料（仅本机与 CI Secret 保存，禁止入库）
 .keys/
+
+# 发布产物暂存与本地签名验证目录
+/release-assets/
+/.tmp-codesign-store/
 
 # 本地工作记忆日志
 /.workbuddy/

@@ -174,6 +174,10 @@ MCP 提供两种等价入口，任选其一：
 
 ```
 docs/screenshots/           README 界面预览使用的 1600×1000 截图
+docs/cicd-release.md        CI/CD 自动发版说明（流水线、Secrets、发版 SOP 与回滚）
+.github/workflows/          ci.yml（三平台测试与版本校验）与 release.yml（v* 标签四平台自动发版）
+assets/                     随 Release 分发的代码签名根证书 QingqiuhuCodeSignRootCA.cer
+scripts/                    版本同步 sync-version.mjs、发布辅助 scripts/ci/release.mjs、Windows 签名构建 sign-release.ps1
 src/                        Vue 3 前端
   App.vue                   应用外壳：顶栏、导航、接口树与全局弹窗
   api.ts / types.ts         Tauri 命令的类型化封装与模型类型
@@ -202,6 +206,8 @@ src-tauri/src/              Rust 后端
                             运行时与数据目录、Tauri 命令、系统托盘、在线更新与关于信息
   bin/apistudio_mcp.rs      独立 MCP 二进制
   lib.rs / main.rs          库入口与主程序入口
+  crates/qqhu-codesign/     纯 Rust Authenticode / RFC 3161 数字签名库与 qqhu-codesign 命令行
+  crates/qqhu-secret/       凭据保管（系统凭据管理器优先）
 ```
 
 ## 开发与构建
@@ -225,11 +231,14 @@ cd src-tauri && cargo check && cargo test   # Rust 侧检查与单元测试
 
 ## 发布与在线更新
 
+- 自动发版：推送到 `main` 的提交与拉取请求触发 `.github/workflows/ci.yml`（版本号四处一致校验、前端类型检查与构建、Windows / Ubuntu / macOS Intel 三平台 Rust 工作区全量测试），推送 `v*` 标签触发 `.github/workflows/release.yml`（`verify` 校验标签、四处版本号与 CHANGELOG 条目一致，`build` 四平台并行构建并在 Windows 完成 Authenticode 与更新签名，`publish` 合并 `latest.json` 并创建或更新带 `latest` 标记的 GitHub Release，最后在线校验四平台签名与资产可达），完整流程、Secrets 清单、发版 SOP 与回滚步骤见 [docs/cicd-release.md](docs/cicd-release.md)；
 - 更新清单地址：`https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio/releases/latest/download/latest.json`，可用环境变量 `APISTUDIO_UPDATE_ENDPOINT` 覆盖为内网镜像或灰度地址；
 - 签名校验：`src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey` 内置 minisign 公钥，`requireSignedVersion` 要求清单版本与安装包签名中的受信任版本一致，签名不匹配或下载不完整不会进入可安装状态；
-- 签名私钥：存放于本机 `.keys/updater.key`（已加入 `.gitignore`，禁止入库），发布时通过 `TAURI_SIGNING_PRIVATE_KEY`（与可选口令 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）注入构建环境；私钥丢失后已安装用户将无法再收到在线更新，须与密码管理器 / CI Secret 同步备份；
+- 签名私钥与代码签名：更新签名私钥为带口令的 `.keys/updater-v2.key`（口令 `.keys/updater-v2.key.pass`），Windows 代码签名 PFX 为 `.keys/codesign-ci.pfx`（口令 `.keys/codesign-ci.pfx.pass`），两者均已由 `.gitignore` 排除且不得入库，CI 通过 `TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`、`QQHU_CODESIGN_PFX_BASE64`、`QQHU_CODESIGN_PFX_PASSWORD` 四个 Repository Secrets 注入；私钥或口令丢失后已安装用户将无法再收到在线更新，须与密码管理器同步备份；
+- 代码签名：Windows 主程序与 NSIS 安装包使用仓库内 `qqhu-codesign` 与自签根 CA `Qingqiuhu Digital Signature Root CA` 签名，根证书 `assets/QingqiuhuCodeSignRootCA.cer` 随每个 Release 资产分发，域内机器经 GPO 把该根证书部署到「受信任的根证书颁发机构」后 UAC 与资源管理器才显示受信任发布者，未部署前会提示未知发布者；
 - 安装方式：Windows 由 NSIS 安装器以 `passive` 模式覆盖安装并在进程退出后接管，macOS / Linux 安装后由应用自动重启；
-- 发布步骤：同步提升 `package.json` 版本号并执行 `pnpm version:sync`，设置 `TAURI_SIGNING_PRIVATE_KEY` 后执行 `pnpm tauri build` 产出安装包与 `.sig`，再执行 `pwsh scripts/make-update-manifest.ps1 -Notes "<更新说明>"` 生成 `latest.json`，最后把安装包（文件名含非 ASCII 时按脚本提示的英文资产名改名）、`.sig` 与 `latest.json` 一并上传到 `v<版本>` 的 GitHub Release，且不要勾选 prerelease，否则 `releases/latest` 不会指向该版本。
+- 发版步骤：修改代码后只改 `package.json` 的版本号并执行 `pnpm version:sync`（同步 `src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 与 `src-tauri/Cargo.lock`），在 `CHANGELOG.md` 顶部新增 `## [<版本>] - <日期>` 段落，提交并推送 `main` 等 CI 全绿后再执行 `git tag -a v<版本> -m "v<版本>" && git push origin v<版本>`，Release 工作流自动完成四平台构建、签名、清单合并与发布，不再需要本机手工打包或上传；
+- 本地预验证：`node scripts/ci/release.mjs check --tag v<版本>` 可在打标签前核对版本一致性，`scripts/sign-release.ps1` 可在本机按「构建 `--no-bundle` → 写 NSIS bundle 标记 → 签载荷 → 打包 `--no-binary-patching` → 签安装包 → 重算更新 `.sig`」顺序演练完整的 Windows 签名构建。
 
 ## 贡献与反馈
 
