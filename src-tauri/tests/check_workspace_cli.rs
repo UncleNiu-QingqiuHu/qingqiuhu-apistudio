@@ -56,3 +56,15 @@ fn check_workspace_passes_on_clean_workspace() {
     assert!(out.status.success(), "干净工作区应校验通过: {stdout}");
     assert!(stdout.contains("校验通过"), "{stdout}");
 }
+
+#[test]
+fn check_workspace_missing_meta_points_to_not_a_workspace() {
+    // 空目录（无 apistudio.workspace.json）此前被误报为「格式版本高于支持版本」，误导排查方向；
+    // 现按三态区分：缺失 → 与 --list 相同的「不是 ApiStudio 工作区」提示并退出 2。
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_check(dir.path());
+    assert_eq!(out.status.code(), Some(2), "非工作区目录应退出 2");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("不是 ApiStudio 工作区"), "{stdout}");
+    assert!(!stdout.contains("版本"), "缺失场景不应再指向版本问题: {stdout}");
+}

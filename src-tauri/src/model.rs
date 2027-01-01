@@ -782,9 +782,9 @@ pub struct AgentConfig {
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
-            base_url: "https://api.openai.com/v1".into(),
+            base_url: "https://api.deepseek.com".into(),
             api_key: String::new(),
-            model: "gpt-4o-mini".into(),
+            model: "deepseek-flash".into(),
             max_steps: 8,
             reasoning_effort: "medium".into(),
             context_tokens: 600_000,

@@ -1,6 +1,6 @@
 [package]
 name = "qingqiuhu-apistudio"
-version = "0.6.6"
+version = "0.6.7"
 description = "青丘湖 ApiStudio —— 基于 Rust + Tauri 2 的 API 调试与协作工作台，内置 API Agent 与 MCP（stdio）"
 authors = ["bobcheung <bob@qingqiuhu.com>"]
 edition = "2024"
@@ -51,6 +51,10 @@ regex = "1"
 boa_engine = "0.22"
 axum = "0.8"
 qqhu-secret = { path = "crates/qqhu-secret" }
+
+# 写锁抢占前的持有者 pid 活性探测（kill(pid, 0)）仅 Unix 需要
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

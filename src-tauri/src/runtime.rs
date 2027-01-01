@@ -2,9 +2,10 @@
 //!
 //! 数据落点规则（便携优先）：
 //! 1. 设置 `APISTUDIO_DB` 时以该路径为准（测试与多实例用）；
-//! 2. 否则优先写到可执行文件同级目录，软件文件夹整体拷走即可带走全部数据；
-//! 3. 程序目录不可写（例如安装到 Program Files、macOS `.app` 包内或只读挂载）时回退到系统用户数据目录；
-//! 4. 首次以软件目录模式启动时，若软件目录还没有数据库而旧用户数据目录里有，则把数据库与偏好文件复制过来，旧文件保留不删。
+//! 2. 设置 `APISTUDIO_DATA_ROOT` 时以该目录为数据根（测试与多实例用，影响锁目录等派生路径）；
+//! 3. 否则优先写到可执行文件同级目录，软件文件夹整体拷走即可带走全部数据；
+//! 4. 程序目录不可写（例如安装到 Program Files、macOS `.app` 包内或只读挂载）时回退到系统用户数据目录；
+//! 5. 首次以软件目录模式启动时，若软件目录还没有数据库而旧用户数据目录里有，则把数据库与偏好文件复制过来，旧文件保留不删。
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -81,6 +82,27 @@ fn env_db_override() -> Option<PathBuf> {
     }
 }
 
+/// `APISTUDIO_DATA_ROOT` 覆盖：显式指定数据根目录（含写锁目录等派生路径），
+/// 主要供测试为整个测试进程注入独立数据根，避免锁文件写进真实数据目录。
+fn env_root_override() -> Option<PathBuf> {
+    let raw = std::env::var("APISTUDIO_DATA_ROOT").ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(trimmed))
+    }
+}
+
+/// 仅供测试：把本进程的数据根目录覆盖到指定路径（写 `APISTUDIO_DATA_ROOT`）。
+///
+/// Rust 2024 下 `env::set_var` 为 unsafe，统一收敛在此，测试代码不再各自散布 unsafe 块；
+/// 应在测试进程首次取锁 / 解析数据目录之前调用（通常放在测试模块的公共初始化里）。
+pub fn set_data_root_for_tests(path: &Path) {
+    // SAFETY: 测试进程启动阶段调用，此后所有线程只读该变量；不影响其它进程。
+    unsafe { std::env::set_var("APISTUDIO_DATA_ROOT", path) };
+}
+
 /// 系统用户数据目录下的应用子目录（旧版本的数据位置，也是程序目录不可写时的回退位置）。
 fn app_data_root() -> PathBuf {
     let base = if cfg!(target_os = "windows") {
@@ -126,6 +148,9 @@ fn probe_writable(dir: &Path) -> bool {
 
 /// 解析数据目录落点（不写业务文件，只探测可写性）。
 fn resolve() -> DataInfo {
+    if let Some(root) = env_root_override() {
+        return DataInfo { root, mode: DataMode::Custom, migrated: Vec::new(), migrated_from: None };
+    }
     if let Some(db) = env_db_override() {
         let root = db
             .parent()
@@ -190,6 +215,32 @@ pub fn init_data_dir() -> &'static DataInfo {
 /// 当前数据目录信息；未调用 [`init_data_dir`] 时按当前环境惰性解析（不做迁移）。
 pub fn data_info() -> &'static DataInfo {
     RESOLVED.get_or_init(resolve)
+}
+
+/// 安装 rustls 加密提供器（reqwest 以 rustls-no-provider 特性编译时必需，幂等可重复调用）。
+///
+/// 任何构造 reqwest::Client 的入口（HTTP 引擎、模型客户端）都必须先调它，否则首次发请求时
+/// 会因进程级 Provider 缺失而 panic —— Tauri GUI 进程常被依赖链顺带装好，但 apistudio-mcp
+/// 与 headless 等 CLI 进程只链接本库，必须自行保证。
+#[allow(deprecated)] // ring 提供者在本机 Windows 工具链下无需 cmake/nasm；aws-lc 无法构建
+pub fn ensure_crypto_provider() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // 忽略重复安装（依赖链可能已装，测试里也可能多次调用）
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
+/// 把 reqwest 错误的整条源链（TLS、代理、DNS、超时等根因）拼成一句可读文本。
+pub fn error_chain(e: &(dyn std::error::Error + 'static)) -> String {
+    let mut out = e.to_string();
+    let mut cur = e.source();
+    while let Some(s) = cur {
+        out.push_str(" ← ");
+        out.push_str(&s.to_string());
+        cur = s.source();
+    }
+    out
 }
 
 /// 默认数据库位置：`APISTUDIO_DB` 覆盖优先，否则落在解析出的数据目录下。

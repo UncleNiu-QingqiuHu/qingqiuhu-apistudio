@@ -515,6 +515,8 @@ export interface VerifyReport {
   dangling: DanglingRef[];
   invalid_files: string[];
   format_ok: boolean;
+  /** 元信息格式状态：ok / missing（缺少 apistudio.workspace.json）/ too_new / corrupt */
+  format_state: "ok" | "missing" | "too_new" | "corrupt";
 }
 
 /** 索引重建统计 */

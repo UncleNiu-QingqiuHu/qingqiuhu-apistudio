@@ -42,6 +42,9 @@ jobs:
       - name: 校验版本号四处一致
         run: node scripts/sync-version.mjs --check
 
+      - name: 前端单元测试（vitest）
+        run: pnpm test
+
       - name: 类型检查与前端构建
         run: pnpm build
 
@@ -110,3 +113,22 @@ jobs:
       - name: 运行工作区测试
         shell: bash
         run: cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Dogfood 无界面执行器（--run 冒烟 + 未识别 flag 必须退出 3）
+        shell: bash
+        run: |
+          # 起本地 HTTP 服务作为压测/回归目标，证明退出码 0 的全链路在本仓库可复现
+          node scripts/ci-smoke-server.mjs &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          sleep 1
+          cargo run --locked --manifest-path src-tauri/Cargo.toml --bin apistudio-mcp -- --run fixtures/ci-workspace --suite 冒烟 --env ci
+          # 未识别 flag 必须报用法并退出 3，而不是静默回落 MCP stdio 后因 stdin EOF 退出 0（假绿）
+          if cargo run --locked --manifest-path src-tauri/Cargo.toml --bin apistudio-mcp -- --bogus >bogus.log 2>&1; then
+            echo "--bogus 未按预期失败（应为退出 3）"; cat bogus.log; exit 1
+          fi
+          CODE=$(cargo run --locked --manifest-path src-tauri/Cargo.toml --bin apistudio-mcp -- --bogus >/dev/null 2>&1; echo $?)
+          if [ "$CODE" != "3" ]; then
+            echo "--bogus 退出码应为 3，实际 $CODE"; exit 1
+          fi
+          grep -q "用法" bogus.log || { echo "未输出用法说明"; cat bogus.log; exit 1; }

@@ -745,11 +745,12 @@ pub async fn perf_run(
     state: State<'_, AppState>,
     payload: PerfRunPayload,
 ) -> Result<crate::perf::PerfReport, String> {
-    if !(1..=200).contains(&payload.concurrency) {
-        return Err("并发数需在 1–200 之间".into());
+    // 上限仅是防呆护栏：并发任务与请求在 Rust 侧预生成，1000 并发 / 10 万总量内的内存开销可控
+    if !(1..=1000).contains(&payload.concurrency) {
+        return Err("并发数需在 1–1000 之间".into());
     }
-    if !(1..=10000).contains(&payload.total) {
-        return Err("总请求数需在 1–10000 之间".into());
+    if !(1..=100000).contains(&payload.total) {
+        return Err("总请求数需在 1–100000 之间".into());
     }
     let core = core(&state);
     let engine = core.engine()?;

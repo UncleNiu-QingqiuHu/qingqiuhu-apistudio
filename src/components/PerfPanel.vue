@@ -99,7 +99,7 @@ async function start() {
     store.notify(t("perf.needUrl"), "err");
     return;
   }
-  if (!(c >= 1 && c <= 200) || !(n >= 1 && n <= 10000)) {
+  if (!(c >= 1 && c <= 1000) || !(n >= 1 && n <= 100000)) {
     store.notify(t("perf.badRange"), "err");
     return;
   }
@@ -181,11 +181,11 @@ onUnmounted(() => {
     <div class="perf-bar">
       <label class="perf-field">
         <span>{{ t("perf.concurrency") }}</span>
-        <input v-model.number="concurrency" class="input perf-num" type="number" min="1" max="200" :disabled="running" />
+        <input v-model.number="concurrency" class="input perf-num" type="number" min="1" max="1000" :disabled="running" />
       </label>
       <label class="perf-field">
         <span>{{ t("perf.total") }}</span>
-        <input v-model.number="totalReq" class="input perf-num" type="number" min="1" max="10000" :disabled="running" />
+        <input v-model.number="totalReq" class="input perf-num" type="number" min="1" max="100000" :disabled="running" />
       </label>
       <button v-if="!running" type="button" class="btn primary" @click="start">{{ t("perf.start") }}</button>
       <button v-else type="button" class="btn danger" @click="stop">{{ t("perf.stop") }}</button>

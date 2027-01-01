@@ -2,6 +2,30 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
+## [0.6.7] - 2027-01-01
+
+### 新增
+
+- AI Agent 模型配置默认指向 DeepSeek：`base_url` 默认值改为 `https://api.deepseek.com`、模型默认 `deepseek-flash`（未保存过设置的老用户不受影响），设置页占位符与提示文案同步更新；设置页「刷新模型」后的模型选择由 datalist 改为原生 `<select>` 下拉（WebView2 下 datalist 点选不可靠），刷新成功即出现「从已刷新的模型中选择」下拉并可在选中后自动填入模型名。
+- 在线更新主动提醒：自动检查发现新版本（phase 转为 available）与自动下载完成（phase 转为 ready）时，界面在顶栏提示之外追加 toast 通知，用户未停留在「关于」页也能收到提醒。
+- 写锁抢占前的持有者 pid 活性二次确认：等待方先解析锁内 pid，Windows 用 OpenProcess + GetExitCodeProcess + QueryFullProcessImageNameW 判定退出状态与可执行文件名是否为当前程序，Unix 用 kill(pid, 0)；确认持有者已退出立即抢占（崩溃残留恢复更快），确认存活则不抢占继续等待（杜绝笔记本休眠、杀软全盘扫描、慢网络盘导致心跳停续后的双写），pid 无法判断（异机锁文件、pid 复用异程序）才回退原「心跳超龄 12 秒」判定；`APISTUDIO_DATA_ROOT` 环境变量支持显式指定数据根目录（优先级仅次于 `APISTUDIO_DB`），并新增 `runtime::set_data_root_for_tests` 供测试进程注入独立数据根。
+- CI 门禁接入自家能力：前端 job 新增 `pnpm test`（vitest 33 个用例进流水线），Rust job 新增 `apistudio-mcp --run` dogfood 步骤（`fixtures/ci-workspace` 冒烟工作区 + `scripts/ci-smoke-server.mjs` 本地服务，断言退出码 0，并额外断言未识别 flag 退出 3），仓库第一次用自己卖的能力给自己做门禁。
+- 写锁键防竞争加固：工作区无 uid 时锁键回退顺序改为「工作区路径哈希 → 数据库文件路径哈希 → 数字 id」，不再把所有无 uid 库挤到 `ws-{id}` 同一把锁上；db 层测试统一把数据根注入进程专属临时目录。
+
+### 修复
+
+- 模型客户端（测试连接 / 刷新模型 / Agent 对话）在未安装 rustls 加密提供器的进程内首次请求必然失败：reqwest 以 `rustls-no-provider` 特性编译但此前只有 HTTP 引擎自装 provider，`apistudio-mcp`、headless 等不经 Tauri 启动的进程直接踩坑；现在 provider 安装下沉为 `runtime::ensure_crypto_provider`，模型客户端与 HTTP 引擎统一调用。同时模型接口的连接失败信息改为携带 reqwest 完整错误源链（TLS / 代理 / DNS / 超时根因直达），不再只剩一句 "error sending request" 无法定位。
+- 设置页模型名称不再保留文本输入框，只留一个原生下拉：刷新前显示当前模型值，刷新后列出服务商返回的真实模型，当前值不在列表中时也保留为兜底选项，提示文案同步去掉「手动填写模型名」。
+- `apistudio-mcp` 未识别参数静默退出 0（假绿）：此前 `--bogus`、`--runn` 这类拼写错误会无条件回落到 MCP stdio 模式并因 stdin EOF 安静退出 0，CI 里显示「通过」；现在非 `--run` / `--list` 场景下出现任何程序名之外的参数直接报用法并退出 3。
+- `--check-workspace` 对非工作区目录报错误导方向：此前把「元信息文件缺失」与「格式版本过高」压成一个 bool，空目录会得到「格式版本高于当前程序支持的版本」并把人往版本兼容方向引；现在 `meta_format_state` 返回三态（缺失 / 过高 / 损坏），缺失时输出与 `--list` 一致的「不是 ApiStudio 工作区（缺少 apistudio.workspace.json）」并退出 2，过高与损坏各报各的原因。
+- 压测上限放开：并发数上限 200 → 1000、总请求数上限 10000 → 100000（此前为纯防呆护栏值），前端校验、输入框 max 与后端 `perf_run` 校验、提示文案同步调整。
+- 许可页「复制全文」按钮从页面头部移入 MIT License 卡片头部右侧，与许可文本框右缘对齐。
+- 分享页布局改为单列：导出分享包与导入为新项目上下堆叠，宽窗口下不再并排挤压文本域。
+
+### 文档
+
+- 「快速了解青丘湖 ApiStudio」（中英）同步：AI Agent 默认 DeepSeek 与刷新模型下拉用法、压测并发与总量上限、`apistudio-mcp --run` 退出码契约与 CI 门禁用法、最佳实践新增「把测试集挂进 CI 门禁」。
+
 ## [0.6.6] - 2027-01-01
 
 ### 安全

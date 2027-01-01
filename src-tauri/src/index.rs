@@ -39,6 +39,35 @@ pub struct VerifyReport {
     pub dangling: Vec<DanglingRef>,
     pub invalid_files: Vec<String>,
     pub format_ok: bool,
+    /// 元信息格式状态：区分缺失 / 版本过高 / 文件损坏，避免三者压成一个 bool 后报错误导排查方向。
+    pub format_state: MetaFormatState,
+}
+
+/// 工作区元信息（apistudio.workspace.json）格式校验结果。
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MetaFormatState {
+    /// 存在且版本受支持。
+    #[default]
+    Ok,
+    /// 元信息文件缺失（不是 ApiStudio 工作区）。
+    Missing,
+    /// 版本高于当前程序支持的版本。
+    TooNew,
+    /// 文件存在但无法解析（损坏或含冲突标记）。
+    Corrupt,
+}
+
+impl MetaFormatState {
+    /// 面向 CLI / 界面的可读说明；Ok 返回空串。
+    pub fn describe(self) -> &'static str {
+        match self {
+            MetaFormatState::Ok => "",
+            MetaFormatState::Missing => "不是 ApiStudio 工作区（缺少 apistudio.workspace.json）",
+            MetaFormatState::TooNew => "工作区格式版本高于当前程序支持的版本",
+            MetaFormatState::Corrupt => "工作区元信息文件无法解析（可能已损坏或含冲突标记）",
+        }
+    }
 }
 
 fn wrap(e: impl std::fmt::Display) -> String {
@@ -62,10 +91,29 @@ fn ws_root(conn: &Connection, ws_id: i64) -> Result<PathBuf, String> {
     Ok(PathBuf::from(info.path))
 }
 
+/// 元信息格式三态判定：缺失 / 过高 / 损坏 / 正常，供调用方按状态给出准确的报错方向。
+pub fn meta_format_state(root: &Path) -> MetaFormatState {
+    match std::fs::read_to_string(root.join(workspace::WORKSPACE_FILE)) {
+        Err(_) => MetaFormatState::Missing,
+        Ok(text) => match serde_json::from_str::<workspace::WorkspaceMeta>(text.trim()) {
+            Ok(m) if m.format_version <= FORMAT_VERSION => MetaFormatState::Ok,
+            Ok(_) => MetaFormatState::TooNew,
+            Err(_) => MetaFormatState::Corrupt,
+        },
+    }
+}
+
 pub fn meta_format_ok(root: &Path) -> bool {
-    match workspace::read_workspace_meta(root) {
-        Some(m) => m.format_version <= FORMAT_VERSION,
-        None => false,
+    meta_format_state(root) == MetaFormatState::Ok
+}
+
+/// 按三态给出准确报错：缺失报「不是工作区」，过高/损坏报对应原因，正常返回 Ok(())。
+fn ensure_meta_supported(root: &Path) -> Result<(), String> {
+    match meta_format_state(root) {
+        MetaFormatState::Ok => Ok(()),
+        MetaFormatState::Missing => Err(format!("{}: {}", MetaFormatState::Missing.describe(), root.display())),
+        MetaFormatState::TooNew => Err("工作区格式版本高于当前程序支持的版本，请升级程序后再操作".into()),
+        MetaFormatState::Corrupt => Err(format!("{}，本次未改动索引", MetaFormatState::Corrupt.describe())),
     }
 }
 
@@ -399,9 +447,7 @@ pub fn build_in_memory(root: &Path) -> Result<(Connection, i64, IndexSummary), S
     if !root.is_dir() {
         return Err(format!("工作区目录不存在: {}", root.display()));
     }
-    if !meta_format_ok(root) {
-        return Err("工作区格式版本高于当前程序支持的版本，请升级程序后再操作".into());
-    }
+    ensure_meta_supported(root)?;
     let conn = db::init_memory().map_err(wrap)?;
     conn.execute(
         "INSERT INTO workspaces (uid, name, path, remote_url, branch, active_env_uid, last_index_at, created_at) VALUES ('', 'headless', ?1, '', '', '', '', ?2)",
@@ -417,9 +463,7 @@ fn reindex_at(conn: &Connection, ws_id: i64, root: &Path, with_lock: bool) -> Re
     if !root.is_dir() {
         return Err(format!("工作区目录不存在: {}", root.display()));
     }
-    if !meta_format_ok(root) {
-        return Err("工作区格式版本高于当前程序支持的版本，请升级程序后再操作，本次未改动索引".into());
-    }
+    ensure_meta_supported(root)?;
     let _lock = if with_lock { Some(WriteLock::acquire(conn, ws_id)?) } else { None };
     let root = root.to_path_buf();
     let merging = root.join(".git").join("MERGE_HEAD").exists();
@@ -728,9 +772,9 @@ pub fn poll_changed(conn: &Connection, ws_id: i64) -> Result<bool, String> {
 
 pub fn verify_workspace(conn: &Connection, ws_id: i64) -> Result<VerifyReport, String> {
     let root = ws_root(conn, ws_id)?;
-    let mut report = VerifyReport { format_ok: meta_format_ok(&root), ..Default::default() };
+    let state = if root.is_dir() { meta_format_state(&root) } else { MetaFormatState::Missing };
+    let mut report = VerifyReport { format_ok: state == MetaFormatState::Ok, format_state: state, ..Default::default() };
     if !root.is_dir() {
-        report.format_ok = false;
         return Ok(report);
     }
     let _ = conn;
@@ -839,4 +883,31 @@ fn collect_apis(root: &Path, dir: &Path, api_uids: &mut HashSet<String>, invalid
 #[allow(dead_code)]
 pub fn parse_value(text: &str) -> Option<Value> {
     serde_json::from_str(text).ok()
+}
+
+#[cfg(test)]
+mod meta_format_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn write_meta(dir: &std::path::Path, text: &str) {
+        std::fs::write(dir.join(workspace::WORKSPACE_FILE), text).unwrap();
+    }
+
+    #[test]
+    fn meta_format_state_distinguishes_missing_too_new_corrupt_and_ok() {
+        let dir = tempfile::tempdir().unwrap();
+        // 缺失：目录里没有元信息文件
+        assert_eq!(meta_format_state(dir.path()), MetaFormatState::Missing);
+        // 正常：版本等于当前支持版本
+        write_meta(dir.path(), &serde_json::to_string(&json!({ "format_version": FORMAT_VERSION, "name": "ws" })).unwrap());
+        assert_eq!(meta_format_state(dir.path()), MetaFormatState::Ok);
+        // 过高：版本号超出支持范围
+        write_meta(dir.path(), r#"{"format_version":999,"name":"ws"}"#);
+        assert_eq!(meta_format_state(dir.path()), MetaFormatState::TooNew);
+        // 损坏：无法解析
+        write_meta(dir.path(), "{ broken");
+        assert_eq!(meta_format_state(dir.path()), MetaFormatState::Corrupt);
+        assert!(!meta_format_ok(dir.path()));
+    }
 }

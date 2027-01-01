@@ -129,9 +129,9 @@ function defaultSettings(): AppSettings {
     last_project_id: 0,
     global_vars: [],
     agent: {
-      base_url: "https://api.openai.com/v1",
+      base_url: "https://api.deepseek.com",
       api_key: "",
-      model: "gpt-4o-mini",
+      model: "deepseek-flash",
       max_steps: 8,
       reasoning_effort: "medium",
       context_tokens: 600000,

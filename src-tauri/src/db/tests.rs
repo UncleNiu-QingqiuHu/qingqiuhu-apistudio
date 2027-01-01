@@ -9,8 +9,21 @@ use super::*;
 mod cases {
     use super::*;
 
+    /// 每个测试进程只执行一次：把数据根（含写锁目录）指到本进程专属的临时目录，
+    /// 与真实数据目录及其它并发测试进程隔离，杜绝锁文件层面的互相干扰。
+    fn ensure_isolated_data_root() {
+        use std::sync::Once;
+        static INIT: Once = Once::new();
+        INIT.call_once(|| {
+            let root = std::env::temp_dir().join(format!("apistudio-test-data-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&root);
+            crate::runtime::set_data_root_for_tests(&root);
+        });
+    }
+
     #[test]
     fn init_seeds_example_apis_rules_and_env_vars() {
+        ensure_isolated_data_root();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("seed.db");
         let conn = init(&path).unwrap();
@@ -46,6 +59,7 @@ mod cases {
 
     #[test]
     fn reopen_does_not_seed_examples_again_after_user_deletes_them() {
+        ensure_isolated_data_root();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("seed.db");
         let conn = init(&path).unwrap();
@@ -70,6 +84,7 @@ mod cases {
 
     #[tokio::test]
     async fn seeded_examples_pass_against_builtin_mock_after_port_change() {
+        ensure_isolated_data_root();
         let dir = tempfile::tempdir().unwrap();
         let core = crate::runtime::Core::open(&dir.path().join("e2e.db")).unwrap();
 
@@ -126,6 +141,7 @@ mod cases {
 
     #[test]
     fn retarget_mock_port_updates_env_vars_only_when_port_matches() {
+        ensure_isolated_data_root();
         let dir = tempfile::tempdir().unwrap();
         let conn = init(&dir.path().join("retarget.db")).unwrap();
         let mut env = list_environments(&conn).unwrap().remove(0);
@@ -148,6 +164,7 @@ mod cases {
 
     #[test]
     fn deleted_api_goes_to_trash_and_can_be_restored() {
+        ensure_isolated_data_root();
         let dir = tempfile::tempdir().unwrap();
         let conn = init(&dir.path().join("trash.db")).unwrap();
         let project_id = list_projects(&conn).unwrap()[0].id;
@@ -179,6 +196,7 @@ mod cases {
 
     #[test]
     fn folder_deletion_moves_apis_to_trash_and_restore_falls_back_to_root() {
+        ensure_isolated_data_root();
         let dir = tempfile::tempdir().unwrap();
         let conn = init(&dir.path().join("trash2.db")).unwrap();
         let project_id = list_projects(&conn).unwrap()[0].id;
@@ -200,6 +218,7 @@ mod cases {
 
     #[test]
     fn purge_empty_and_expired_trash() {
+        ensure_isolated_data_root();
         let dir = tempfile::tempdir().unwrap();
         let conn = init(&dir.path().join("trash3.db")).unwrap();
         let project_id = list_projects(&conn).unwrap()[0].id;
@@ -227,6 +246,7 @@ mod cases {
 
     #[test]
     fn purge_expired_trash_clears_test_case_references() {
+        ensure_isolated_data_root();
         let dir = tempfile::tempdir().unwrap();
         let conn = init(&dir.path().join("trash4.db")).unwrap();
         let project_id = list_projects(&conn).unwrap()[0].id;
@@ -249,6 +269,7 @@ mod cases {
 
     #[test]
     fn old_schema_database_is_discarded_and_rebuilt() {
+        ensure_isolated_data_root();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v3.db");
         {
@@ -278,6 +299,7 @@ mod cases {
 
     #[test]
     fn api_status_persists_and_defaults() {
+        ensure_isolated_data_root();
         let dir = tempfile::tempdir().unwrap();
         let conn = init(&dir.path().join("status.db")).unwrap();
         let project_id = list_projects(&conn).unwrap()[0].id;
@@ -299,6 +321,7 @@ mod cases {
 
     #[test]
     fn move_folder_moves_subtree_and_apis_across_projects() {
+        ensure_isolated_data_root();
         let dir = tempfile::tempdir().unwrap();
         let conn = init(&dir.path().join("move.db")).unwrap();
         let p1 = {

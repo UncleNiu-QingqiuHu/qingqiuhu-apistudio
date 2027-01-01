@@ -31,9 +31,15 @@ fn check_workspace(dir: &str) -> i32 {
     match index::verify_workspace(&conn, ws_id) {
         Ok(report) => {
             let mut failed = false;
+            let mut exit = 1;
             if !report.format_ok {
-                println!("格式版本：工作区格式版本高于当前程序支持的版本");
+                // 按三态给出准确方向：缺失 → 与 --list 一致的「不是工作区」并退出 2；
+                // 过高 / 损坏 → 各自的原因说明并退出 1，不再一律指向「版本不兼容」。
+                println!("{}", report.format_state.describe());
                 failed = true;
+                if report.format_state == index::MetaFormatState::Missing {
+                    exit = 2;
+                }
             }
             for f in &report.invalid_files {
                 println!("非法文件：{f}");
@@ -47,7 +53,7 @@ fn check_workspace(dir: &str) -> i32 {
                 println!("校验通过：没有悬空引用或非法文件");
                 0
             } else {
-                1
+                exit
             }
         }
         Err(e) => {

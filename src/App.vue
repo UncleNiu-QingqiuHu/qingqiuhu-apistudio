@@ -14,6 +14,7 @@ import type {
   SearchApiHit,
   SearchFolderHit,
   SearchProjectHit,
+  UpdatePhase,
   ViewKey,
   WorkspaceStatus,
 } from "./types";
@@ -579,6 +580,18 @@ const updateNotice = computed(() => {
   return "";
 });
 const aiBusy = computed(() => updateStatus.value.phase === "downloading" || updateStatus.value.phase === "installing");
+
+// 自动检查 / 自动下载由 Rust 后台线程推进，界面上只被动刷新顶栏提示；这里对相变补一条主动 toast，
+// 保证「自动检查发现新版本」与「自动下载完成」两个事件不会错过（用户没盯着「关于」页也能收到提醒）。
+let lastUpdatePhase: UpdatePhase = "idle";
+watch(updateStatus, (st) => {
+  if (st.phase === "available" && lastUpdatePhase !== "available" && st.version) {
+    store.notify(t("update.notifyAvailable", { version: st.version }), "ok");
+  } else if (st.phase === "ready" && lastUpdatePhase !== "ready" && st.version) {
+    store.notify(t("update.notifyReady", { version: st.version }), "ok");
+  }
+  lastUpdatePhase = st.phase;
+});
 
 onMounted(async () => {
   initUpdater();

@@ -7,7 +7,7 @@ Qingqiuhu ApiStudio is a local-first API debugging and collaboration workbench w
 Built with Rust + Tauri 2 and Vue 3, Qingqiuhu ApiStudio brings request editing, environments, scripts and assertions, automated tests, flow tests, a local mock server, API docs and team collaboration into one desktop app; the left sidebar lists requests by project, the middle shows request editing and responses, the right side hosts a collapsible AI Agent, and all business data lives in `qingqiuhu-apistudio.db` (WAL mode) next to the executable with no cloud service involved.
 
 - Request editing covers 7 HTTP methods plus Params, Headers, Cookies, Auth (none / Bearer / Basic / API Key / OAuth2) and 9 body types, with `{{variable}}` placeholders and pre-request / post-response scripts.
-- The built-in AI Agent speaks the OpenAI Chat Completions protocol (OpenAI, DeepSeek, Qwen compatible mode, Ollama, vLLM, etc.) and shares the same 20 tools with the stdio-only MCP server.
+- The built-in AI Agent speaks the OpenAI Chat Completions protocol and points to DeepSeek (`https://api.deepseek.com`) by default: fill in a DeepSeek API key in Settings, click Refresh models and pick a model from the dropdown; OpenAI, Qwen compatible mode, Ollama, vLLM and others work by changing the Base URL, and the Agent shares the same 20 tools with the stdio-only MCP server.
 - Deleting a request moves it to the trash for 90 days instead of erasing it immediately, and it can be restored or purged from Trash in the right side of the status bar.
 
 ## Send a request quickly
@@ -38,7 +38,7 @@ Assertions, scripts and the response viewer are the core of debugging: encode re
 
 ## One-click load testing
 
-Switch to Load Test in the mode bar at the top of the request page, set concurrency and total requests and click Start: the panel fires concurrent requests using the current request definition, shows live progress, and reports success rate, QPS, total time, average latency and P50 / P95 / P99 / max latency, together with status-code distribution, latency buckets and error samples.
+Switch to Load Test in the mode bar at the top of the request page, set concurrency (1–1000) and total requests (1–100000) and click Start: the panel fires concurrent requests using the current request definition, shows live progress, and reports success rate, QPS, total time, average latency and P50 / P95 / P99 / max latency, together with status-code distribution, latency buckets and error samples.
 
 - Load-test traffic is not written to request history and does not write back environment variables, so regular debugging records and variable values stay clean.
 - You can click Stop at any time; statistics are still computed from the samples already completed.
@@ -49,6 +49,8 @@ Switch to Load Test in the mode bar at the top of the request page, set concurre
 The Automated tests view manages test cases and test suites: a test case binds one request, one environment and optional assertion overrides, runs on its own and reports each assertion result; a test suite groups multiple cases, runs them in a batch and reports pass status, duration and failure reasons case by case.
 
 The Flow tests view chains multiple requests into one business flow; each step can override assertions and extract variables by JSONPath, header, status code or full body for later steps to reference via `{{variable}}`, which suits login → query → create → delete style scenarios with dependencies.
+
+Suites and flows can also run headless in continuous integration: `apistudio-mcp --run <workspace> --suite <name>` reports the outcome through exit codes (0 pass, 1 assertion failure, 2 broken workspace, 3 bad arguments, 4 missing credentials, 5 execution error) so GitHub Actions and similar CI systems can gate merges; this repository's own `.github/workflows/ci.yml` dogfoods `--run` against a smoke workspace.
 
 ## API docs
 
@@ -70,6 +72,6 @@ Collaborating covers continuous sync inside a team: in the Collaborate view crea
 
 - Manage `baseUrl`, `token` and tenant identifiers with environment variables, keep development and production values in separate environments, and never hard-code domains, secrets or accounts in requests.
 - Group requests by project and folder and name them by action plus object, such as "List users" or "Create order", so docs generation and search stay readable.
-- Add assertions to critical requests and include them in test suites, turning integration know-how into repeatable regression checks instead of chat logs.
+- Add assertions to critical requests and include them in test suites, turning integration know-how into repeatable regression checks instead of chat logs; hook the suites into a CI gate with `apistudio-mcp --run` so regressions are blocked before merging.
 - Let the AI Agent handle repetitive work: adding descriptions and assertions in bulk, importing requests from OpenAPI, summarising failing cases; integrate external tools through the MCP server into Claude Code, Cursor and similar clients.
 - For team collaboration export a share package or OpenAPI document before merging and always review the preview and checksum; deleted requests stay in the trash for 90 days and can be restored from Trash in the status bar.

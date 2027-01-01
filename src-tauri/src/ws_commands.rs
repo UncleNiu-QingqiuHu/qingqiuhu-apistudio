@@ -361,7 +361,7 @@ pub(crate) fn commit_inner(conn: &Connection, id: i64, message: &str) -> Result<
     // 引用一致性与文件格式校验：悬空引用阻断提交
     let report = index::verify_workspace(conn, id)?;
     if !report.format_ok {
-        return Err("工作区格式版本高于当前程序支持的版本，请升级程序后再提交".into());
+        return Err(format!("{}，请升级程序后再提交", report.format_state.describe()));
     }
     if !report.invalid_files.is_empty() {
         return Err(format!("提交前校验未通过，以下文件无法解析：\n{}", report.invalid_files.join("\n")));

@@ -16,9 +16,11 @@ use crate::workspace;
 // ---------------------------------------------------------------------------
 // 跨进程写锁：按工作区粒度，<数据目录>/locks/<工作区 uid>.lock
 //
-// 持有者由心跳线程每 3 秒续期锁内时间戳；等待方以「心跳超龄（≥12 秒无续期）」判定
-// 崩溃残留后才抢占，不再单看 mtime——大项目重建索引、网络盘工作区等合法长写入
-// 不会被误抢造成交错写。总等待预算约 15 秒，按工作区隔离后互不相干的写入不再竞争同一把锁。
+// 持有者由心跳线程每 3 秒续期锁内时间戳；等待方先对锁内 pid 做活性二次确认：
+// 确认持有者已退出（崩溃残留）立即抢占，不再等心跳超龄；确认持有者存活（含 pid 复用）
+// 则不抢占、继续等待，杜绝笔记本休眠、杀软全盘扫描、慢网络盘等心跳停续场景下的双写；
+// pid 无法判断（异机锁文件、权限受限等）才回退「心跳超龄（≥12 秒无续期）」判定。
+// 总等待预算约 15 秒，按工作区隔离后互不相干的写入不再竞争同一把锁。
 // ---------------------------------------------------------------------------
 
 const HEARTBEAT_MILLIS: u64 = 3_000;
@@ -52,6 +54,89 @@ fn heartbeat_age_ms(path: &Path) -> Option<u128> {
     std::fs::metadata(path).ok()?.modified().ok()?.elapsed().ok().map(|d| d.as_millis())
 }
 
+/// 从锁文件解析持有者 pid；内容损坏或旧版无 pid 返回 None。
+fn lock_pid(path: &Path) -> Option<u32> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(text.trim()).ok()?;
+    v.get("pid").and_then(|p| p.as_u64()).map(|p| p as u32)
+}
+
+/// 锁持有者进程活性三态：Some(true) 确认存活且是本程序的可执行文件，Some(false) 确认已退出，None 无法判断。
+fn lock_holder_alive(path: &Path) -> Option<bool> {
+    let pid = lock_pid(path)?;
+    if pid == std::process::id() {
+        return Some(true);
+    }
+    holder_alive_by_pid(pid)
+}
+
+/// 判断目标 pid 是否属于当前程序且仍在运行，供抢占前二次确认。
+#[cfg(windows)]
+fn holder_alive_by_pid(pid: u32) -> Option<bool> {
+    // OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) + GetExitCodeProcess + QueryFullProcessImageNameW：
+    // 打不开句柄视为进程已退出；退出码非 STILL_ACTIVE 视为已退出（已退出进程的映像名查询会失败，
+    // 因此先查退出码）；仍存活时再比对可执行文件名——名字与当前程序不同视为异机锁文件或
+    // 其它程序的 pid 复用，返回 None 交由调用方回退心跳超龄判定，绝不误杀。
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(desiredaccess: u32, inherithandle: i32, processid: u32) -> isize;
+        fn CloseHandle(handle: isize) -> i32;
+        fn GetExitCodeProcess(hprocess: isize, lpexitcode: *mut u32) -> i32;
+        fn QueryFullProcessImageNameW(hprocess: isize, dwflags: u32, lpexefileimagename: *mut u16, lpdwsize: *mut u32) -> i32;
+    }
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h == 0 {
+            return Some(false);
+        }
+        let mut code: u32 = 0;
+        if GetExitCodeProcess(h, &mut code) == 0 {
+            CloseHandle(h);
+            return None;
+        }
+        if code != STILL_ACTIVE {
+            CloseHandle(h);
+            return Some(false);
+        }
+        let mut buf = [0u16; 1024];
+        let mut size = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut size);
+        CloseHandle(h);
+        if ok == 0 || size == 0 {
+            // 存活但查不到映像名：按存活同程序保守处理（不抢占，宁可超时也不双写）
+            return Some(true);
+        }
+        let exe_name = String::from_utf16_lossy(&buf[..size as usize]);
+        let ours = std::env::current_exe().ok()?;
+        let same_name = |file: Option<&std::ffi::OsStr>| file.map(|s| s.to_string_lossy().to_lowercase());
+        Some(same_name(std::path::Path::new(&exe_name).file_name()) == same_name(ours.file_name()))
+    }
+}
+
+/// 判断目标 pid 是否仍在运行（Unix：kill(pid, 0)，ESRCH 视为已退出，EPERM 视为存活但受限）。
+#[cfg(unix)]
+fn holder_alive_by_pid(pid: u32) -> Option<bool> {
+    let r = unsafe { libc::kill(pid as i32, 0) };
+    if r == 0 {
+        // pid 存活但异机锁文件无法区分程序：保守起见交回心跳判定
+        None
+    } else if std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+        Some(false)
+    } else if std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// 判断目标 pid 是否仍在运行（其它平台：无法探测，交回心跳判定）。
+#[cfg(not(any(windows, unix)))]
+fn holder_alive_by_pid(_pid: u32) -> Option<bool> {
+    None
+}
+
 /// 只在锁仍归当前进程所有时删除锁文件，避免误删抢占者的锁。
 fn remove_if_owned(path: &Path) {
     if let Ok(text) = std::fs::read_to_string(path) {
@@ -61,16 +146,47 @@ fn remove_if_owned(path: &Path) {
     }
 }
 
+/// 写锁目录：设置 `APISTUDIO_DATA_ROOT` 时用该根下的 locks（测试注入独立数据根），
+/// 否则用数据目录下的 locks；动态读取环境变量而非走 data_info() 的 OnceLock 缓存，
+/// 保证测试进程在首次取锁前设置即生效。
+fn lock_root() -> PathBuf {
+    if let Ok(dir) = std::env::var("APISTUDIO_DATA_ROOT") {
+        let trimmed = dir.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join("locks");
+        }
+    }
+    crate::runtime::data_info().root.join("locks")
+}
+
+/// 用路径派生锁键：同一工作区路径得到同一把锁，不同路径（尤其是各测试的临时目录）互不竞争。
+fn lock_key_from_path(path: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.trim().hash(&mut h);
+    format!("ws-{:016x}", h.finish())
+}
+
 impl WriteLock {
     /// 锁键取工作区跨机器 uid：同一工作区在本机与对端机器上是同一把锁；
-    /// 工作区未登记 uid（异常或内存库）时退回数字 id。
+    /// 工作区未登记 uid（异常或内存库）时退回工作区路径 / 数据库文件路径的哈希，
+    /// 避免大量库挤在 ws-{ws_id} 同一把锁上互相争抢超时。
     fn lock_key(conn: &Connection, ws_id: i64) -> String {
-        let uid = crate::vault::workspace_uid(conn, ws_id).unwrap_or_default();
-        if uid.is_empty() {
-            format!("ws-{ws_id}")
-        } else {
-            workspace::sanitize_file_name(&uid)
+        if let Some(uid) = crate::vault::workspace_uid(conn, ws_id) {
+            return workspace::sanitize_file_name(&uid);
         }
+        if let Ok(Some(info)) = workspace_info(conn, ws_id) {
+            if !info.path.trim().is_empty() {
+                return lock_key_from_path(&info.path);
+            }
+        }
+        if let Some(p) = conn.path() {
+            let text = p.trim();
+            if !text.is_empty() && text != ":memory:" {
+                return lock_key_from_path(text);
+            }
+        }
+        format!("ws-{ws_id}")
     }
 
     pub fn acquire(conn: &Connection, ws_id: i64) -> Result<Self, String> {
@@ -78,7 +194,7 @@ impl WriteLock {
     }
 
     pub(crate) fn acquire_key(key: &str) -> Result<Self, String> {
-        let dir = crate::runtime::data_info().root.join("locks");
+        let dir = lock_root();
         if std::fs::create_dir_all(&dir).is_err() {
             // 数据目录不可写时不阻塞索引写入（内存索引路径本身不依赖锁）
             return Ok(Self::no_op());
@@ -92,9 +208,14 @@ impl WriteLock {
                     return Ok(Self::with_heartbeat(path));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    // 心跳超龄（≥ STALE_MILLIS 无续期）才视为崩溃残留并抢占
+                    // 抢占决策：持有者确认退出 → 立即抢；确认存活 → 不抢继续等；无法判断 → 回退心跳超龄
                     let stale = heartbeat_age_ms(&path).map(|age| age > STALE_MILLIS).unwrap_or(false);
-                    if stale {
+                    let preempt = match lock_holder_alive(&path) {
+                        Some(false) => true,
+                        Some(true) => false,
+                        None => stale,
+                    };
+                    if preempt {
                         let _ = std::fs::remove_file(&path);
                         continue;
                     }
@@ -1222,6 +1343,46 @@ mod tests {
     use crate::index;
     use crate::model::{ApiDoc, Flow, FlowStep, KeyValue, RequestSpec, TestCase, TestSuite};
     use crate::workspace::FORMAT_VERSION;
+
+    #[test]
+    fn lock_holder_alive_confirms_own_pid_and_dead_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("probe.lock");
+        // 当前进程 pid + 当前程序可执行文件名 → Some(true)
+        std::fs::write(&path, format!(r#"{{"pid":{},"ts":{}}}"#, std::process::id(), now_millis())).unwrap();
+        assert_eq!(lock_holder_alive(&path), Some(true));
+        // 已退出的子进程 pid → Some(false)：抢占决策可以立即拿锁
+        let mut cmd = std::process::Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+        cmd.args(if cfg!(windows) { &["/C", "exit", "0"][..] } else { &["-c", "exit 0"][..] });
+        let mut child = cmd
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("启动探针子进程失败");
+        let pid = child.id();
+        child.wait().unwrap();
+        std::fs::write(&path, format!(r#"{{"pid":{pid},"ts":0}}"#)).unwrap();
+        assert_eq!(lock_holder_alive(&path), Some(false), "已退出的子进程应判定为死亡");
+        // 无 pid 的旧版锁文件 → None，回退心跳判定
+        std::fs::write(&path, r#"{"ts":0}"#).unwrap();
+        assert_eq!(lock_holder_alive(&path), None);
+    }
+
+    #[test]
+    fn lock_key_falls_back_to_path_hash_when_uid_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = crate::db::init(&dir.path().join("k.db")).unwrap();
+        let ws_id = create_workspace(&conn, "无uid工作区", &dir.path().join("ws")).unwrap();
+        conn.execute("UPDATE workspaces SET uid = '' WHERE id = ?1", params![ws_id]).unwrap();
+        let k1 = WriteLock::lock_key(&conn, ws_id);
+        assert!(k1.starts_with("ws-") && k1.len() > 8, "无 uid 应回退路径哈希: {k1}");
+        // 同路径同键、异路径异键：不同临时目录之间不再互抢同一把锁
+        let dir2 = tempfile::tempdir().unwrap();
+        let conn2 = crate::db::init(&dir2.path().join("k.db")).unwrap();
+        let ws2 = create_workspace(&conn2, "无uid工作区2", &dir2.path().join("ws")).unwrap();
+        conn2.execute("UPDATE workspaces SET uid = '' WHERE id = ?1", params![ws2]).unwrap();
+        assert_ne!(k1, WriteLock::lock_key(&conn2, ws2));
+    }
 
     struct Fixture {
         dir: tempfile::TempDir,

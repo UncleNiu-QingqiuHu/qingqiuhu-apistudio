@@ -144,6 +144,13 @@ async function reveal(path: string) {
 }
 </script>
 
+<style scoped>
+/* 分享页固定单列：导出与导入上下堆叠，宽内容区下两侧卡片不再并排挤压文本域 */
+.collab-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+</style>
+
 <template>
   <div class="view">
     <div class="view-head">

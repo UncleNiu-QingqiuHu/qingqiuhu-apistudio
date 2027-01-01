@@ -3823,13 +3823,14 @@ dependencies = [
 
 [[package]]
 name = "qingqiuhu-apistudio"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "axum",
  "base64 0.23.1",
  "boa_engine",
  "chrono",
  "futures-util",
+ "libc",
  "qqhu-secret",
  "regex",
  "reqwest",

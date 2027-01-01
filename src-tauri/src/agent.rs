@@ -183,6 +183,7 @@ fn trim_to_budget(messages: &[Value], budget_tokens: usize) -> Vec<Value> {
 
 /// 构造调用模型服务商的 HTTP 客户端：连接超时统一 20 秒，整体超时由调用方按场景指定。
 fn model_client(total_secs: u64) -> Result<reqwest::Client, String> {
+    crate::runtime::ensure_crypto_provider();
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(total_secs))
@@ -314,7 +315,7 @@ pub async fn chat(
         if !cfg.api_key.trim().is_empty() {
             req = req.bearer_auth(cfg.api_key.trim());
         }
-        let resp = req.send().await.map_err(|e| format!("调用模型接口失败: {e}"))?;
+        let resp = req.send().await.map_err(|e| format!("调用模型接口失败: {}", crate::runtime::error_chain(&e)))?;
         let status = resp.status();
         let text = resp.text().await.map_err(|e| format!("读取模型响应失败: {e}"))?;
         if !status.is_success() {
@@ -428,7 +429,7 @@ pub async fn test_connection(cfg: &AgentConfig) -> Result<String, String> {
     if !cfg.api_key.trim().is_empty() {
         req = req.bearer_auth(cfg.api_key.trim());
     }
-    let resp = req.send().await.map_err(|e| format!("连接失败（POST {endpoint}）: {e}"))?;
+    let resp = req.send().await.map_err(|e| format!("连接失败（POST {endpoint}）: {}", crate::runtime::error_chain(&e)))?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if status.is_success() {
@@ -464,7 +465,7 @@ pub async fn list_models(cfg: &AgentConfig) -> Result<Vec<String>, String> {
     if !cfg.api_key.trim().is_empty() {
         req = req.bearer_auth(cfg.api_key.trim());
     }
-    let resp = req.send().await.map_err(|e| format!("获取模型列表失败（GET {endpoint}）: {e}"))?;
+    let resp = req.send().await.map_err(|e| format!("获取模型列表失败（GET {endpoint}）: {}", crate::runtime::error_chain(&e)))?;
     let status = resp.status();
     let text = resp.text().await.map_err(|e| format!("读取模型列表响应失败（GET {endpoint}）: {e}"))?;
     if !status.is_success() {

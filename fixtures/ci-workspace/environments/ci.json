@@ -1,0 +1,1 @@
+{"uid":"env-ci","name":"ci","vars":[{"key":"baseUrl","value":"http://127.0.0.1:8099","enabled":true,"secret":false}]}

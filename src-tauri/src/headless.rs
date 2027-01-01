@@ -134,6 +134,12 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
     }
 
     let Some(pos) = args.iter().position(|a| a == "--run") else {
+        // 无 --run/--list 时本应进入 MCP stdio 服务模式（该模式不接任何命令行参数）；
+        // 出现程序名之外的任何参数（例如把 --run 敲成 --runn）都直接报用法并退出 3，
+        // 避免静默回落到 stdio 后因 stdin EOF 而安静退出 0，给 CI 造出「假绿」。
+        if args.len() > 1 {
+            return Err(format!("未知参数: {}\n{USAGE}", args[1..].join(" ")));
+        }
         return Ok(Command::McpService);
     };
     let Some(dir) = args.get(pos + 1).filter(|d| !d.starts_with("--")) else {
@@ -332,7 +338,7 @@ fn load_workspace(root: &Path) -> Result<Loaded, HeadlessError> {
     let report = index::verify_workspace(&conn, ws_id).map_err(HeadlessError::Data)?;
     let mut problems: Vec<String> = Vec::new();
     if !report.format_ok {
-        problems.push("格式版本高于当前程序支持的版本".into());
+        problems.push(report.format_state.describe().into());
     }
     for f in &report.invalid_files {
         problems.push(format!("非法文件: {f}"));
@@ -1106,6 +1112,11 @@ mod tests {
     fn parse_args_defaults_and_errors() {
         // 无运行模式 → MCP 服务
         assert!(matches!(parse_args(&args(["apistudio-mcp"])).unwrap(), Command::McpService));
+        // 未识别 flag 不允许静默回落 stdio：直接报用法错误（对应退出码 3）
+        let err = parse_args(&args(["mcp", "--bogus"])).unwrap_err();
+        assert!(err.contains("--bogus") && err.contains("用法"), "{err}");
+        let err = parse_args(&args(["mcp", "--runn", "ws"])).unwrap_err();
+        assert!(err.contains("--runn"), "{err}");
         // 缺目标
         let err = parse_args(&args(["mcp", "--run", "ws"])).unwrap_err();
         assert!(err.contains("--suite"), "{err}");

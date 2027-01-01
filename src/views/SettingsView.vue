@@ -164,6 +164,12 @@ function onAgentInput(field: keyof AgentConfig, e: Event) {
   else n.model = el.value;
 }
 
+/** 从刷新得到的模型下拉里选定模型并填入输入框。 */
+function pickModel(e: Event) {
+  const v = (e.target as HTMLSelectElement).value;
+  if (v) draft.value.agent.model = v;
+}
+
 async function save() {
   saving.value = true;
   try {
@@ -314,7 +320,7 @@ async function copy(text: string, label: string) {
               <p class="hint">{{ t("settings.agentHint") }}</p>
               <div class="field">
                 <label>{{ t("settings.baseUrl") }}</label>
-                <input :value="draft.agent.base_url" class="input" placeholder="https://api.openai.com/v1" @input="onAgentInput('base_url', $event)" />
+                <input :value="draft.agent.base_url" class="input" placeholder="https://api.deepseek.com" @input="onAgentInput('base_url', $event)" />
               </div>
               <div class="field">
                 <label>{{ t("settings.apiKey") }}</label>
@@ -327,16 +333,12 @@ async function copy(text: string, label: string) {
                     {{ fetchingModels ? t("settings.refreshing") : t("settings.refreshModels") }}
                   </button>
                 </div>
-                <input
-                  :value="draft.agent.model"
-                  class="input"
-                  list="agentModelOptions"
-                  placeholder="gpt-4o-mini"
-                  @input="onAgentInput('model', $event)"
-                />
-                <datalist id="agentModelOptions">
-                  <option v-for="m in modelOptions" :key="m" :value="m"></option>
-                </datalist>
+                <!-- 模型只保留下拉：刷新前显示当前值，刷新后列出服务商返回的真实模型；WebView2 下 datalist 不可靠，故用原生 select -->
+                <select class="select model-select" :value="draft.agent.model" @change="pickModel($event)">
+                  <option v-if="!modelOptions.length" :value="draft.agent.model">{{ draft.agent.model || t("settings.pickModel") }}</option>
+                  <option v-for="m in modelOptions" :key="m" :value="m">{{ m }}</option>
+                  <option v-if="modelOptions.length && draft.agent.model && !modelOptions.includes(draft.agent.model)" :value="draft.agent.model">{{ draft.agent.model }}</option>
+                </select>
                 <p class="field-hint">{{ t("settings.modelHint") }}</p>
               </div>
               <div class="form-grid">
@@ -583,6 +585,10 @@ async function copy(text: string, label: string) {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+/* 刷新模型后的原生下拉：占满与输入框同宽，保持对齐 */
+.model-select {
+  width: 100%;
 }
 .model-label > label {
   flex: 1;

@@ -1,0 +1,1 @@
+{"uid":"a-smoke","name":"健康检查","description":"","status":"done","sort_order":0,"method":"GET","url":"{{baseUrl}}/ok","headers":[],"query":[],"cookies":[],"assertions":[{"name":"状态码为200","source":"status_code","target":"","operator":"eq","value":"200","enabled":true}]}

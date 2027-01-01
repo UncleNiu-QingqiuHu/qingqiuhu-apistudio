@@ -19,13 +19,8 @@ use crate::model::*;
 use crate::script;
 use crate::variables;
 
-#[allow(deprecated)] // ring 提供者在本机 Windows 工具链下无需 cmake/nasm；aws-lc 无法构建
 fn ensure_crypto_provider() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        // 忽略重复安装（测试里可能多次调用）
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
+    crate::runtime::ensure_crypto_provider();
 }
 
 #[derive(Clone)]

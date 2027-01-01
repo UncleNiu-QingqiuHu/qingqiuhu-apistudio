@@ -28,8 +28,6 @@ async function copyAll() {
   <div class="view">
     <div class="view-head">
       <h3>{{ t("license.title") }}</h3>
-      <span class="spacer"></span>
-      <button class="btn sm" type="button" :disabled="!text" @click="copyAll">{{ t("license.copyAll") }}</button>
     </div>
 
     <div v-if="error" class="about-alert error">{{ error }}</div>
@@ -38,6 +36,8 @@ async function copyAll() {
         <section class="about-card">
           <div class="about-card-head">
             <span class="about-card-title">MIT License</span>
+            <!-- 复制按钮放在卡片头部右侧：与下方许可文本框（license-pre）右缘对齐 -->
+            <button class="btn sm" type="button" :disabled="!text" @click="copyAll">{{ t("license.copyAll") }}</button>
           </div>
           <p class="about-copy dim" style="margin-bottom: 12px">{{ t("license.desc") }}</p>
           <pre class="license-pre">{{ text || t("license.loading") }}</pre>

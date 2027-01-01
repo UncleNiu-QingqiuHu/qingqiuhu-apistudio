@@ -293,6 +293,18 @@ fn missing_target_yields_exit_3() {
 }
 
 #[test]
+fn unknown_flag_fails_loud_instead_of_silent_stdio_exit_0() {
+    // 参数拼错（--run 敲成 --runn / 任意未识别 flag）此前会静默回落 MCP stdio 模式并因 stdin EOF 退出 0，
+    // CI 里会显示「通过」；现在必须报用法并退出 3，杜绝「假绿」。
+    for bogus in ["--bogus", "--runn"] {
+        let out = run_mcp(&[bogus], None);
+        let text = format!("{}{}", stdout(&out), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.code(), Some(3), "{bogus} 应报用法并退出 3，而非静默退出 0: {text}");
+        assert!(text.contains("用法"), "{bogus} 应输出用法说明: {text}");
+    }
+}
+
+#[test]
 fn missing_secret_yields_exit_4_and_secrets_stdin_recovers() {
     let fx = fixture(false);
     // 环境变量注入未提供 token：应返回退出码 4 并列出缺失键名（用 stg 环境避免其它用例的 ci 注入干扰）
