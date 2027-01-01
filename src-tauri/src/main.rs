@@ -7,5 +7,10 @@ fn main() {
         qingqiuhu_apistudio_lib::mcp::run_stdio_from_env();
         return;
     }
+    // `--eval-script` 作为脚本沙箱子进程入口：主进程经 stdin 传入脚本与输入、经 stdout 取回结果。
+    if std::env::args().any(|a| a == qingqiuhu_apistudio_lib::script::SCRIPT_WORKER_ARG) {
+        qingqiuhu_apistudio_lib::script::run_script_worker();
+        return;
+    }
     qingqiuhu_apistudio_lib::run()
 }

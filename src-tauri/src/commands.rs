@@ -267,7 +267,7 @@ pub async fn send_request(state: State<'_, AppState>, payload: SendRequestPayloa
     let engine = core.engine()?;
     let settings = core.settings()?;
     // 合并项目 / 目录统一参数：接口自身配置优先，其次就近目录，最后项目；临时请求（无 api_id）只继承项目级
-    let (spec, env) = {
+    let (spec, env, project_id) = {
         let conn = core.db.lock().map_err(|e| e.to_string())?;
         let (project_id, folder_id) = match payload.api_id {
             Some(id) => match db::get_api(&conn, id).map_err(|e| e.to_string())? {
@@ -278,12 +278,13 @@ pub async fn send_request(state: State<'_, AppState>, payload: SendRequestPayloa
         };
         let spec = inherit::effective_spec(&conn, project_id, folder_id, &payload.spec);
         let env = runner::resolve_env(&conn, &settings, payload.env_id)?;
-        (spec, env)
+        (spec, env, project_id)
     };
-    let outcome = http::execute(
+    let outcome = http::execute_scoped(
         &engine,
         &spec,
         EngineVars { global_vars: &settings.global_vars, env_vars: &env.vars, runtime_vars: &[] },
+        Some(project_id),
     )
     .await?;
     {
@@ -321,7 +322,7 @@ pub async fn download_response(
     let core = core(&state);
     let engine = core.engine()?;
     let settings = core.settings()?;
-    let (spec, env) = {
+    let (spec, env, project_id) = {
         let conn = core.db.lock().map_err(|e| e.to_string())?;
         let (project_id, folder_id) = match payload.api_id {
             Some(id) => match db::get_api(&conn, id).map_err(|e| e.to_string())? {
@@ -332,7 +333,7 @@ pub async fn download_response(
         };
         let spec = inherit::effective_spec(&conn, project_id, folder_id, &payload.spec);
         let env = runner::resolve_env(&conn, &settings, payload.env_id)?;
-        (spec, env)
+        (spec, env, project_id)
     };
     let dir = download_dir(&app);
     http::download(
@@ -340,6 +341,7 @@ pub async fn download_response(
         &spec,
         EngineVars { global_vars: &settings.global_vars, env_vars: &env.vars, runtime_vars: &[] },
         &dir,
+        Some(project_id),
     )
     .await
 }
@@ -690,6 +692,121 @@ pub async fn agent_chat(app: AppHandle, state: State<'_, AppState>, messages: Ve
 #[tauri::command(rename_all = "snake_case")]
 pub async fn list_agent_models(cfg: AgentConfig) -> Result<Vec<String>, String> {
     agent::list_models(&cfg).await
+}
+
+// ---------------------------------------------------------------------------
+// Cookie 罐（按项目隔离）
+// ---------------------------------------------------------------------------
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn cookie_list(state: State<'_, AppState>, project_id: i64) -> Result<Vec<crate::cookies::StoredCookie>, String> {
+    let core = core(&state);
+    let engine = core.engine()?;
+    Ok(engine.cookies.list(project_id))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn cookie_clear(state: State<'_, AppState>, project_id: i64) -> Result<(), String> {
+    let core = core(&state);
+    let engine = core.engine()?;
+    engine.cookies.clear(project_id);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Agent 写操作审批
+// ---------------------------------------------------------------------------
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn agent_approve_tool(id: String, approved: bool) -> bool {
+    agent::resolve_tool_approval(&id, approved)
+}
+
+// ---------------------------------------------------------------------------
+// Rust 侧压测（不经前端 IPC，每请求直接走 HTTP 执行链路）
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, serde::Deserialize)]
+pub struct PerfRunPayload {
+    pub run_id: u64,
+    #[serde(default)]
+    pub api_id: Option<i64>,
+    pub project_id: i64,
+    pub env_id: i64,
+    pub spec: RequestSpec,
+    pub concurrency: usize,
+    pub total: usize,
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn perf_run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: PerfRunPayload,
+) -> Result<crate::perf::PerfReport, String> {
+    if !(1..=200).contains(&payload.concurrency) {
+        return Err("并发数需在 1–200 之间".into());
+    }
+    if !(1..=10000).contains(&payload.total) {
+        return Err("总请求数需在 1–10000 之间".into());
+    }
+    let core = core(&state);
+    let engine = core.engine()?;
+    let settings = core.settings()?;
+    let (spec, env, project_id) = {
+        let conn = core.db.lock().map_err(|e| e.to_string())?;
+        let (project_id, folder_id) = match payload.api_id {
+            Some(id) => match db::get_api(&conn, id).map_err(|e| e.to_string())? {
+                Some(api) => (api.project_id, api.folder_id),
+                None => (payload.project_id, 0),
+            },
+            None => (payload.project_id, 0),
+        };
+        let spec = inherit::effective_spec(&conn, project_id, folder_id, &payload.spec);
+        let env = runner::resolve_env(&conn, &settings, payload.env_id)?;
+        (spec, env, project_id)
+    };
+    let cancel = crate::perf::register_run(payload.run_id);
+    let run_id = payload.run_id;
+    let app_for_progress = app.clone();
+    let step = std::cmp::max(1, payload.total / 100);
+    let progress: Arc<dyn Fn(usize, usize) + Send + Sync> = Arc::new(move |done: usize, total: usize| {
+        if done == total || done % step == 0 {
+            let _ = app_for_progress.emit("perf:progress", json!({ "run_id": run_id, "done": done, "total": total }));
+        }
+    });
+    let report = crate::perf::run(
+        engine,
+        spec,
+        settings.global_vars.clone(),
+        env.vars.clone(),
+        Some(project_id),
+        payload.concurrency,
+        payload.total,
+        cancel,
+        Some(progress),
+    )
+    .await;
+    crate::perf::unregister_run(payload.run_id);
+    Ok(report)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn perf_stop(run_id: u64) -> bool {
+    crate::perf::cancel_run(run_id)
+}
+
+
+/// 全局搜索：项目 / 目录 / 接口的名称、描述与 URL 多关键字匹配，只读轻字段、不回填凭据。
+#[tauri::command(rename_all = "snake_case")]
+pub fn global_search(
+    state: State<'_, AppState>,
+    keyword: String,
+    status: Option<String>,
+    project_id: Option<i64>,
+) -> Result<crate::search::SearchResult, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    crate::search::global_search(&conn, &keyword, status.as_deref(), project_id)
 }
 
 #[cfg(test)]

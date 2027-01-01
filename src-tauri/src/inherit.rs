@@ -196,13 +196,15 @@ mod tests {
         let project = db::list_projects(&conn).unwrap().remove(0);
 
         // 项目级：Authorization、Content-Type、X-Project
-        let mut project_shared = SharedParams::default();
-        project_shared.headers = vec![
-            kv("Authorization", "Bearer project"),
-            kv("Content-Type", "application/json"),
-            kv("X-Project", "p"),
-        ];
-        project_shared.query = vec![kv("lang", "zh")];
+        let project_shared = SharedParams {
+            headers: vec![
+                kv("Authorization", "Bearer project"),
+                kv("Content-Type", "application/json"),
+                kv("X-Project", "p"),
+            ],
+            query: vec![kv("lang", "zh")],
+            ..Default::default()
+        };
         db::set_project_shared(&conn, project.id, &project_shared).unwrap();
 
         // 顶层目录：覆盖 Content-Type，新增 X-Folder；关闭 X-Project
@@ -211,11 +213,10 @@ mod tests {
             &Folder {
                 project_id: project.id,
                 name: "父目录".into(),
-                shared: {
-                    let mut s = SharedParams::default();
-                    s.headers = vec![kv("content-type", "text/xml"), kv("X-Folder", "parent"), kv_off("X-Project")];
-                    s.cookies = vec![kv("sid", "parent-cookie")];
-                    s
+                shared: SharedParams {
+                    headers: vec![kv("content-type", "text/xml"), kv("X-Folder", "parent"), kv_off("X-Project")],
+                    cookies: vec![kv("sid", "parent-cookie")],
+                    ..Default::default()
                 },
                 ..Default::default()
             },
@@ -229,10 +230,9 @@ mod tests {
                 project_id: project.id,
                 parent_id: parent.id,
                 name: "子目录".into(),
-                shared: {
-                    let mut s = SharedParams::default();
-                    s.headers = vec![kv("Authorization", "Bearer child"), kv("X-Child", "c")];
-                    s
+                shared: SharedParams {
+                    headers: vec![kv("Authorization", "Bearer child"), kv("X-Child", "c")],
+                    ..Default::default()
                 },
                 ..Default::default()
             },
@@ -286,8 +286,7 @@ mod tests {
     fn api_with_own_same_key_overrides_all_and_empty_chain_is_noop() {
         let conn = db::init_memory().unwrap();
         let project = db::list_projects(&conn).unwrap().remove(0);
-        let mut shared = SharedParams::default();
-        shared.headers = vec![kv("X-Token", "from-project")];
+        let shared = SharedParams { headers: vec![kv("X-Token", "from-project")], ..Default::default() };
         db::set_project_shared(&conn, project.id, &shared).unwrap();
 
         let spec = RequestSpec {
@@ -310,8 +309,7 @@ mod tests {
     fn shared_params_persist_and_survive_rename() {
         let conn = db::init_memory().unwrap();
         let project = db::list_projects(&conn).unwrap().remove(0);
-        let mut shared = SharedParams::default();
-        shared.query = vec![kv("version", "2026")];
+        let shared = SharedParams { query: vec![kv("version", "2026")], ..Default::default() };
         let saved = db::set_project_shared(&conn, project.id, &shared).unwrap().unwrap();
         assert_eq!(saved.shared.query, vec![kv("version", "2026")]);
 
@@ -324,8 +322,7 @@ mod tests {
 
         // 目录：更新统一参数后再重命名仍保留
         let folder = db::save_folder(&conn, &Folder { project_id: project.id, name: "目录A".into(), ..Default::default() }).unwrap();
-        let mut fshared = SharedParams::default();
-        fshared.headers = vec![kv("X-Env", "dev")];
+        let fshared = SharedParams { headers: vec![kv("X-Env", "dev")], ..Default::default() };
         db::set_folder_shared(&conn, folder.id, &fshared).unwrap().unwrap();
         let f2 = db::save_folder(&conn, &Folder { id: folder.id, project_id: project.id, name: "目录B".into(), ..Default::default() }).unwrap();
         assert_eq!(f2.name, "目录B");
@@ -337,8 +334,10 @@ mod tests {
     fn auth_inherits_nearest_configured_layer_and_api_wins() {
         let conn = db::init_memory().unwrap();
         let project = db::list_projects(&conn).unwrap().remove(0);
-        let mut project_shared = SharedParams::default();
-        project_shared.auth = AuthConfig { auth_type: "bearer".into(), bearer_token: "project-token".into(), ..Default::default() };
+        let project_shared = SharedParams {
+            auth: AuthConfig { auth_type: "bearer".into(), bearer_token: "project-token".into(), ..Default::default() },
+            ..Default::default()
+        };
         db::set_project_shared(&conn, project.id, &project_shared).unwrap();
 
         let parent = db::save_folder(
@@ -346,10 +345,9 @@ mod tests {
             &Folder {
                 project_id: project.id,
                 name: "父目录".into(),
-                shared: {
-                    let mut s = SharedParams::default();
-                    s.auth = AuthConfig { auth_type: "apikey".into(), api_key_name: "X-Key".into(), api_key_value: "parent-key".into(), ..Default::default() };
-                    s
+                shared: SharedParams {
+                    auth: AuthConfig { auth_type: "apikey".into(), api_key_name: "X-Key".into(), api_key_value: "parent-key".into(), ..Default::default() },
+                    ..Default::default()
                 },
                 ..Default::default()
             },

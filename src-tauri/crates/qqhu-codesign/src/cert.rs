@@ -511,8 +511,11 @@ pub fn to_pfx(
     Ok(pfx.to_der())
 }
 
+/// 解析 PKCS#12 的结果：（证书列表，私钥 PKCS#8 DER 列表）。
+pub type ParsedPfx = (Vec<Vec<u8>>, Vec<Vec<u8>>);
+
 /// 解析 PKCS#12，返回（证书列表，私钥 PKCS#8 DER 列表）。
-pub fn parse_pfx(bytes: &[u8], password: &str) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), CodeSignError> {
+pub fn parse_pfx(bytes: &[u8], password: &str) -> Result<ParsedPfx, CodeSignError> {
     let pfx = p12::PFX::parse(bytes)
         .map_err(|e| CodeSignError::Cert(format!("PKCS#12 解析失败：{e}")))?;
     if !pfx.verify_mac(password) {
@@ -663,7 +666,7 @@ mod tests {
         let pfx = to_pfx(
             &leaf.cert_der,
             &leaf.key_pkcs8_der,
-            &[ca.cert_der.clone()],
+            std::slice::from_ref(&ca.cert_der),
             "pass1234",
             "qqhu",
         )

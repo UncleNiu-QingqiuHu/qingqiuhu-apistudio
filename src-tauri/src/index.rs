@@ -648,7 +648,7 @@ fn fnv1a(text: &str) -> u64 {
     hash
 }
 
-fn collect_managed_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+fn collect_managed_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
@@ -656,7 +656,7 @@ fn collect_managed_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
             if p.join(".git").exists() {
                 continue;
             }
-            collect_managed_files(root, &p, out);
+            collect_managed_files(&p, out);
         } else if p.extension().and_then(|s| s.to_str()) == Some("json") || p.file_name().and_then(|s| s.to_str()) == Some("README.md") {
             out.push(p);
         }
@@ -666,13 +666,11 @@ fn collect_managed_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
 fn file_signature(root: &Path) -> String {
     let mut files = Vec::new();
     for name in ["projects", "environments"] {
-        collect_managed_files(root, &root.join(name), &mut files);
+        collect_managed_files(&root.join(name), &mut files);
     }
-    for name in ["apistudio.workspace.json"] {
-        let p = root.join(name);
-        if p.is_file() {
-            files.push(p);
-        }
+    let meta = root.join("apistudio.workspace.json");
+    if meta.is_file() {
+        files.push(meta);
     }
     files.sort();
     let mut buf = String::new();

@@ -78,7 +78,7 @@ fn strip_zero(b: &[u8]) -> &[u8] {
 /// 解析 TimeStampResp，返回 token DER；状态非 granted(0) / grantedWithMods(1) 时报错。
 pub fn parse_response(bytes: &[u8]) -> Result<Vec<u8>, CodeSignError> {
     let top = der::expect_one(bytes, 0x30).map_err(|e| CodeSignError::Timestamp(format!("TSA 响应解析失败：{e}")))?;
-    let kids = top.children().map_err(|e| CodeSignError::Timestamp(e))?;
+    let kids = top.children().map_err(CodeSignError::Timestamp)?;
     if kids.is_empty() {
         return Err(CodeSignError::Timestamp("TSA 响应为空".into()));
     }

@@ -1,20 +1,15 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api } from "../api";
 import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
-import type { RequestTabState } from "../types";
+import type { PerfReport, RequestTabState } from "../types";
 import { statusClass } from "../utils";
 
 const props = defineProps<{ tab: RequestTabState }>();
 const store = useAppStore();
 
-interface Sample {
-  ok: boolean;
-  status: number;
-  ms: number;
-  error: string;
-}
 interface DistRow {
   label: string;
   count: number;
@@ -46,18 +41,16 @@ const done = ref(0);
 const targetTotal = ref(0);
 const result = ref<PerfResult | null>(null);
 
-let stopFlag = false;
 let disposed = false;
-// 压测批次序号：切换标签或重新开始时递增，旧的 worker 自动停止且不再回写结果
+// 压测批次序号：切换标签或重新开始时递增，旧的运行结果不再回写界面
 let runSeq = 0;
+let currentRunId = 0;
+let runIdSeq = 0;
+let unlisten: UnlistenFn | null = null;
 
 const progressPct = computed(() => (targetTotal.value ? Math.min(100, Math.round((done.value / targetTotal.value) * 100)) : 0));
 
-function percentile(sorted: number[], p: number): number {
-  if (!sorted.length) return 0;
-  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
-  return sorted[idx];
-}
+const BUCKET_LABELS = ["0–50 ms", "50–100 ms", "100–200 ms", "200–500 ms", "500–1000 ms", "≥1000 ms"];
 
 function formatMs(ms: number): string {
   if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
@@ -69,62 +62,32 @@ function percent(part: number, total: number): string {
   return `${((part / total) * 100).toFixed(1)}%`;
 }
 
-function compute(list: Sample[], elapsedMs: number): PerfResult {
-  const total = list.length;
-  const success = list.filter((s) => s.ok).length;
-  const lat = list.map((s) => s.ms).sort((a, b) => a - b);
-  const sum = lat.reduce((a, b) => a + b, 0);
-  const avg = total ? sum / total : 0;
-  const max = total ? lat[total - 1] : 0;
-
-  const statusMap = new Map<number, number>();
-  const errMap = new Map<string, number>();
-  for (const s of list) {
-    statusMap.set(s.status, (statusMap.get(s.status) ?? 0) + 1);
-    if (s.error) errMap.set(s.error, (errMap.get(s.error) ?? 0) + 1);
-  }
-  const statuses: StatusRow[] = [...statusMap.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([status, count]) => ({
-      status,
-      label: status === 0 ? t("perf.networkError") : String(status),
-      count,
-      pct: total ? (count / total) * 100 : 0,
-    }));
-
-  const labels = ["0–50 ms", "50–100 ms", "100–200 ms", "200–500 ms", "500–1000 ms", "≥1000 ms"];
-  const limits = [50, 100, 200, 500, 1000];
-  const counts = new Array(labels.length).fill(0);
-  for (const s of list) {
-    let idx = limits.findIndex((lim) => s.ms <= lim);
-    if (idx < 0) idx = labels.length - 1;
-    counts[idx] += 1;
-  }
-  const buckets: DistRow[] = labels.map((label, i) => ({
-    label,
-    count: counts[i],
-    pct: total ? (counts[i] / total) * 100 : 0,
+function fromReport(report: PerfReport): PerfResult {
+  const total = report.total;
+  const statuses: StatusRow[] = report.statuses.map((s) => ({
+    status: s.status,
+    label: s.status ? String(s.status) : t("perf.networkError"),
+    count: s.count,
+    pct: total ? (s.count / total) * 100 : 0,
   }));
-
-  const errors = [...errMap.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 6)
-    .map(([message, count]) => ({ message, count }));
-
+  const buckets: DistRow[] = BUCKET_LABELS.map((label, i) => {
+    const count = report.buckets[i] ?? 0;
+    return { label, count, pct: total ? (count / total) * 100 : 0 };
+  });
   return {
     total,
-    success,
-    failed: total - success,
-    elapsedMs,
-    qps: elapsedMs > 0 ? total / (elapsedMs / 1000) : 0,
-    avg,
-    p50: percentile(lat, 50),
-    p95: percentile(lat, 95),
-    p99: percentile(lat, 99),
-    max,
+    success: report.success,
+    failed: report.failed,
+    elapsedMs: report.elapsed_ms,
+    qps: report.qps,
+    avg: report.avg_ms,
+    p50: report.p50_ms,
+    p95: report.p95_ms,
+    p99: report.p99_ms,
+    max: report.max_ms,
     statuses,
     buckets,
-    errors,
+    errors: report.errors.map((e) => ({ message: e.message, count: e.count })),
   };
 }
 
@@ -143,47 +106,38 @@ async function start() {
   concurrency.value = c;
   totalReq.value = n;
   const seq = ++runSeq;
-  const runSamples: Sample[] = [];
-  stopFlag = false;
+  const runId = Date.now() * 100 + (++runIdSeq % 100);
+  currentRunId = runId;
   done.value = 0;
   targetTotal.value = n;
   result.value = null;
   running.value = true;
-  const startedAt = performance.now();
-  const payloadBase = {
-    api_id: props.tab.api_id,
-    project_id: props.tab.project_id || store.activeProjectId,
-    env_id: store.activeEnvId,
-    save_history: false,
-  };
-  const spec = props.tab.spec;
-  let next = 0;
-
-  const worker = async () => {
-    while (!stopFlag && !disposed && seq === runSeq) {
-      const i = next++;
-      if (i >= n) return;
-      const t0 = performance.now();
-      try {
-        const outcome = await api.sendRequest({ ...payloadBase, spec });
-        const ms = performance.now() - t0;
-        runSamples.push({ ok: outcome.response.status < 400, status: outcome.response.status, ms, error: "" });
-      } catch (e) {
-        runSamples.push({ ok: false, status: 0, ms: performance.now() - t0, error: errText(e) });
-      }
-      if (seq === runSeq) done.value = runSamples.length;
-    }
-  };
-
-  await Promise.all(Array.from({ length: Math.min(c, n) }, () => worker()));
-  if (disposed || seq !== runSeq) return;
-  const elapsedMs = performance.now() - startedAt;
-  running.value = false;
-  result.value = compute(runSamples, elapsedMs);
+  try {
+    const report = await api.perfRun({
+      run_id: runId,
+      api_id: props.tab.api_id ?? null,
+      project_id: props.tab.project_id || store.activeProjectId,
+      env_id: store.activeEnvId,
+      spec: props.tab.spec,
+      concurrency: c,
+      total: n,
+    });
+    if (disposed || seq !== runSeq) return;
+    done.value = report.total;
+    targetTotal.value = report.total;
+    result.value = fromReport(report);
+  } catch (e) {
+    if (seq === runSeq) store.notify(errText(e), "err");
+  } finally {
+    if (seq === runSeq && !disposed) running.value = false;
+    if (currentRunId === runId) currentRunId = 0;
+  }
 }
 
 function stop() {
-  stopFlag = true;
+  if (!currentRunId) return;
+  const id = currentRunId;
+  void api.perfStop(id).catch(() => {});
 }
 
 // 标签切换时复用同一面板：中止上一个标签的压测并清空展示，避免结果串到新标签
@@ -191,7 +145,7 @@ watch(
   () => props.tab.key,
   () => {
     runSeq++;
-    stopFlag = true;
+    stop();
     running.value = false;
     done.value = 0;
     targetTotal.value = 0;
@@ -199,9 +153,21 @@ watch(
   },
 );
 
+onMounted(async () => {
+  try {
+    unlisten = await listen<{ run_id: number; done: number; total: number }>("perf:progress", (e) => {
+      const ev = e.payload;
+      if (running.value && ev.run_id === currentRunId) done.value = ev.done;
+    });
+  } catch {
+    /* 非 Tauri 环境没有事件通道，进度条保持初始值 */
+  }
+});
+
 onUnmounted(() => {
-  stopFlag = true;
   disposed = true;
+  stop();
+  unlisten?.();
 });
 </script>
 

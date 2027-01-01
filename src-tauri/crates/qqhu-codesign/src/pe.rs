@@ -245,7 +245,7 @@ pub fn minimal_pe(extra: usize) -> Vec<u8> {
     oh[108..112].copy_from_slice(&16u32.to_le_bytes()); // NumberOfRvaAndSizes
     d.extend_from_slice(&oh);
     assert_eq!(d.len(), opt + 240);
-    d.extend(std::iter::repeat(0xA5u8).take(extra));
+    d.extend(std::iter::repeat_n(0xA5u8, extra));
     d
 }
 
@@ -277,7 +277,7 @@ mod tests {
         let signed = attach_signature(base, &blob).unwrap();
         let info = parse_pe(&signed).unwrap();
         assert!(has_signature(&signed));
-        assert_eq!(info.cert_table_offset, Some((pe.len() + 7) / 8 * 8));
+        assert_eq!(info.cert_table_offset, Some(pe.len().div_ceil(8) * 8));
         assert_eq!(extract_cert_table(&signed).unwrap().unwrap(), blob);
         // 重新签名时摘要保持一致（旧证书表被剥离、校验和改动不影响摘要）
         let base2 = prepare_base(&signed).unwrap();

@@ -135,6 +135,7 @@ function defaultSettings(): AppSettings {
       max_steps: 8,
       reasoning_effort: "medium",
       context_tokens: 600000,
+      confirm_writes: true,
     },
     mock_port: 3658,
     mcp_expose_secrets: false,
@@ -328,9 +329,10 @@ export const useAppStore = defineStore("app", () => {
       mockStatus.value = mock;
       examples.value = ex;
       activeEnvId.value = envs.some((e) => e.id === st.active_env_id) ? st.active_env_id : (envs[0]?.id ?? 0);
-      await reloadAllTrees();
+      // 只加载当前项目的接口树，其它项目在切换、打开标签页或搜索命中时按需拉取
       const pid = list.some((p) => p.id === st.last_project_id) ? st.last_project_id : (list[0]?.id ?? 0);
       if (pid) await selectProject(pid);
+      await ensureExampleTree();
       await loadHistory();
     } catch (e) {
       notify(t("store.initFailed", { err: errText(e) }), "err");
@@ -342,12 +344,16 @@ export const useAppStore = defineStore("app", () => {
     return { folders: f, apis: a };
   }
 
-  /** 重新拉取全部项目的接口树（bootstrap 与项目列表变更时同步示例快照）。 */
-  async function reloadAllTrees() {
-    const entries = await Promise.all(projects.value.map(async (p) => [p.id, await fetchTree(p.id)] as const));
-    const next: Record<number, ProjectTree> = {};
-    for (const [id, tree] of entries) next[id] = tree;
-    trees.value = next;
+  /** 按需加载某个项目的接口树：已有缓存直接复用，未缓存才请求后端。 */
+  async function ensureTree(projectId: number) {
+    if (!projectId || trees.value[projectId]) return;
+    await reloadTreeFor(projectId);
+  }
+
+  /** 置顶示例接口挂在所属项目的树快照下：当前项目不是示例项目时补拉该树，保证示例分组可见。 */
+  async function ensureExampleTree() {
+    const pid = examples.value?.project_id;
+    if (pid && pid !== activeProjectId.value) await ensureTree(pid);
   }
 
   /** 重新拉取单个项目的接口树；若该项目正是当前激活项目，同步刷新 folders / apis。 */
@@ -367,6 +373,7 @@ export const useAppStore = defineStore("app", () => {
     } catch {
       /* 示例元数据读取失败不阻塞主流程 */
     }
+    await ensureExampleTree();
   }
 
   async function refreshEnvironments() {
@@ -409,10 +416,23 @@ export const useAppStore = defineStore("app", () => {
 
   async function reloadProjects(preferId?: number) {
     projects.value = await api.listProjects();
-    await reloadAllTrees();
-    await refreshExamples();
+    // 项目列表刷新可能来自协作同步或示例重置，已有树缓存可能过期，全部丢弃后只重拉目标项目
+    trees.value = {};
     const target = preferId ?? (projects.value.some((p) => p.id === activeProjectId.value) ? activeProjectId.value : projects.value[0]?.id);
-    if (target) await selectProject(target);
+    if (target) {
+      await selectProject(target);
+    } else {
+      activeProjectId.value = 0;
+      folders.value = [];
+      apis.value = [];
+    }
+    await refreshExamples();
+    // 已打开的跨项目标签页仍要各自项目的目录树做参数继承与目录选择，按需要补拉（数量受已打开标签页限制）
+    const tabProjects = new Set<number>();
+    for (const tab of tabs.value) {
+      if (tab.project_id && tab.project_id !== activeProjectId.value) tabProjects.add(tab.project_id);
+    }
+    await Promise.all([...tabProjects].map((pid) => ensureTree(pid)));
   }
 
   async function reloadTree() {
@@ -888,6 +908,7 @@ export const useAppStore = defineStore("app", () => {
     reloadProjects,
     reloadTree,
     reloadTreeFor,
+    ensureTree,
     refreshExamples,
     createProject,
     renameProject,

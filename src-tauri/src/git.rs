@@ -635,7 +635,7 @@ mod tests {
             "{\n  \"name\": \"用户登录\",\n  \"url\": \"https://base\"\n}\n",
         )
         .unwrap();
-        add_managed(&a, &[rel.clone()]).unwrap();
+        add_managed(&a, std::slice::from_ref(&rel)).unwrap();
         commit(&a, "初始提交").unwrap();
         run(&a, &["push", "-u", "origin", "HEAD"]).unwrap();
 
@@ -804,7 +804,7 @@ mod tests {
             "{\n  \"name\": \"用户登录\",\n  \"url\": \"https://from-a\"\n}\n",
         )
         .unwrap();
-        add_managed(&a, &[rel.clone()]).unwrap();
+        add_managed(&a, std::slice::from_ref(&rel)).unwrap();
         commit(&a, "a 修改 url").unwrap();
         let pushed = push(&a).unwrap();
         assert!(pushed.contains("master") || pushed.contains("->") || !pushed.is_empty());
@@ -815,7 +815,7 @@ mod tests {
             "{\n  \"name\": \"用户登录\",\n  \"url\": \"https://from-b\"\n}\n",
         )
         .unwrap();
-        add_managed(&b, &[rel.clone()]).unwrap();
+        add_managed(&b, std::slice::from_ref(&rel)).unwrap();
         commit(&b, "b 修改 url").unwrap();
 
         // b 直接推送被拒绝：Err 原样保留 stderr
@@ -990,7 +990,7 @@ mod tests {
             "{\n  \"name\": \"用户登录\",\n  \"url\": \"https://from-a\"\n}\n",
         )
         .unwrap();
-        add_managed(&a, &[rel.clone()]).unwrap();
+        add_managed(&a, std::slice::from_ref(&rel)).unwrap();
         commit(&a, "a 修改 url").unwrap();
         push(&a).unwrap();
 
@@ -999,7 +999,7 @@ mod tests {
             "{\n  \"name\": \"用户登录\",\n  \"url\": \"https://from-b\"\n}\n",
         )
         .unwrap();
-        add_managed(&b, &[rel.clone()]).unwrap();
+        add_managed(&b, std::slice::from_ref(&rel)).unwrap();
         commit(&b, "b 修改 url").unwrap();
 
         let outcome = pull_merge(&b).unwrap();

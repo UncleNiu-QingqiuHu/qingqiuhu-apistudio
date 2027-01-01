@@ -113,21 +113,16 @@ impl CertMeta {
 }
 
 /// 签名输出模式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum OutputMode {
     /// 覆盖原文件（临时文件校验通过后原子替换）
+    #[default]
     InPlace,
     /// 备份原件为 `<name>.bak`，再覆盖
     Backup,
     /// 写到指定输出目录，原件不动
     OutDir,
-}
-
-impl Default for OutputMode {
-    fn default() -> Self {
-        Self::InPlace
-    }
 }
 
 /// 单次批量签名参数。

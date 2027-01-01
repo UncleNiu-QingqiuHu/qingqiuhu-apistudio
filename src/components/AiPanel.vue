@@ -24,11 +24,20 @@ interface ChatTurn {
 
 interface LiveEvent {
   type: string;
+  id?: string;
   content?: string;
   name?: string;
   arguments?: unknown;
   ok?: boolean;
   result?: string;
+  approved?: boolean;
+}
+
+interface ApprovalItem {
+  id: string;
+  name: string;
+  arguments: unknown;
+  decision?: "approved" | "denied";
 }
 
 defineProps<{ collapsed: boolean }>();
@@ -40,6 +49,7 @@ const input = ref("");
 const sending = ref(false);
 const liveText = ref("");
 const liveEvents = ref<LiveEvent[]>([]);
+const approvals = ref<ApprovalItem[]>([]);
 const scroller = ref<HTMLDivElement | null>(null);
 const modelOpen = ref(false);
 const effortOpen = ref(false);
@@ -179,6 +189,12 @@ onMounted(async () => {
       if (ev.type === "assistant_text" && ev.content) {
         liveText.value += ev.content;
       } else {
+        if (ev.type === "tool_approval" && ev.id) {
+          approvals.value.push({ id: ev.id, name: ev.name || "", arguments: ev.arguments });
+        } else if (ev.type === "tool_approval_result" && ev.id) {
+          const item = approvals.value.find((a) => a.id === ev.id);
+          if (item) item.decision = ev.approved ? "approved" : "denied";
+        }
         liveEvents.value.push(ev);
       }
       void scrollToBottom();
@@ -220,6 +236,7 @@ async function send(text?: string) {
   sending.value = true;
   liveText.value = "";
   liveEvents.value = [];
+  approvals.value = [];
   void scrollToBottom();
   try {
     const history = historyForApi();
@@ -239,6 +256,7 @@ async function send(text?: string) {
     sending.value = false;
     liveText.value = "";
     liveEvents.value = [];
+    approvals.value = [];
     void scrollToBottom();
   }
 }
@@ -247,6 +265,7 @@ function clearChat() {
   turns.value = [];
   liveText.value = "";
   liveEvents.value = [];
+  approvals.value = [];
 }
 
 function formatArgs(args: unknown): string {
@@ -255,6 +274,17 @@ function formatArgs(args: unknown): string {
     return typeof args === "string" ? args : JSON.stringify(args, null, 2);
   } catch {
     return String(args);
+  }
+}
+
+async function approveTool(id: string, approved: boolean) {
+  const item = approvals.value.find((a) => a.id === id);
+  if (!item || item.decision) return;
+  try {
+    await api.agentApproveTool(id, approved);
+    if (!item.decision) item.decision = approved ? "approved" : "denied";
+  } catch (e) {
+    store.notify(errText(e), "err");
   }
 }
 
@@ -316,6 +346,21 @@ function gotoSettings() {
             </template>
             <template v-else>
               <div v-if="turn.pending" class="pending">
+                <div v-if="approvals.length" class="approvals">
+                  <div v-for="a in approvals" :key="a.id" class="approval-card">
+                    <div class="approval-title">
+                      <span class="pill warn">{{ t("agent.approvalTitle") }}</span>
+                      <code>{{ a.name }}</code>
+                    </div>
+                    <pre v-if="a.arguments">{{ formatArgs(a.arguments) }}</pre>
+                    <div v-if="a.decision === 'approved'" class="muted small">{{ t("agent.approved") }}</div>
+                    <div v-else-if="a.decision === 'denied'" class="muted small">{{ t("agent.denied") }}</div>
+                    <div v-else class="approval-actions">
+                      <button class="btn xs primary" type="button" @click="approveTool(a.id, true)">{{ t("agent.approve") }}</button>
+                      <button class="btn xs danger" type="button" @click="approveTool(a.id, false)">{{ t("agent.reject") }}</button>
+                    </div>
+                  </div>
+                </div>
                 <div v-if="liveEvents.length" class="live-events">
                   <div v-for="(ev, i) in liveEvents.filter((x) => x.type === 'tool_call').slice(-6)" :key="i" class="live-tool">
                     <span class="pill info">{{ t("agent.callingTool") }}</span>
@@ -972,5 +1017,35 @@ function gotoSettings() {
   border-top-color: #fff;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
+}
+.approvals {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.approval-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--surface);
+}
+.approval-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.approval-card pre {
+  margin: 0 0 6px;
+  font-size: 11px;
+  max-height: 120px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.approval-actions {
+  display: flex;
+  gap: 6px;
 }
 </style>

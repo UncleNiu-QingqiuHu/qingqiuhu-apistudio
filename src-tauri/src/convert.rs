@@ -289,7 +289,7 @@ fn go_quote(s: &str) -> String {
 }
 
 fn code_go(f: &FlatRequest) -> String {
-    let mut out = format!("package main\n\nimport (\n    \"fmt\"\n    \"io\"\n    \"net/http\"\n    \"strings\"\n)\n\nfunc main() {{\n    var body *strings.Reader\n");
+    let mut out = String::from("package main\n\nimport (\n    \"fmt\"\n    \"io\"\n    \"net/http\"\n    \"strings\"\n)\n\nfunc main() {\n    var body *strings.Reader\n");
     if let Some(b) = &f.body {
         out.push_str(&format!("    body = strings.NewReader({})\n", go_quote(b)));
     } else {
@@ -718,7 +718,7 @@ pub fn parse_curl(command: &str) -> Result<RequestSpec, String> {
             "-F" | "--form" => {
                 let raw = next(&mut i)?;
                 if let Some((k, v)) = raw.split_once('=') {
-                    let value = if v.starts_with('@') || v.starts_with('<') { v.to_string() } else { v.to_string() };
+                    let value = v.to_string();
                     form_rows.push(KeyValue::new(k.trim(), value));
                 }
             }

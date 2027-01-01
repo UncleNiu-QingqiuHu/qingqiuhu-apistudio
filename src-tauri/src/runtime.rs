@@ -251,7 +251,13 @@ impl Core {
         if port_changed {
             db::retarget_mock_port(&conn, old_port, settings.mock_port).map_err(|e| e.to_string())?;
         }
-        let engine = HttpEngine::new(&settings)?;
+        // 重建引擎时保留会话内已收到的 Cookie，只刷新超时/重定向/TLS 等网络配置
+        let cookies = self
+            .engine
+            .lock()
+            .map(|e| e.cookies.clone())
+            .unwrap_or_else(|e| e.into_inner().cookies.clone());
+        let engine = HttpEngine::with_cookies(&settings, cookies)?;
         *self.engine.lock().map_err(|e| e.to_string())? = engine;
         Ok(settings)
     }

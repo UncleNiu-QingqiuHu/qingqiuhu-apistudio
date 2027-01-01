@@ -20,6 +20,33 @@ const secretStatus = ref<SecretStatus | null>(null);
 const secretError = ref("");
 const clearingSecrets = ref(false);
 const resettingKeystore = ref(false);
+// Cookie 罐：当前项目会话内已保存的 Cookie 条数
+const cookieCount = ref(0);
+const clearingCookies = ref(false);
+
+async function refreshCookies() {
+  try {
+    cookieCount.value = (await api.cookieList(store.activeProjectId)).length;
+  } catch {
+    cookieCount.value = 0;
+  }
+}
+
+async function clearCookies() {
+  if (clearingCookies.value) return;
+  const ok = await store.askConfirm(t("settings.cookieClear"), t("settings.cookieTitle"));
+  if (!ok) return;
+  clearingCookies.value = true;
+  try {
+    await api.cookieClear(store.activeProjectId);
+    store.notify(t("settings.cookieCleared"), "ok");
+  } catch (e) {
+    store.notify(errText(e), "err");
+  } finally {
+    clearingCookies.value = false;
+    await refreshCookies();
+  }
+}
 
 async function refreshSecretStatus() {
   try {
@@ -80,6 +107,7 @@ onMounted(async () => {
   }
   syncDraft();
   await refreshSecretStatus();
+  await refreshCookies();
 });
 
 watch(
@@ -331,6 +359,13 @@ async function copy(text: string, label: string) {
                   <input :value="draft.agent.max_steps" class="input" type="number" min="1" max="32" @input="onAgentInput('max_steps', $event)" />
                 </div>
               </div>
+              <label class="secret-switch-row">
+                <span class="secret-switch-text">
+                  <span class="secret-switch-title">{{ t("settings.agentConfirmTitle") }}</span>
+                  <span class="field-hint">{{ t("settings.agentConfirmHint") }}</span>
+                </span>
+                <input v-model="draft.agent.confirm_writes" class="secret-switch" type="checkbox" />
+              </label>
               <div v-if="testResult" class="test-result" :class="testOk ? 'ok' : 'err'">{{ testResult }}</div>
             </div>
           </section>
@@ -369,6 +404,20 @@ async function copy(text: string, label: string) {
                 </button>
                 <button class="btn sm" :disabled="resettingKeystore" @click="resetKeystore">
                   {{ t("settings.resetKeystore") }}
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel card">
+            <div class="card-head">{{ t("settings.cookieTitle") }}</div>
+            <div class="card-body">
+              <p class="hint">{{ t("settings.cookieHint") }}</p>
+              <div class="kv-line">
+                <span class="muted">{{ t("settings.cookieCount", { n: cookieCount }) }}</span>
+                <span class="spacer"></span>
+                <button class="btn sm danger" :disabled="clearingCookies || !cookieCount" @click="clearCookies">
+                  {{ t("settings.cookieClear") }}
                 </button>
               </div>
             </div>
@@ -445,8 +494,8 @@ async function copy(text: string, label: string) {
 }
 .cols {
   display: grid;
-  /* 按内容区实际宽度自适应列数：够宽才并排双列，变窄自动回落单列，不写死双列 */
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  /* 自适应单列：所有设置卡片纵向堆叠，宽度跟随内容区伸缩 */
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-items: start;
 }

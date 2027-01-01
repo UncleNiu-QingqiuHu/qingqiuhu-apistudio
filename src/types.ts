@@ -325,6 +325,8 @@ export interface AgentConfig {
   reasoning_effort: string;
   /** 上下文窗口（token）：300000 | 600000 | 900000，默认 600000 */
   context_tokens: number;
+  /** 写类工具执行前是否需用户确认，默认开启 */
+  confirm_writes: boolean;
 }
 
 export interface AppSettings {
@@ -596,4 +598,100 @@ export interface TrashItem {
 export interface ProjectWorkspace {
   project_id: number;
   workspace_id: number;
+}
+
+
+/** Cookie 罐条目（按项目隔离，仅存于本次会话内存） */
+export interface StoredCookie {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  secure: boolean;
+  http_only: boolean;
+  expires_at: number | null;
+}
+
+export interface PerfRunPayload {
+  run_id: number;
+  api_id: number | null;
+  project_id: number;
+  env_id: number;
+  spec: RequestSpec;
+  concurrency: number;
+  total: number;
+}
+
+export interface PerfStatusCount {
+  status: number;
+  count: number;
+}
+
+export interface PerfErrorCount {
+  message: string;
+  count: number;
+}
+
+export interface PerfReport {
+  total: number;
+  success: number;
+  failed: number;
+  elapsed_ms: number;
+  qps: number;
+  avg_ms: number;
+  p50_ms: number;
+  p95_ms: number;
+  p99_ms: number;
+  max_ms: number;
+  statuses: PerfStatusCount[];
+  buckets: number[];
+  errors: PerfErrorCount[];
+}
+
+// ------------------------- 全局搜索 -------------------------
+
+/** 全局搜索命中的项目 */
+export interface SearchProjectHit {
+  id: number;
+  name: string;
+  description: string;
+  updated_at: string;
+}
+
+/** 全局搜索命中的目录；path 为根到自身的路径，ancestor_ids 为根到父目录的 id 链 */
+export interface SearchFolderHit {
+  id: number;
+  project_id: number;
+  project_name: string;
+  parent_id: number;
+  name: string;
+  path: string;
+  ancestor_ids: number[];
+}
+
+/** 全局搜索命中的接口 */
+export interface SearchApiHit {
+  id: number;
+  project_id: number;
+  project_name: string;
+  folder_id: number;
+  folder_path: string;
+  name: string;
+  method: string;
+  url: string;
+  description: string;
+  status: string;
+}
+
+export interface SearchTotals {
+  projects: number;
+  folders: number;
+  apis: number;
+}
+
+export interface GlobalSearchResult {
+  projects: SearchProjectHit[];
+  folders: SearchFolderHit[];
+  apis: SearchApiHit[];
+  totals: SearchTotals;
 }

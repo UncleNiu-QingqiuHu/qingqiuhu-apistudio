@@ -106,10 +106,11 @@ pub async fn run_test_case(db: &SharedDb, engine: &HttpEngine, settings: &AppSet
         spec.assertions = case.assertions.clone();
     }
 
-    let outcome = match http::execute(
+    let outcome = match http::execute_scoped(
         engine,
         &spec,
         EngineVars { global_vars: &settings.global_vars, env_vars: &env.vars, runtime_vars: &[] },
+        Some(api.project_id),
     )
     .await
     {
@@ -217,10 +218,11 @@ pub async fn run_flow(db: &SharedDb, engine: &HttpEngine, settings: &AppSettings
         sr.method = spec.method.clone();
         sr.url = spec.url.clone();
 
-        let outcome = match http::execute(
+        let outcome = match http::execute_scoped(
             engine,
             &spec,
             EngineVars { global_vars: &settings.global_vars, env_vars: &env_vars, runtime_vars: &runtime_vars },
+            Some(api.project_id),
         )
         .await
         {

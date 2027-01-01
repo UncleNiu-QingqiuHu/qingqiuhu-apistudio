@@ -59,9 +59,7 @@ pub async fn handle_message(core: &Arc<Core>, msg: &Value) -> Option<Value> {
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
 
     // 没有 method 的响应类消息（client 对 server 请求的回复）直接忽略
-    let Some(method) = method else {
-        return None;
-    };
+    let method = method?;
     // 通知（notifications/initialized 等）无需响应
     if method.starts_with("notifications/") {
         return None;

@@ -53,7 +53,7 @@ const inheritChain = computed<{ label: string; shared: SharedParams }[]>(() => {
   const chain: { label: string; shared: SharedParams }[] = [];
   const project = store.projects.find((p) => p.id === pid);
   if (project?.shared) chain.push({ label: t("shared.projectSource", { name: project.name }), shared: project.shared });
-  const folders: Folder[] = store.trees[pid]?.folders ?? store.folders;
+  const folders: Folder[] = store.trees[pid]?.folders ?? (pid === store.activeProjectId ? store.folders : []);
   const path: Folder[] = [];
   let fid = props.tab.folder_id;
   for (let depth = 0; depth < 32 && fid > 0; depth++) {

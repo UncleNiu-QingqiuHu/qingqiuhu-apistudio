@@ -19,14 +19,18 @@ import type {
   Flow,
   FlowReport,
   Folder,
+  GlobalSearchResult,
   HistoryItem,
   ImportSummary,
   IndexSummary,
   MockRule,
   MockStatus,
+  PerfReport,
+  PerfRunPayload,
   Project,
   RequestSpec,
   SecretStatus,
+  StoredCookie,
   SharedParams,
   SuiteReport,
   SyncOutcome,
@@ -66,6 +70,8 @@ export const api = {
   moveFolder: (id: number, project_id: number, parent_id: number) =>
     invoke<void>("move_folder", { id, project_id, parent_id }),
   listApis: (project_id: number) => invoke<ApiDoc[]>("list_apis", { project_id }),
+  globalSearch: (keyword: string, status: string) =>
+    invoke<GlobalSearchResult>("global_search", { keyword, status: status || null }),
   getApi: (id: number) => invoke<ApiDoc | null>("get_api", { id }),
   saveApi: (api: ApiDoc) => invoke<ApiDoc>("save_api", { api }),
   deleteApi: (id: number) => invoke<void>("delete_api", { id }),
@@ -166,6 +172,15 @@ export const api = {
   // API Agent
   agentChat: (messages: AgentMessage[]) => invoke<AgentReply>("agent_chat", { messages }),
   listAgentModels: (cfg: AgentConfig) => invoke<string[]>("list_agent_models", { cfg }),
+  agentApproveTool: (id: string, approved: boolean) => invoke<boolean>("agent_approve_tool", { id, approved }),
+
+  // Cookie 罐（按项目隔离，仅会话内存）
+  cookieList: (project_id: number) => invoke<StoredCookie[]>("cookie_list", { project_id }),
+  cookieClear: (project_id: number) => invoke<void>("cookie_clear", { project_id }),
+
+  // 压测（Rust 侧并发直发）
+  perfRun: (payload: PerfRunPayload) => invoke<PerfReport>("perf_run", { payload }),
+  perfStop: (run_id: number) => invoke<boolean>("perf_stop", { run_id }),
 
   // 关于 / 许可
   aboutInfo: () => invoke<AboutInfo>("about_info"),

@@ -2,6 +2,35 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
+## [0.6.5] - 2027-01-01
+
+### 安全
+
+- 脚本沙箱子进程隔离：Boa 0.22 不支持中断执行回调，此前预/后脚本在主进程内跑死循环会直接卡死应用，现改为预/后脚本一律派发到子进程执行（`--eval-script` 复用主程序二进制，不新增可执行文件），stdin/stdout JSON 管道通信，整体 5 秒超时到点 `kill` + 回收，循环层面另设 5,000,000 次迭代限额兜底；脚本报错统一翻译为可读文案（含超时提示），新增 `script_sandbox.rs` 集成测试覆盖正常脚本、死循环与超时终止。
+- Tauri CSP 收紧：`tauri.conf.json` 配置生产与开发 CSP（`style-src 'unsafe-inline'`、`img-src` 放行 http/https/data/blob、`connect-src` 仅放行 IPC 通道与 dev 的 HMR WebSocket），WebView 内前端脚本不再能向任意远端发请求。
+- Agent 写操作确认：`AgentConfig.confirm_writes` 默认开启，8 个写类工具（新建/更新/删除接口与目录、保存环境、导入等）执行前经 `tool_approval` 事件向前端推送审批卡片，等待用户批准或拒绝（最长 300 秒，超时与拒绝一律按拒绝处理）；设置页可关闭该开关。
+- MCP/Agent 出口与凭据解耦：`search_apis` 改为复用全局搜索的轻量 SQL 查询（多词项 AND 匹配名称/URL/描述/方法/项目名，空关键字走新增 `api_summaries` 枚举接口摘要），不再为一次搜索回填全部密封凭据；`global_search` 增加可选 `project_id` 限定单项目。
+
+### 新增
+
+- Cookie 罐：新增 `cookies.rs`，按项目内存隔离保存会话 Cookie，解析 `Path/Domain/Max-Age/Expires/Secure/HttpOnly` 属性，请求未显式携带 Cookie 时按目标 URL 自动注入、响应 Set-Cookie 自动回写，下载与压测共用同一作用域；调试页新增 Cookie 卡片与 `cookie_list` / `cookie_clear` 命令。
+- Mock 服务 CORS 支持：普通响应按 `Origin` 回显来源并附加 `Allow-Credentials` 与 `Vary`，OPTIONS 预检直接短路 204 且不写命中日志，浏览器跨域调用 Mock 不再被拦。
+- Rust 侧压测引擎：新增 `perf.rs`，压测从浏览器 worker 池迁移到 Rust 侧 `Semaphore` 控制并发直发，压测不写请求历史、不持久化环境变量，支持随时取消，前端 `PerfPanel.vue` 改用新命令并保留实时进度事件。
+- 全局搜索：新增 `search.rs` 轻量 SQL 全局搜索（只读名称/描述/URL/方法等轻字段，不 hydrate 凭据），支持空格分词的多关键字 AND 模糊匹配、LIKE 转义与相关性排序（名称全等 > 前缀 > 包含 > 其它字段），分组返回项目/目录/接口并给出总数与截断提示；搜索框位于顶栏，结果面板以固定弹层挂在输入框正下方（位置随焦点、输入、窗口缩放与滚动实时重算），支持 ↑↓ 选择、Enter 打开、Esc 清空、关键字分段高亮与状态筛选；新增 9 项搜索单测（含项目范围限定）。
+- 项目树按项目懒加载：应用启动只拉取当前项目的目录与接口树，切换/打开跨项目标签时按需补拉（`ensureTree`），上百上千项目时启动不再全量 hydrate；3 万接口（1000 项目 × 30 接口）规模下全局搜索 debug 实测 58–147ms。
+
+### 变更
+
+- 界面布局调整：项目下拉、「新建项目」「编辑」与「+」新建按钮移入接口树侧栏顶部一行，顶栏仅保留全局搜索框；设置页改为自适应单列堆叠；协作视图改为单列布局，「启用协作」按钮移至默认工作区卡片标题栏。
+- i18n 按领域拆分：`src/i18n.ts` 拆为 common/request/agent/settings/testing/mock/docs/collab/io/menus 十个模块，中英文 key 集合一致（各 1128 个）。
+- README 重构：英文版 `README.md` 设为默认，中文版更名 `README.zh-CN.md`，同步补齐项目结构、测试、发布 SOP、代码签名与功能说明（Cookie 罐、Mock CORS、Agent 写确认、Rust 侧压测、clippy 门禁）。
+- CI 增加 Rust 门禁：Ubuntu 矩阵新增 `cargo clippy --workspace --all-targets --locked -- -D warnings`，全部 clippy 告警（67 项）已清零。
+- 新增代码评审记录 `CODE_REVIEW.md` 与文档 `docs/headless-runner.md`、`docs/share-package-guide.md`。
+
+### 测试与验证
+
+- `cargo test --workspace --locked` 全量通过（主程序 lib 143 项、`agent_http` 6 项、`check_workspace_cli` 2 项、`script_sandbox` 4 项、`qqhu-codesign` 33 项、`qqhu-secret` 9 项）；`cargo clippy --workspace --all-targets --locked -- -D warnings` 0 告警；`pnpm build`（`vue-tsc --noEmit` + vite）通过。
+
 ## [0.6.4] - 2027-01-01
 
 ### 安全

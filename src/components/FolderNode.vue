@@ -13,11 +13,19 @@ const props = defineProps<{
   apis: ApiDoc[];
   /** 搜索过滤时强制展开目录，保证命中项可见 */
   forceExpand?: boolean;
+  /** 全局搜索结果定位目录时的展开链（根到目标），链上的目录强制展开并高亮末项 */
+  revealIds?: number[];
 }>();
 const store = useAppStore();
 const collapsed = ref(false);
 
 const childFolders = computed(() => props.folders.filter((f) => f.parent_id === props.folder.id));
+/** 定位链包含当前目录时保持展开；末项即搜索命中的目录，加高亮描边 */
+const revealOpen = computed(() => !!props.revealIds?.includes(props.folder.id));
+const revealHit = computed(() => {
+  const ids = props.revealIds;
+  return !!ids?.length && ids[ids.length - 1] === props.folder.id;
+});
 const folderApis = computed(() => props.apis.filter((a) => a.folder_id === props.folder.id));
 
 function openFolderMenu(e: MouseEvent) {
@@ -50,6 +58,7 @@ const apiPad = computed(() => `${props.depth * 14 + 16}px`);
   <div class="folder-node">
     <div
       class="tree-row folder-row"
+      :class="{ 'reveal-hit': revealHit }"
       :style="{ paddingLeft: `${props.depth * 14}px` }"
       @click="collapsed = !collapsed"
       @contextmenu.prevent.stop="openFolderMenu"
@@ -72,7 +81,7 @@ const apiPad = computed(() => `${props.depth * 14 + 16}px`);
         </button>
       </span>
     </div>
-    <div v-show="!collapsed || forceExpand">
+    <div v-show="!collapsed || forceExpand || revealOpen">
       <FolderNode
         v-for="f in childFolders"
         :key="f.id"
@@ -81,6 +90,7 @@ const apiPad = computed(() => `${props.depth * 14 + 16}px`);
         :project-id="props.projectId"
         :folders="props.folders"
         :apis="props.apis"
+        :reveal-ids="props.revealIds"
       />
       <div
         v-for="api in folderApis"
@@ -130,6 +140,10 @@ const apiPad = computed(() => `${props.depth * 14 + 16}px`);
 }
 .tree-row:hover {
   background: var(--row-hover);
+}
+.folder-row.reveal-hit {
+  background: var(--primary-soft);
+  box-shadow: inset 2px 0 0 var(--primary);
 }
 .caret {
   width: 14px;

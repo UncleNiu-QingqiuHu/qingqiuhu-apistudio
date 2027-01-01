@@ -202,12 +202,12 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "search_apis",
-            description: "按关键字搜索接口名称或 URL。",
+            description: "按关键字模糊搜索接口：名称、URL、描述、HTTP 方法与所属项目名都参与匹配，支持空格分词的多关键字 AND 匹配；keyword 为空时列出接口清单。返回接口摘要与所属项目名。",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "keyword": { "type": "string" },
-                    "project_id": { "type": "integer", "description": "0 表示搜索全部项目" }
+                    "project_id": { "type": "integer", "description": "0 表示搜索全部项目，非 0 时限定单个项目" }
                 },
                 "required": ["keyword"]
             }),
@@ -543,10 +543,11 @@ async fn dispatch_raw(core: &Arc<Core>, name: &str, args: &Value) -> Result<Valu
                 let conn = core.db.lock().map_err(|e| e.to_string())?;
                 runner::resolve_env(&conn, &settings, env_id)?
             };
-            let outcome = http::execute(
+            let outcome = http::execute_scoped(
                 &engine,
                 &spec,
                 EngineVars { global_vars: &settings.global_vars, env_vars: &env.vars, runtime_vars: &[] },
+                Some(pid),
             )
             .await?;
             {
@@ -616,25 +617,31 @@ async fn dispatch_raw(core: &Arc<Core>, name: &str, args: &Value) -> Result<Valu
             Ok(json!({ "history": list }))
         }
         "search_apis" => {
-            let kw = arg_str(args, "keyword").unwrap_or_default().to_lowercase();
+            // 复用全局搜索的轻量 SQL 查询：只在名称/描述/URL/方法/所属项目名上做多词项匹配，
+            // 不回填凭据，避免在项目与接口规模上千时为一次搜索解密全部密封文件
+            let kw = arg_str(args, "keyword").unwrap_or_default().trim().to_string();
             let pid = arg_i64(args, "project_id").unwrap_or(0);
+            let scope = if pid > 0 { Some(pid) } else { None };
             let conn = core.db.lock().map_err(|e| e.to_string())?;
-            let projects = if pid > 0 {
-                db::get_project(&conn, pid).map_err(|e| e.to_string())?.into_iter().collect::<Vec<_>>()
+            let hits = if kw.is_empty() {
+                crate::search::api_summaries(&conn, scope)?
             } else {
-                db::list_projects(&conn).map_err(|e| e.to_string())?
+                crate::search::global_search(&conn, &kw, None, scope)?.apis
             };
-            let mut matched: Vec<Value> = Vec::new();
-            for p in projects {
-                for api in db::list_apis(&conn, p.id).map_err(|e| e.to_string())? {
-                    let hay = format!("{} {} {}", api.name, api.spec.method, api.spec.url).to_lowercase();
-                    if kw.is_empty() || hay.contains(&kw) {
-                        let mut v = summary_of_api(&api);
-                        v["project_name"] = json!(p.name);
-                        matched.push(v);
-                    }
-                }
-            }
+            let matched: Vec<Value> = hits
+                .into_iter()
+                .map(|h| {
+                    json!({
+                        "id": h.id,
+                        "project_id": h.project_id,
+                        "folder_id": h.folder_id,
+                        "name": h.name,
+                        "method": h.method,
+                        "url": h.url,
+                        "project_name": h.project_name,
+                    })
+                })
+                .collect();
             Ok(json!({ "apis": matched }))
         }
         "generate_code" => {

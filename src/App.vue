@@ -1,12 +1,22 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { t, toggleLocale, locale, type MessageKey } from "./i18n";
 import { emptySpec, errText, useAppStore } from "./stores/app";
 import { theme, toggleTheme } from "./theme";
 import { downloadPercent, initUpdater, updateStatus } from "./updater";
-import type { ApiDoc, HistoryItem, RequestSpec, ViewKey, WorkspaceStatus } from "./types";
+import type {
+  ApiDoc,
+  GlobalSearchResult,
+  HistoryItem,
+  RequestSpec,
+  SearchApiHit,
+  SearchFolderHit,
+  SearchProjectHit,
+  ViewKey,
+  WorkspaceStatus,
+} from "./types";
 import FolderNode from "./components/FolderNode.vue";
 import RequestTab from "./components/RequestTab.vue";
 import RequestTabs from "./components/RequestTabs.vue";
@@ -232,10 +242,239 @@ const visibleFolders = computed(() => {
 const visibleRootFolders = computed(() => visibleFolders.value.filter((f) => f.parent_id === 0));
 const visibleRootApis = computed(() => matchedApis.value.filter((a) => a.folder_id === 0));
 const searchEmpty = computed(() => searching.value && matchedApis.value.length === 0 && visibleExamples.value.length === 0);
+
+// 全局搜索：关键字非空时跨全部项目匹配项目 / 目录 / 接口，结果分三组展示，支持方向键选择与回车打开
+const globalResult = ref<GlobalSearchResult | null>(null);
+const globalLoading = ref(false);
+const globalError = ref("");
+const activeHitIndex = ref(0);
+// 点击目录命中后用于定位展开的目录链（根到目标），数秒后自动清除恢复可折叠
+const revealFolderIds = ref<number[]>([]);
+let revealTimer: number | undefined;
+let searchTimer: number | undefined;
+let searchSeq = 0;
+
+const globalKeyword = computed(() => searchText.value.trim());
+const globalSearching = computed(() => globalKeyword.value !== "");
+// 结果面板挂在顶栏搜索框下方：点外部或清空关键字时收起，聚焦输入框时重新展开
+const resultsOpen = ref(false);
+const topSearchRef = ref<HTMLElement | null>(null);
+const searchPopStyle = ref<{ left: string; top: string; width: string }>({ left: "0px", top: "0px", width: "360px" });
+
+function updateSearchPopPos() {
+  const el = topSearchRef.value;
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  searchPopStyle.value = {
+    left: `${Math.round(r.left)}px`,
+    top: `${Math.round(r.bottom + 6)}px`,
+    width: `${Math.max(360, Math.round(r.width))}px`,
+  };
+}
+
+function onSearchFocus() {
+  if (globalKeyword.value) {
+    resultsOpen.value = true;
+    updateSearchPopPos();
+  }
+}
+
+function onSearchInput() {
+  if (globalKeyword.value) {
+    resultsOpen.value = true;
+    updateSearchPopPos();
+  }
+}
+
+function onWindowScrollCapture() {
+  if (globalSearching.value && resultsOpen.value) updateSearchPopPos();
+}
+
+type FlatHit =
+  | { kind: "project"; hit: SearchProjectHit }
+  | { kind: "folder"; hit: SearchFolderHit }
+  | { kind: "api"; hit: SearchApiHit };
+
+const flatHits = computed<FlatHit[]>(() => {
+  const r = globalResult.value;
+  if (!r) return [];
+  return [
+    ...r.projects.map((hit) => ({ kind: "project" as const, hit })),
+    ...r.folders.map((hit) => ({ kind: "folder" as const, hit })),
+    ...r.apis.map((hit) => ({ kind: "api" as const, hit })),
+  ];
+});
+const folderHitBase = computed(() => globalResult.value?.projects.length ?? 0);
+const apiHitBase = computed(() => folderHitBase.value + (globalResult.value?.folders.length ?? 0));
+
+/** 把命中文本按关键字词项切分，供模板用 <mark> 高亮（不使用 v-html，避免引入转义风险）。 */
+function highlightParts(text: string): { text: string; hit: boolean }[] {
+  const kw = globalKeyword.value.toLowerCase();
+  if (!text || !kw) return [{ text: text || "", hit: false }];
+  const tokens = kw
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((tok) => tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!tokens.length) return [{ text, hit: false }];
+  const re = new RegExp(tokens.join("|"), "gi");
+  const parts: { text: string; hit: boolean }[] = [];
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const idx = m.index ?? 0;
+    if (idx > last) parts.push({ text: text.slice(last, idx), hit: false });
+    parts.push({ text: m[0], hit: true });
+    last = idx + m[0].length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), hit: false });
+  return parts.length ? parts : [{ text, hit: false }];
+}
+
+async function runGlobalSearch(keyword: string, status: string) {
+  const seq = ++searchSeq;
+  globalLoading.value = true;
+  try {
+    const res = await api.globalSearch(keyword, status);
+    if (seq !== searchSeq) return;
+    globalResult.value = res;
+    globalError.value = "";
+    activeHitIndex.value = 0;
+  } catch (e) {
+    if (seq !== searchSeq) return;
+    globalResult.value = null;
+    globalError.value = errText(e);
+  } finally {
+    if (seq === searchSeq) globalLoading.value = false;
+  }
+}
+
+watch([searchText, searchStatus], ([kw, st]) => {
+  if (searchTimer) window.clearTimeout(searchTimer);
+  searchTimer = undefined;
+  const keyword = kw.trim();
+  if (!keyword) {
+    searchSeq++;
+    globalResult.value = null;
+    globalLoading.value = false;
+    globalError.value = "";
+    activeHitIndex.value = 0;
+    resultsOpen.value = false;
+    return;
+  }
+  resultsOpen.value = true;
+  updateSearchPopPos();
+  // 输入防抖：停顿 120ms 再请求，避免每个按键都扫一遍全部接口
+  globalLoading.value = true;
+  searchTimer = window.setTimeout(() => {
+    searchTimer = undefined;
+    void runGlobalSearch(keyword, st);
+  }, 120);
+});
+
+function clearReveal() {
+  if (revealTimer) {
+    window.clearTimeout(revealTimer);
+    revealTimer = undefined;
+  }
+  revealFolderIds.value = [];
+}
+
+function revealFolder(pathIds: number[]) {
+  clearReveal();
+  revealFolderIds.value = pathIds;
+  void nextTick(() => {
+    const el = document.querySelector(".folder-row.reveal-hit");
+    el?.scrollIntoView({ block: "nearest" });
+  });
+  revealTimer = window.setTimeout(() => {
+    revealFolderIds.value = [];
+    revealTimer = undefined;
+  }, 4000);
+}
+
+function scrollActiveHitIntoView() {
+  void nextTick(() => {
+    const el = document.querySelector(`[data-hit-index="${activeHitIndex.value}"]`);
+    el?.scrollIntoView({ block: "nearest" });
+  });
+}
+
+function moveHit(delta: number) {
+  const total = flatHits.value.length;
+  if (!total) return;
+  activeHitIndex.value = (activeHitIndex.value + delta + total) % total;
+  scrollActiveHitIntoView();
+}
+
+async function openSearchProject(hit: SearchProjectHit) {
+  clearSearch();
+  try {
+    await store.selectProject(hit.id);
+    store.goto("workbench");
+  } catch (e) {
+    store.notify(t("side.searchFailed", { err: errText(e) }), "err");
+  }
+}
+
+async function openSearchFolder(hit: SearchFolderHit) {
+  clearSearch();
+  try {
+    if (hit.project_id !== store.activeProjectId) await store.selectProject(hit.project_id);
+    store.goto("workbench");
+    revealFolder([...hit.ancestor_ids, hit.id]);
+  } catch (e) {
+    store.notify(t("side.searchFailed", { err: errText(e) }), "err");
+  }
+}
+
+async function openSearchApi(hit: SearchApiHit) {
+  clearSearch();
+  try {
+    const doc = await api.getApi(hit.id);
+    if (!doc) {
+      store.notify(t("side.searchEmpty"), "err");
+      return;
+    }
+    await store.openApi(doc);
+  } catch (e) {
+    store.notify(t("side.searchFailed", { err: errText(e) }), "err");
+  }
+}
+
+async function openActiveHit() {
+  const hit = flatHits.value[activeHitIndex.value];
+  if (!hit) return;
+  if (hit.kind === "project") await openSearchProject(hit.hit);
+  else if (hit.kind === "folder") await openSearchFolder(hit.hit);
+  else await openSearchApi(hit.hit);
+}
+
+function onSearchKeydown(e: KeyboardEvent) {
+  // 中文输入法组合期间的 Enter / 方向键交给输入法处理
+  if (e.isComposing) return;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    moveHit(1);
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    moveHit(-1);
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    void openActiveHit();
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    clearSearch();
+  }
+}
+
 function clearSearch() {
   searchText.value = "";
   searchStatus.value = "";
   searchFilterOpen.value = false;
+  globalResult.value = null;
+  globalLoading.value = false;
+  globalError.value = "";
+  activeHitIndex.value = 0;
+  resultsOpen.value = false;
 }
 
 function openQuickstart() {
@@ -310,9 +549,13 @@ watch(
 onMounted(() => {
   void refreshWorkspaceSync();
   syncTimer = window.setInterval(() => void refreshWorkspaceSync(), 30000);
+  document.addEventListener("scroll", onWindowScrollCapture, true);
+  window.addEventListener("resize", onWindowScrollCapture);
 });
 onUnmounted(() => {
   if (syncTimer) window.clearInterval(syncTimer);
+  document.removeEventListener("scroll", onWindowScrollCapture, true);
+  window.removeEventListener("resize", onWindowScrollCapture);
 });
 const version = computed(() => store.appInfo?.version ?? "0.0.0");
 const themeTitle = computed(() =>
@@ -370,6 +613,12 @@ function onDocPointerDown(e: PointerEvent) {
   if (searchFilterOpen.value) {
     const el = searchFilterRef.value;
     if (el && !el.contains(e.target as Node)) searchFilterOpen.value = false;
+  }
+  if (resultsOpen.value) {
+    const el = topSearchRef.value;
+    const pop = document.querySelector(".search-pop");
+    const inSearch = (el && el.contains(e.target as Node)) || (pop && pop.contains(e.target as Node));
+    if (!inSearch) resultsOpen.value = false;
   }
 }
 
@@ -673,68 +922,12 @@ function quickStart() {
 
     <aside class="sidebar" :style="{ width: `${sidebarWidth}px` }">
       <div class="side-head">
-        <span class="ellipsis side-title" :title="store.activeProject?.name ?? t('side.noProject')">
-          {{ store.activeProject?.name ?? t("side.noProject") }}
-        </span>
-      </div>
-      <div class="side-search">
-        <div class="search-box">
-          <svg class="search-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.2-3.2" />
-          </svg>
-          <input
-            v-model="searchText"
-            class="search-input"
-            type="text"
-            :placeholder="t('side.searchPh')"
-            :aria-label="t('side.searchPh')"
-            :disabled="!store.activeProject"
-            @keydown.esc="clearSearch"
-          />
-          <button
-            v-if="searchText"
-            type="button"
-            class="search-clear"
-            :title="t('side.searchClear')"
-            :aria-label="t('side.searchClear')"
-            @click="clearSearch"
-          >
-            ×
-          </button>
-          <div ref="searchFilterRef" class="search-filter">
-            <button
-              type="button"
-              class="search-filter-btn"
-              :title="t('side.searchFilter')"
-              :aria-label="t('side.searchFilter')"
-              :aria-expanded="searchFilterOpen"
-              :disabled="!store.activeProject"
-              @click="searchFilterOpen = !searchFilterOpen"
-            >
-              <span class="search-dot" :class="searchStatus ? `st-${searchStatus}` : 'dot-all'" aria-hidden="true"></span>
-              <span>{{ searchStatus ? statusLabel(searchStatus) : t("side.searchAll") }}</span>
-              <svg class="search-caret" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </button>
-            <div v-if="searchFilterOpen" class="search-filter-menu" role="listbox">
-              <button
-                v-for="opt in searchStatusOptions"
-                :key="opt.value"
-                type="button"
-                role="option"
-                class="search-opt"
-                :class="{ active: searchStatus === opt.value }"
-                :aria-selected="searchStatus === opt.value"
-                @click="pickSearchStatus(opt.value)"
-              >
-                <span class="search-dot" :class="opt.value ? `st-${opt.value}` : 'dot-all'" aria-hidden="true"></span>
-                <span>{{ opt.label }}</span>
-              </button>
-            </div>
-          </div>
-        </div>
+        <select class="select side-proj-select" :value="store.activeProjectId" :title="t('top.projectPrefix', { name: store.activeProject?.name ?? '' })" @change="onProjectChange">
+          <option v-if="!store.projects.length" :value="0">{{ t("top.noProject") }}</option>
+          <option v-for="p in store.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+        </select>
+        <button class="btn sm side-head-btn" :title="t('top.newProject')" @click="newProject">{{ t("top.newProject") }}</button>
+        <button class="btn sm side-head-btn" :title="t('top.editProject')" :disabled="!store.activeProject" @click="openProjectEdit">{{ t("top.edit") }}</button>
         <div ref="sideNewRef" class="side-new">
           <button
             ref="newAddRef"
@@ -807,16 +1000,62 @@ function quickStart() {
           <span class="ellipsis qs-entry-text">{{ t("quick.entry") }}</span>
         </button>
 
-        <div v-if="examplesFolder && (!searching || visibleExamples.length)" class="examples-block">
-          <div class="tree-row examples-head" @click="examplesOpen = !examplesOpen">
-            <span class="caret">{{ examplesOpen ? "▾" : "▸" }}</span>
-            <span class="tree-name ellipsis" :title="t('side.examplesTitle')">{{ t("side.examplesTitle") }}</span>
+        <template v-if="!globalSearching">
+
+          <div v-if="examplesFolder && (!searching || visibleExamples.length)" class="examples-block">
+            <div class="tree-row examples-head" @click="examplesOpen = !examplesOpen">
+              <span class="caret">{{ examplesOpen ? "▾" : "▸" }}</span>
+              <span class="tree-name ellipsis" :title="t('side.examplesTitle')">{{ t("side.examplesTitle") }}</span>
+            </div>
+            <template v-if="examplesOpen">
+              <div
+                v-for="api in visibleExamples"
+                :key="api.id"
+                class="tree-row api-row examples-api"
+                :class="{ active: isActiveApi(api) }"
+                @click="openApiRow(api)"
+                @contextmenu.prevent.stop="openApiMenu(api, $event)"
+              >
+                <span class="method" :class="`m-${api.method}`">{{ api.method }}</span>
+                <span class="tree-name ellipsis" :title="api.url">{{ api.name }}</span>
+                <span class="tree-actions" @click.stop>
+                  <button
+                    type="button"
+                    class="row-more"
+                    :title="t('node.moreActions')"
+                    :aria-label="t('node.moreActions')"
+                    @click="openApiMenuAt(api, $event)"
+                  >
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+                      <circle cx="5" cy="12" r="1.6" />
+                      <circle cx="12" cy="12" r="1.6" />
+                      <circle cx="19" cy="12" r="1.6" />
+                    </svg>
+                  </button>
+                </span>
+              </div>
+              <div v-if="!visibleExamples.length" class="tree-empty">{{ t("side.examplesEmpty") }}</div>
+            </template>
           </div>
-          <template v-if="examplesOpen">
+
+          <div v-if="!searching || !searchEmpty" class="tree-sep" aria-hidden="true"></div>
+
+          <template v-if="store.activeProject">
+            <FolderNode
+              v-for="f in visibleRootFolders"
+              :key="f.id"
+              :folder="f"
+              :depth="0"
+              :project-id="store.activeProjectId"
+              :folders="visibleFolders"
+              :apis="matchedApis"
+              :force-expand="searching"
+              :reveal-ids="revealFolderIds"
+            />
             <div
-              v-for="api in visibleExamples"
+              v-for="api in visibleRootApis"
               :key="api.id"
-              class="tree-row api-row examples-api"
+              class="tree-row api-row root-api"
               :class="{ active: isActiveApi(api) }"
               @click="openApiRow(api)"
               @contextmenu.prevent.stop="openApiMenu(api, $event)"
@@ -839,59 +1078,17 @@ function quickStart() {
                 </button>
               </span>
             </div>
-            <div v-if="!visibleExamples.length" class="tree-empty">{{ t("side.examplesEmpty") }}</div>
+            <div v-if="searchEmpty" class="side-search-empty">{{ t("side.searchEmpty") }}</div>
+            <div v-else-if="!searching && !rootFolders.length && !rootApis.length" class="empty side-empty">
+              <span>{{ t("side.projectEmpty") }}</span>
+              <button class="btn sm" @click="newRootApi">{{ t("side.firstApi") }}</button>
+            </div>
           </template>
-        </div>
-
-        <div v-if="!searching || !searchEmpty" class="tree-sep" aria-hidden="true"></div>
-
-        <template v-if="store.activeProject">
-          <FolderNode
-            v-for="f in visibleRootFolders"
-            :key="f.id"
-            :folder="f"
-            :depth="0"
-            :project-id="store.activeProjectId"
-            :folders="visibleFolders"
-            :apis="matchedApis"
-            :force-expand="searching"
-          />
-          <div
-            v-for="api in visibleRootApis"
-            :key="api.id"
-            class="tree-row api-row root-api"
-            :class="{ active: isActiveApi(api) }"
-            @click="openApiRow(api)"
-            @contextmenu.prevent.stop="openApiMenu(api, $event)"
-          >
-            <span class="method" :class="`m-${api.method}`">{{ api.method }}</span>
-            <span class="tree-name ellipsis" :title="api.url">{{ api.name }}</span>
-            <span class="tree-actions" @click.stop>
-              <button
-                type="button"
-                class="row-more"
-                :title="t('node.moreActions')"
-                :aria-label="t('node.moreActions')"
-                @click="openApiMenuAt(api, $event)"
-              >
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
-                  <circle cx="5" cy="12" r="1.6" />
-                  <circle cx="12" cy="12" r="1.6" />
-                  <circle cx="19" cy="12" r="1.6" />
-                </svg>
-              </button>
-            </span>
-          </div>
-          <div v-if="searchEmpty" class="side-search-empty">{{ t("side.searchEmpty") }}</div>
-          <div v-else-if="!searching && !rootFolders.length && !rootApis.length" class="empty side-empty">
-            <span>{{ t("side.projectEmpty") }}</span>
-            <button class="btn sm" @click="newRootApi">{{ t("side.firstApi") }}</button>
+          <div v-else class="empty side-empty">
+            <span>{{ t("side.noProjects") }}</span>
+            <button class="btn sm primary" @click="newProject">{{ t("top.newProject") }}</button>
           </div>
         </template>
-        <div v-else class="empty side-empty">
-          <span>{{ t("side.noProjects") }}</span>
-          <button class="btn sm primary" @click="newProject">{{ t("top.newProject") }}</button>
-        </div>
         <button v-if="store.activeProject" type="button" class="side-new-api" @click="newRootApi">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <path d="M12 5v14M5 12h14" />
@@ -903,6 +1100,111 @@ function quickStart() {
         <span class="muted small">{{ t("side.foot", { apis: store.apis.length, folders: store.folders.length }) }}</span>
       </div>
     </aside>
+    <Teleport to="body">
+        <div v-if="globalSearching && resultsOpen" class="search-results search-pop" role="listbox" :style="searchPopStyle" :aria-label="t('side.searchPh')">
+          <div v-if="globalError" class="side-search-empty">{{ t("side.searchFailed", { err: globalError }) }}</div>
+          <div v-else-if="!globalResult && globalLoading" class="side-search-empty">{{ t("side.searchLoading") }}</div>
+          <template v-else-if="globalResult && flatHits.length">
+            <template v-if="globalResult.projects.length">
+              <div class="search-group">
+                <span>{{ t("side.searchGroupProject") }}</span>
+                <span class="search-group-count">{{ globalResult.totals.projects }}</span>
+              </div>
+              <button
+                v-for="(hit, i) in globalResult.projects"
+                :key="`p-${hit.id}`"
+                type="button"
+                role="option"
+                class="search-hit"
+                :class="{ active: activeHitIndex === i }"
+                :aria-selected="activeHitIndex === i"
+                :data-hit-index="i"
+                @click="openSearchProject(hit)"
+                @mouseenter="activeHitIndex = i"
+              >
+                <span class="hit-ico" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+                    <path d="M3.5 9h17" />
+                  </svg>
+                </span>
+                <span class="hit-main">
+                  <span class="hit-name ellipsis"><template v-for="(seg, si) in highlightParts(hit.name)" :key="si"><mark v-if="seg.hit">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></span>
+                  <span v-if="hit.description" class="hit-sub ellipsis">{{ hit.description }}</span>
+                </span>
+              </button>
+              <div v-if="globalResult.totals.projects > globalResult.projects.length" class="search-more">
+                {{ t("side.searchMore", { n: globalResult.totals.projects, m: globalResult.projects.length }) }}
+              </div>
+            </template>
+
+            <template v-if="globalResult.folders.length">
+              <div class="search-group">
+                <span>{{ t("side.searchGroupFolder") }}</span>
+                <span class="search-group-count">{{ globalResult.totals.folders }}</span>
+              </div>
+              <button
+                v-for="(hit, i) in globalResult.folders"
+                :key="`f-${hit.id}`"
+                type="button"
+                role="option"
+                class="search-hit"
+                :class="{ active: activeHitIndex === folderHitBase + i }"
+                :aria-selected="activeHitIndex === folderHitBase + i"
+                :data-hit-index="folderHitBase + i"
+                @click="openSearchFolder(hit)"
+                @mouseenter="activeHitIndex = folderHitBase + i"
+              >
+                <span class="hit-ico" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+                  </svg>
+                </span>
+                <span class="hit-main">
+                  <span class="hit-name ellipsis"><template v-for="(seg, si) in highlightParts(hit.name)" :key="si"><mark v-if="seg.hit">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></span>
+                  <span class="hit-sub ellipsis">{{ hit.project_name }} / {{ hit.path }}</span>
+                </span>
+              </button>
+              <div v-if="globalResult.totals.folders > globalResult.folders.length" class="search-more">
+                {{ t("side.searchMore", { n: globalResult.totals.folders, m: globalResult.folders.length }) }}
+              </div>
+            </template>
+
+            <template v-if="globalResult.apis.length">
+              <div class="search-group">
+                <span>{{ t("side.searchGroupApi") }}</span>
+                <span class="search-group-count">{{ globalResult.totals.apis }}</span>
+              </div>
+              <button
+                v-for="(hit, i) in globalResult.apis"
+                :key="`a-${hit.id}`"
+                type="button"
+                role="option"
+                class="search-hit"
+                :class="{ active: activeHitIndex === apiHitBase + i }"
+                :aria-selected="activeHitIndex === apiHitBase + i"
+                :data-hit-index="apiHitBase + i"
+                :title="hit.url"
+                @click="openSearchApi(hit)"
+                @mouseenter="activeHitIndex = apiHitBase + i"
+              >
+                <span class="method hit-method" :class="`m-${hit.method}`">{{ hit.method }}</span>
+                <span class="hit-main">
+                  <span class="hit-name ellipsis"><template v-for="(seg, si) in highlightParts(hit.name)" :key="si"><mark v-if="seg.hit">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></span>
+                  <span class="hit-sub ellipsis">{{ hit.project_name }}<template v-if="hit.folder_path"> / {{ hit.folder_path }}</template></span>
+                </span>
+              </button>
+              <div v-if="globalResult.totals.apis > globalResult.apis.length" class="search-more">
+                {{ t("side.searchMore", { n: globalResult.totals.apis, m: globalResult.apis.length }) }}
+              </div>
+            </template>
+
+            <div class="search-hint">{{ t("side.searchHint") }}</div>
+          </template>
+          <div v-else-if="!globalLoading" class="side-search-empty">{{ t("side.searchEmpty") }}</div>
+        </div>
+    </Teleport>
+
     <div
       class="side-resizer"
       :class="{ dragging: sideDragging }"
@@ -918,12 +1220,67 @@ function quickStart() {
       <header class="topbar">
         <div class="top-ctl">
           <div class="top-ctl-inner">
-          <select class="select proj-select" :value="store.activeProjectId" :title="t('top.projectPrefix', { name: store.activeProject?.name ?? '' })" @change="onProjectChange">
-            <option v-if="!store.projects.length" :value="0">{{ t("top.noProject") }}</option>
-            <option v-for="p in store.projects" :key="p.id" :value="p.id">{{ t("top.projectPrefix", { name: p.name }) }}</option>
-          </select>
-          <button class="btn sm" :title="t('top.newProject')" @click="newProject">{{ t("top.newProject") }}</button>
-          <button class="btn sm" :title="t('top.editProject')" :disabled="!store.activeProject" @click="openProjectEdit">{{ t("top.edit") }}</button>
+          <div ref="topSearchRef" class="top-search">
+        <div class="search-box">
+          <svg class="search-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.2-3.2" />
+          </svg>
+          <input
+            v-model="searchText"
+            class="search-input"
+            type="text"
+            :placeholder="t('side.searchPh')"
+            :aria-label="t('side.searchPh')"
+            :disabled="!store.projects.length"
+            @focus="onSearchFocus"
+            @input="onSearchInput"
+            @keydown="onSearchKeydown"
+          />
+          <button
+            v-if="searchText"
+            type="button"
+            class="search-clear"
+            :title="t('side.searchClear')"
+            :aria-label="t('side.searchClear')"
+            @click="clearSearch"
+          >
+            ×
+          </button>
+          <div ref="searchFilterRef" class="search-filter">
+            <button
+              type="button"
+              class="search-filter-btn"
+              :title="t('side.searchFilter')"
+              :aria-label="t('side.searchFilter')"
+              :aria-expanded="searchFilterOpen"
+              :disabled="!store.activeProject"
+              @click="searchFilterOpen = !searchFilterOpen"
+            >
+              <span class="search-dot" :class="searchStatus ? `st-${searchStatus}` : 'dot-all'" aria-hidden="true"></span>
+              <span>{{ searchStatus ? statusLabel(searchStatus) : t("side.searchAll") }}</span>
+              <svg class="search-caret" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+            <div v-if="searchFilterOpen" class="search-filter-menu" role="listbox">
+              <button
+                v-for="opt in searchStatusOptions"
+                :key="opt.value"
+                type="button"
+                role="option"
+                class="search-opt"
+                :class="{ active: searchStatus === opt.value }"
+                :aria-selected="searchStatus === opt.value"
+                @click="pickSearchStatus(opt.value)"
+              >
+                <span class="search-dot" :class="opt.value ? `st-${opt.value}` : 'dot-all'" aria-hidden="true"></span>
+                <span>{{ opt.label }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+          </div>
           <span class="divider"></span>
           <select class="select env-top" :value="store.activeEnvId" :title="t('top.envPrefix', { name: store.activeEnv?.name ?? '' })" @change="onEnvChange">
             <option v-if="!store.environments.length" :value="0">{{ t("top.noEnv") }}</option>
@@ -1194,9 +1551,6 @@ function quickStart() {
 .top-ctl .pill {
   height: 26px;
 }
-.proj-select {
-  width: 200px;
-}
 .env-top {
   width: 160px;
 }
@@ -1463,23 +1817,47 @@ function quickStart() {
 .side-head {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 6px;
   height: 52px;
   padding: 0 10px 0 14px;
   border-bottom: 1px solid var(--sidebar-border);
   flex: none;
 }
-.side-title {
+/* 接口树顶部的项目下拉与「新建项目 / 编辑 / +」行 */
+.side-proj-select {
   flex: 1;
-  font-weight: 650;
-  font-size: 14px;
+  min-width: 0;
+  height: 30px;
+  font-size: 12.5px;
+  padding-left: 8px;
+  padding-right: 20px;
 }
-.side-search {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
+.side-head-btn {
   flex: none;
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+/* 顶栏全局搜索框：固定宽度，结果面板以 fixed 弹层挂在输入框正下方 */
+.top-search {
+  position: relative;
+  flex: none;
+}
+.top-search .search-box {
+  width: 240px;
+  flex: none;
+}
+.search-pop {
+  position: fixed;
+  z-index: 300;
+  max-height: min(480px, 62vh);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
 }
 .search-box {
   flex: 1;
@@ -1665,6 +2043,104 @@ function quickStart() {
   color: var(--muted);
   font-size: 12.5px;
   text-align: center;
+}
+/* 全局搜索结果面板：项目 / 目录 / 接口三组，键盘高亮当前项 */
+.search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.search-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.search-group-count {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 11px;
+}
+.search-hit {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.search-hit:hover,
+.search-hit.active {
+  background: var(--row-hover);
+}
+.search-hit.active {
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+.search-hit:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+.hit-ico {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  color: var(--muted);
+}
+.hit-method {
+  flex: none;
+  min-width: 40px;
+  text-align: center;
+  font-size: 10.5px;
+}
+.hit-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+.hit-name {
+  font-size: 13px;
+  line-height: 18px;
+  color: inherit;
+}
+.hit-name mark {
+  background: transparent;
+  color: var(--primary);
+  font-weight: 600;
+}
+.hit-sub {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--muted);
+}
+.search-more {
+  padding: 2px 10px 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.search-hint {
+  margin-top: 6px;
+  padding: 6px 10px 0;
+  border-top: 1px dashed var(--border);
+  color: var(--muted);
+  font-size: 11px;
 }
 .side-new {
   position: relative;

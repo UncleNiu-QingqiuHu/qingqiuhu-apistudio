@@ -100,7 +100,10 @@ fn default_store() -> PathBuf {
     PathBuf::from("codesign")
 }
 
-fn spec_parts(args: &[String], prefix: &str, defaults: (Option<String>, Option<String>, u32, u32)) -> (Option<String>, Option<String>, Option<String>, Option<String>, Option<u32>, Option<u32>) {
+/// 证书主体字段：CN、组织、组织单位、国家、有效天数、密钥位数。
+type SpecParts = (Option<String>, Option<String>, Option<String>, Option<String>, Option<u32>, Option<u32>);
+
+fn spec_parts(args: &[String], prefix: &str, defaults: (Option<String>, Option<String>, u32, u32)) -> SpecParts {
     (
         flag_value(args, prefix),
         flag_value(args, "--org").or(defaults.0),

@@ -774,6 +774,9 @@ pub struct AgentConfig {
     pub reasoning_effort: String,
     /// 上下文窗口（token）：300000 | 600000 | 900000（默认 600000）
     pub context_tokens: i64,
+    /// Agent 执行写类工具（增删改接口/环境/项目等）前是否需要用户确认，默认开启
+    #[serde(default = "default_true")]
+    pub confirm_writes: bool,
 }
 
 impl Default for AgentConfig {
@@ -785,6 +788,7 @@ impl Default for AgentConfig {
             max_steps: 8,
             reasoning_effort: "medium".into(),
             context_tokens: 600_000,
+            confirm_writes: true,
         }
     }
 }

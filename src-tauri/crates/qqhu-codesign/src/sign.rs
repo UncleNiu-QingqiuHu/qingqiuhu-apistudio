@@ -516,7 +516,7 @@ mod tests {
 
     #[test]
     fn sha_prefix_is_stable() {
-        assert_eq!(cert_mod::parse_cert(&crate::pe::minimal_pe(0)).is_err(), true);
+        assert!(cert_mod::parse_cert(&crate::pe::minimal_pe(0)).is_err());
         assert_eq!(sha256_hex(b"abc").len(), 64);
     }
 }

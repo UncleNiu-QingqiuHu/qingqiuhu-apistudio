@@ -253,10 +253,11 @@ pub fn clear_global_settings() -> Result<usize, String> {
     let mut n = 0usize;
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for entry in rd.flatten() {
-            if entry.path().is_file() && entry.path().extension().and_then(|s| s.to_str()) == Some("secret") {
-                if std::fs::remove_file(entry.path()).is_ok() {
-                    n += 1;
-                }
+            if entry.path().is_file()
+                && entry.path().extension().and_then(|s| s.to_str()) == Some("secret")
+                && std::fs::remove_file(entry.path()).is_ok()
+            {
+                n += 1;
             }
         }
     }
@@ -296,10 +297,8 @@ pub fn clear_workspace(ws_id: i64) -> Result<usize, String> {
         for entry in rd.flatten() {
             if entry.path().is_file() {
                 let name = entry.file_name().to_string_lossy().to_string();
-                if name.ends_with(".secret") || name.ends_with(".json") {
-                    if std::fs::remove_file(entry.path()).is_ok() {
-                        n += 1;
-                    }
+                if (name.ends_with(".secret") || name.ends_with(".json")) && std::fs::remove_file(entry.path()).is_ok() {
+                    n += 1;
                 }
             }
         }
@@ -383,10 +382,7 @@ pub fn migrate_legacy(conn: &Connection) -> Result<usize, String> {
                 let _ = std::fs::remove_file(&path);
                 continue;
             }
-            let key = match key_for_write() {
-                Ok(k) => k,
-                Err(e) => return Err(e),
-            };
+            let key = key_for_write()?;
             let mut sealed = BTreeMap::new();
             let mut ok = true;
             for (field, plain) in &items {
@@ -666,9 +662,11 @@ mod tests {
         let p = crate::db::save_project(&conn, &Project { name: "P".into(), ..Default::default() }).unwrap();
         crate::store::place_project(&conn, p.id, ws_id, "P").unwrap();
 
-        let mut shared = SharedParams::default();
-        shared.headers = vec![KeyValue::new("X-Trace", "1")];
-        shared.auth = AuthConfig { auth_type: "bearer".into(), bearer_token: "proj-sentinel-920004".into(), ..Default::default() };
+        let shared = SharedParams {
+            headers: vec![KeyValue::new("X-Trace", "1")],
+            auth: AuthConfig { auth_type: "bearer".into(), bearer_token: "proj-sentinel-920004".into(), ..Default::default() },
+            ..Default::default()
+        };
         let saved = crate::db::set_project_shared(&conn, p.id, &shared).unwrap().unwrap();
         assert_eq!(saved.shared.auth.bearer_token, "proj-sentinel-920004", "返回给调用方应含明文");
 

@@ -158,6 +158,7 @@ function defaultSettings(): AppSettings {
       max_steps: 8,
       reasoning_effort: "medium",
       context_tokens: 600000,
+      confirm_writes: true,
     },
     mock_port: 3658,
     mcp_expose_secrets: false,
@@ -930,6 +931,71 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
     }
     case "list_apis":
       return JSON.parse(JSON.stringify(s.apis.filter((a) => a.project_id === Number(args.project_id))));
+    case "global_search": {
+      // 浏览器预览版简化实现：在内存项目 / 目录 / 接口上做多关键字包含匹配
+      const kw = String(args.keyword ?? "").trim().toLowerCase();
+      const status = String(args.status ?? "");
+      const empty = { projects: [], folders: [], apis: [], totals: { projects: 0, folders: 0, apis: 0 } };
+      if (!kw) return empty;
+      const tokens = kw.split(/\s+/).filter(Boolean);
+      const hit = (hay: string) => tokens.every((tk) => hay.toLowerCase().includes(tk));
+      const folderPath = (id: number) => {
+        const names: string[] = [];
+        let cur = id ? s.folders.find((f) => f.id === id) : undefined;
+        for (let depth = 0; cur && depth < 32; depth += 1) {
+          names.unshift(cur.name);
+          const pid = cur.parent_id;
+          cur = pid ? s.folders.find((f) => f.id === pid) : undefined;
+        }
+        return names.join(" / ");
+      };
+      const ancestorIds = (parentId: number) => {
+        const ids: number[] = [];
+        let cur = parentId ? s.folders.find((f) => f.id === parentId) : undefined;
+        for (let depth = 0; cur && depth < 32; depth += 1) {
+          ids.unshift(cur.id);
+          const pid = cur.parent_id;
+          cur = pid ? s.folders.find((f) => f.id === pid) : undefined;
+        }
+        return ids;
+      };
+      const projectName = (id: number) => s.projects.find((p) => p.id === id)?.name ?? "";
+      const projects = s.projects.filter((p) => hit(`${p.name} ${p.description}`));
+      const folders = s.folders
+        .map((f) => ({ f, path: folderPath(f.id) }))
+        .filter(({ path }) => hit(path))
+        .map(({ f, path }) => ({
+          id: f.id,
+          project_id: f.project_id,
+          project_name: projectName(f.project_id),
+          parent_id: f.parent_id,
+          name: f.name,
+          path,
+          ancestor_ids: ancestorIds(f.parent_id),
+        }));
+      const apis = s.apis
+        .filter((a) => !status || a.status === status)
+        .map((a) => ({ a, pname: projectName(a.project_id), fpath: folderPath(a.folder_id) }))
+        .filter(({ a, pname, fpath }) => hit(`${a.name} ${a.url} ${a.description} ${a.method} ${pname} ${fpath}`))
+        .map(({ a, pname, fpath }) => ({
+          id: a.id,
+          project_id: a.project_id,
+          project_name: pname,
+          folder_id: a.folder_id,
+          folder_path: fpath,
+          name: a.name,
+          method: (a.method || "GET").toUpperCase(),
+          url: a.url,
+          description: a.description,
+          status: a.status,
+        }));
+      return {
+        projects: projects.map((p) => ({ id: p.id, name: p.name, description: p.description, updated_at: p.updated_at })),
+        folders,
+        apis,
+        totals: { projects: projects.length, folders: folders.length, apis: apis.length },
+      };
+    }
     case "get_api":
       return JSON.parse(JSON.stringify(s.apis.find((a) => a.id === Number(args.id)) ?? null));
     case "save_api": {
@@ -1273,6 +1339,36 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       };
       return reply;
     }
+    // ---- Cookie 罐 / 压测 / Agent 写操作审批（浏览器预览使用简化实现）
+    case "cookie_list":
+      return [];
+    case "cookie_clear":
+      return null;
+    case "agent_approve_tool":
+      return true;
+    case "perf_run": {
+      const payload = (args.payload ?? {}) as { total?: number };
+      const total = Math.max(1, Math.floor(Number(payload.total) || 1));
+      const buckets = [0, 0, 0, 0, 0, 0];
+      buckets[1] = total;
+      return {
+        total,
+        success: total,
+        failed: 0,
+        elapsed_ms: 500,
+        qps: total / 0.5,
+        avg_ms: 120,
+        p50_ms: 110,
+        p95_ms: 180,
+        p99_ms: 220,
+        max_ms: 250,
+        statuses: [{ status: 200, count: total }],
+        buckets,
+        errors: [],
+      };
+    }
+    case "perf_stop":
+      return false;
     // ---- 关于 / 许可 / 在线更新
     case "about_info": {
       const info: AboutInfo = {

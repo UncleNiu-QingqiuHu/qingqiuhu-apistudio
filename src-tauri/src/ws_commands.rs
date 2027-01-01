@@ -327,7 +327,7 @@ pub fn scan_staged_secrets(conn: &Connection, ws_id: i64, diff: &str) -> Vec<Str
                 let rest = body[end..].trim_start_matches(['"', '\'', ' ', '\t']);
                 let Some(after_sep) = rest.strip_prefix(':').or_else(|| rest.strip_prefix('=')) else { continue };
                 let val = after_sep.trim_start_matches(['"', '\'', ' ', '\t']);
-                let val = val.split(|c| c == ',' || c == '"' || c == '\'' || c == '}').next().unwrap_or("").trim();
+                let val = val.split([',', '"', '\'', '}']).next().unwrap_or("").trim();
                 if val.len() >= 4 && !val.contains("******") && !val.contains("{{") {
                     hits.push(format!("敏感键 `{key}` 出现明文值"));
                     matched = true;

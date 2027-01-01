@@ -5,6 +5,7 @@ pub mod agent;
 pub mod assert;
 pub mod collab;
 pub mod commands;
+pub mod cookies;
 pub mod convert;
 pub mod db;
 pub mod docs;
@@ -14,11 +15,13 @@ pub mod index;
 pub mod inherit;
 pub mod mcp;
 pub mod mock;
+pub mod perf;
 pub mod model;
 pub mod redact;
 pub mod runner;
 pub mod runtime;
 pub mod script;
+pub mod search;
 pub mod store;
 pub mod tools;
 pub mod workspace;
@@ -48,7 +51,7 @@ pub fn run() {
             let data = runtime::init_data_dir();
             std::fs::create_dir_all(&data.root)?;
             let db_path = runtime::default_db_path();
-            let core = Core::open(&db_path).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            let core = Core::open(&db_path).map_err(std::io::Error::other)?;
             app.manage(AppState { core });
             app.manage(updater::UpdateState::new());
             updater::spawn(app.handle().clone());
@@ -61,7 +64,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| tray::on_window_event(window, event))
+        .on_window_event(tray::on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_app_info,
             about::about_info,
@@ -79,6 +82,7 @@ pub fn run() {
             commands::save_settings,
             commands::test_agent_connection,
             commands::list_projects,
+            commands::global_search,
             commands::examples_info,
             commands::save_project,
             commands::delete_project,
@@ -98,6 +102,11 @@ pub fn run() {
             commands::save_environment,
             commands::delete_environment,
             commands::send_request,
+            commands::cookie_list,
+            commands::cookie_clear,
+            commands::agent_approve_tool,
+            commands::perf_run,
+            commands::perf_stop,
             commands::download_response,
             commands::set_project_shared,
             commands::set_folder_shared,

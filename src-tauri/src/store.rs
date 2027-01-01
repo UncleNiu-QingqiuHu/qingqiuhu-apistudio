@@ -409,6 +409,7 @@ fn env_file_rel(conn: &Connection, env_id: i64) -> String {
 // 落盘核心：解析目标相对路径、处理改名、写 JSON、登记映射、维护本地凭据覆盖
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 fn place_entity(
     conn: &Connection,
     kind: &str,
@@ -867,7 +868,8 @@ pub fn list_trash(conn: &Connection, project_id: i64) -> Result<Vec<TrashItem>, 
              FROM trash_items WHERE (?1 = 0 OR project_id = ?1) ORDER BY deleted_at DESC, id DESC",
         )
         .map_err(wrap_err)?;
-    let rows: Vec<(i64, i64, i64, String, String, String, String, String)> = stmt
+    type TrashRow = (i64, i64, i64, String, String, String, String, String);
+    let rows: Vec<TrashRow> = stmt
         .query_map(params![project_id], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
         })
@@ -1316,7 +1318,8 @@ mod tests {
         assert!(report.invalid_files.iter().any(|p| p.ends_with("坏文件.json")));
         let summary = index::reindex_workspace(&f.conn, f.ws_id).unwrap();
         assert!(summary.skipped_files.iter().any(|p| p.ends_with("坏文件.json")));
-        assert!(crate::db::list_apis(&f.conn, f.project_id).unwrap().iter().all(|x| x.name != "接口A" || true));
+        let remaining = crate::db::list_apis(&f.conn, f.project_id).unwrap();
+        assert!(remaining.iter().any(|x| x.name == "接口A"), "损坏文件不应导致其它接口被误删: {remaining:?}");
     }
 
     #[test]

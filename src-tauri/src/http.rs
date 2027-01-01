@@ -13,6 +13,7 @@ use reqwest::{Client, Method, Url};
 use tokio::io::AsyncWriteExt;
 
 use crate::assert;
+use crate::cookies::CookieJar;
 use crate::model::*;
 use crate::script;
 use crate::variables;
@@ -32,10 +33,17 @@ pub struct HttpEngine {
     insecure_client: Client,
     pub verify_tls: bool,
     pub timeout_ms: u64,
+    /// 按项目作用域隔离的 Cookie 罐：自动回传响应里的 Set-Cookie
+    pub cookies: std::sync::Arc<CookieJar>,
 }
 
 impl HttpEngine {
     pub fn new(settings: &AppSettings) -> Result<Self, String> {
+        Self::with_cookies(settings, std::sync::Arc::new(CookieJar::new()))
+    }
+
+    /// 复用已有 Cookie 罐重建引擎（设置变更时保留会话内已收到的 Cookie）。
+    pub fn with_cookies(settings: &AppSettings, cookies: std::sync::Arc<CookieJar>) -> Result<Self, String> {
         ensure_crypto_provider();
         let ua = format!("Qingqiuhu-APStudio/{}", env!("CARGO_PKG_VERSION"));
         let follow = settings.follow_redirects;
@@ -55,6 +63,7 @@ impl HttpEngine {
             insecure_client: build(true)?,
             verify_tls: settings.verify_tls,
             timeout_ms: settings.timeout_ms.max(1),
+            cookies,
         })
     }
 
@@ -99,6 +108,7 @@ fn map_to_vars(map: &BTreeMap<String, String>) -> Vec<KeyValue> {
     map.iter().map(|(k, v)| KeyValue::new(k.clone(), v.clone())).collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_script_outcome(
     outcome: script::ScriptOutcome,
     vars_map: &mut BTreeMap<String, String>,
@@ -143,13 +153,29 @@ pub struct EngineVars<'a> {
 
 /// 执行一次完整请求。网络层错误返回 Err；脚本错误记录在 outcome.script_error 中。
 pub async fn execute(engine: &HttpEngine, spec: &RequestSpec, vars: EngineVars<'_>) -> Result<ExecuteOutcome, String> {
-    Ok(execute_impl(engine, spec, vars, None).await?.0)
+    Ok(execute_impl(engine, spec, vars, None, None).await?.0)
+}
+
+/// 带 Cookie 罐作用域的执行：`cookie_scope` 通常传项目 id，用于自动回传该作用域下保存的 Set-Cookie。
+pub async fn execute_scoped(
+    engine: &HttpEngine,
+    spec: &RequestSpec,
+    vars: EngineVars<'_>,
+    cookie_scope: Option<i64>,
+) -> Result<ExecuteOutcome, String> {
+    Ok(execute_impl(engine, spec, vars, None, cookie_scope).await?.0)
 }
 
 /// 执行请求并把响应体按原始字节流写入 `dir` 下的文件（不截断、不做文本解码）。
 /// 与「发送」共用预脚本、变量替换、认证、Body 构造与 HTTP 版本选择，不执行后脚本与断言。
-pub async fn download(engine: &HttpEngine, spec: &RequestSpec, vars: EngineVars<'_>, dir: &Path) -> Result<DownloadSaved, String> {
-    let (outcome, saved) = execute_impl(engine, spec, vars, Some(dir)).await?;
+pub async fn download(
+    engine: &HttpEngine,
+    spec: &RequestSpec,
+    vars: EngineVars<'_>,
+    dir: &Path,
+    cookie_scope: Option<i64>,
+) -> Result<DownloadSaved, String> {
+    let (outcome, saved) = execute_impl(engine, spec, vars, Some(dir), cookie_scope).await?;
     let path = saved.ok_or_else(|| "下载未生成文件".to_string())?;
     let file_name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     Ok(DownloadSaved {
@@ -167,6 +193,7 @@ async fn execute_impl(
     spec: &RequestSpec,
     vars: EngineVars<'_>,
     download_dir: Option<&Path>,
+    cookie_scope: Option<i64>,
 ) -> Result<(ExecuteOutcome, Option<PathBuf>), String> {
     let merged = variables::merge_vars(vars.global_vars, vars.env_vars, vars.runtime_vars);
     let mut vars_map: BTreeMap<String, String> = merged.iter().map(|kv| (kv.key.clone(), kv.value.clone())).collect();
@@ -186,7 +213,7 @@ async fn execute_impl(
     // 1. 预执行脚本
     if !spec.pre_script.trim().is_empty() {
         let current_vars = map_to_vars(&vars_map);
-        let out = script::run_script(&spec.pre_script, &current_vars, &method, &url_template, &effective_headers, &spec.body, None);
+        let out = script::run_script_isolated(&spec.pre_script, &current_vars, &method, &url_template, &effective_headers, &spec.body, None);
         if out.error.is_none() {
             if !out.headers.is_empty() {
                 effective_headers = out.headers.clone();
@@ -317,6 +344,13 @@ async fn execute_impl(
     if !cookie_pairs.is_empty() {
         remove_header(&mut final_headers, "cookie");
         final_headers.push(("Cookie".into(), cookie_pairs.join("; ")));
+    } else if !has_header(&final_headers, "cookie") {
+        // 未显式指定 Cookie 时，自动回传该作用域下保存的 Cookie（同域、同路径、未过期）
+        if let Some(scope) = cookie_scope {
+            if let Some(jar_cookie) = engine.cookies.header_for(scope, &url) {
+                final_headers.push(("Cookie".into(), jar_cookie));
+            }
+        }
     }
 
     let method_parsed = Method::from_bytes(method.as_bytes()).map_err(|e| format!("非法的请求方法 {method}: {e}"))?;
@@ -465,6 +499,18 @@ async fn execute_impl(
         .iter()
         .map(|(k, v)| KeyValue::new(k.as_str(), v.to_str().unwrap_or("<binary>")))
         .collect();
+    if let Some(scope) = cookie_scope {
+        let set_cookies: Vec<String> = resp
+            .headers()
+            .get_all(reqwest::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .map(str::to_string)
+            .collect();
+        if !set_cookies.is_empty() {
+            engine.cookies.store_response(scope, &url, &set_cookies);
+        }
+    }
 
     // 下载模式：按响应头 / URL 推断文件名并流式写入磁盘，保留原始字节（不截断）
     let mut saved_path: Option<PathBuf> = None;
@@ -518,7 +564,7 @@ async fn execute_impl(
     // 9. 后执行脚本（下载模式只落盘响应体，不执行后脚本与断言）
     if download_dir.is_none() && !spec.post_script.trim().is_empty() {
         let current_vars = map_to_vars(&vars_map);
-        let out = script::run_script(
+        let out = script::run_script_isolated(
             &spec.post_script,
             &current_vars,
             &executed.method,
@@ -761,6 +807,77 @@ mod tests {
         (addr, handle)
     }
 
+    /// 应答一次并带 Set-Cookie 的生产式服务器
+    fn set_cookie_server() -> (std::net::SocketAddr, thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..n]);
+                if String::from_utf8_lossy(&raw).contains("\r\n\r\n") {
+                    break;
+                }
+            }
+            let body = "ok";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSet-Cookie: sid=abc123; Path=/; HttpOnly\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+            stream.flush().unwrap();
+            String::from_utf8_lossy(&raw).to_string()
+        });
+        (addr, handle)
+    }
+
+    #[tokio::test]
+    async fn cookie_jar_roundtrips_set_cookie_and_respects_scope_and_explicit_cookie() {
+        let engine = test_engine();
+        // 第一次请求拿到 Set-Cookie，写入 scope=7 的罐子
+        let (addr, server) = set_cookie_server();
+        let spec = RequestSpec { url: format!("http://{addr}/login"), method: "GET".into(), ..Default::default() };
+        let vars = || EngineVars { global_vars: &[], env_vars: &[], runtime_vars: &[] };
+        let out = execute_scoped(&engine, &spec, vars(), Some(7)).await.unwrap();
+        assert_eq!(out.response.status, 200);
+        let _ = server.join().unwrap();
+        assert_eq!(engine.cookies.list(7).len(), 1);
+
+        // 同 scope 第二次请求自动带上 Cookie
+        let (addr, server) = set_cookie_server();
+        let spec = RequestSpec { url: format!("http://{addr}/me"), method: "GET".into(), ..Default::default() };
+        execute_scoped(&engine, &spec, vars(), Some(7)).await.unwrap();
+        let raw = server.join().unwrap();
+        assert!(raw.to_ascii_lowercase().contains("cookie: sid=abc123"), "自动回传 Cookie 失败: {raw}");
+
+        // 其它 scope 不带 Cookie（项目隔离）
+        let (addr, server) = set_cookie_server();
+        let spec = RequestSpec { url: format!("http://{addr}/me"), method: "GET".into(), ..Default::default() };
+        execute_scoped(&engine, &spec, vars(), Some(8)).await.unwrap();
+        let raw = server.join().unwrap();
+        assert!(!raw.to_ascii_lowercase().contains("cookie:"), "不同 scope 不应共享 Cookie: {raw}");
+
+        // 显式 Cookie 优先，不被罐子覆盖
+        let (addr, server) = set_cookie_server();
+        let spec = RequestSpec {
+            url: format!("http://{addr}/me"),
+            method: "GET".into(),
+            headers: vec![KeyValue::new("Cookie", "manual=1")],
+            ..Default::default()
+        };
+        execute_scoped(&engine, &spec, vars(), Some(7)).await.unwrap();
+        let raw = server.join().unwrap();
+        let lower = raw.to_ascii_lowercase();
+        assert!(lower.contains("cookie: manual=1"), "显式 Cookie 应保留: {raw}");
+        assert!(!lower.contains("sid=abc123"), "显式 Cookie 存在时不应再注入罐子 Cookie: {raw}");
+    }
+
     #[tokio::test]
     async fn applies_vars_auth_cookie_query_and_reports_assertions() {
         let (addr, server) = one_shot_server(r#"{"code":0,"data":{"token":"tk-1"}}"#, "application/json");
@@ -932,13 +1049,13 @@ mod tests {
         let engine = test_engine();
         let spec = RequestSpec { method: "GET".into(), url: format!("http://{addr}/files/raw"), ..Default::default() };
         let vars = || EngineVars { global_vars: &[], env_vars: &[], runtime_vars: &[] };
-        let saved = download(&engine, &spec, vars(), dir.path()).await.unwrap();
+        let saved = download(&engine, &spec, vars(), dir.path(), None).await.unwrap();
         assert_eq!(saved.file_name, "report data.bin");
         assert_eq!(saved.status, 200);
         assert_eq!(saved.size_bytes, total as u64);
         assert_eq!(saved.http_version, "HTTP/1.1");
         assert_eq!(std::fs::read(&saved.path).unwrap(), expected, "下载文件应保留完整原始字节");
-        let saved2 = download(&engine, &spec, vars(), dir.path()).await.unwrap();
+        let saved2 = download(&engine, &spec, vars(), dir.path(), None).await.unwrap();
         assert_eq!(saved2.file_name, "report data (1).bin", "同名下载应自动编号而不覆盖");
         assert!(std::path::Path::new(&saved.path).exists());
         handle.join().unwrap();

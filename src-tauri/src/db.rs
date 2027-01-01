@@ -47,7 +47,7 @@ fn from_json<T: DeserializeOwned + Default>(s: &str) -> T {
 
 /// 把文件侧的字符串错误转成 rusqlite 错误（命令层统一 to_string 后仍是原消息）。
 fn plain_err(e: String) -> rusqlite::Error {
-    rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(std::io::ErrorKind::Other, e)))
+    rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(e)))
 }
 
 fn wrap_store<T>(r: Result<T, String>) -> Result<T> {
@@ -136,11 +136,11 @@ fn normalize_sibling_order(conn: &Connection, table: &str, kind: &str, project_i
             conn.execute(&format!("UPDATE {table} SET sort_order = ?1 WHERE id = ?2"), params![idx as i64, id])?;
             if kind == "folder" {
                 if let Some(f) = get_folder(conn, id)? {
-                    let _ = crate::store::sync_folder(conn, &f);
+                    crate::store::sync_folder(conn, &f);
                 }
             } else if kind == "api" {
                 if let Some(a) = get_api(conn, id)? {
-                    let _ = crate::store::sync_api(conn, &a);
+                    crate::store::sync_api(conn, &a);
                 }
             }
         }
@@ -604,7 +604,7 @@ pub fn examples_folder_info(conn: &Connection) -> Result<Option<(i64, i64)>> {
 /// 内存数据库（测试用）：schema 与默认数据与磁盘库一致（无工作区）。
 pub fn init_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
-    write_tx(&conn, |tx| create_schema(tx))?;
+    write_tx(&conn, create_schema)?;
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     write_tx(&conn, |tx| seed_defaults(tx, false))?;
     Ok(conn)
@@ -646,7 +646,7 @@ pub fn init(path: &Path) -> Result<Connection> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 15000; PRAGMA secure_delete = ON;",
     )?;
-    write_tx(&conn, |tx| create_schema(tx))?;
+    write_tx(&conn, create_schema)?;
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     let project_count: i64 = conn.query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))?;
     if project_count == 0 {
@@ -862,11 +862,11 @@ pub fn save_project(conn: &Connection, p: &Project) -> Result<Project> {
         crate::vault::write_items(conn, ws_id, &uid, &merged).map_err(plain_err)?;
         let mut stored = saved.clone();
         stored.shared = stored_shared;
-        let _ = crate::store::sync_project(conn, &stored);
+        crate::store::sync_project(conn, &stored);
         saved.shared = p.shared.clone();
         return Ok(saved);
     }
-    let _ = crate::store::sync_project(conn, &saved);
+    crate::store::sync_project(conn, &saved);
     Ok(saved)
 }
 
@@ -896,7 +896,7 @@ pub fn set_project_shared(conn: &Connection, id: i64, shared: &SharedParams) -> 
     if let Some(p) = updated.as_ref() {
         let mut stored = p.clone();
         stored.shared = stored_shared;
-        let _ = crate::store::sync_project(conn, &stored);
+        crate::store::sync_project(conn, &stored);
     }
     Ok(updated)
 }
@@ -996,13 +996,13 @@ pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
         crate::vault::write_items(conn, ws_id, &uid, &merged).map_err(plain_err)?;
         let mut stored = saved.clone();
         stored.shared = stored_shared;
-        let _ = normalize_sibling_order(conn, "folders", "folder", stored.project_id, "parent_id", stored.parent_id);
-        let _ = crate::store::sync_folder(conn, &stored);
+        normalize_sibling_order(conn, "folders", "folder", stored.project_id, "parent_id", stored.parent_id)?;
+        crate::store::sync_folder(conn, &stored);
         saved.shared = f.shared.clone();
         return Ok(saved);
     }
-    let _ = normalize_sibling_order(conn, "folders", "folder", saved.project_id, "parent_id", saved.parent_id);
-    let _ = crate::store::sync_folder(conn, &saved);
+    normalize_sibling_order(conn, "folders", "folder", saved.project_id, "parent_id", saved.parent_id)?;
+    crate::store::sync_folder(conn, &saved);
     Ok(saved)
 }
 
@@ -1039,7 +1039,7 @@ pub fn set_folder_shared(conn: &Connection, id: i64, shared: &SharedParams) -> R
     if let Some(f) = updated.as_ref() {
         let mut stored = f.clone();
         stored.shared = stored_shared;
-        let _ = crate::store::sync_folder(conn, &stored);
+        crate::store::sync_folder(conn, &stored);
     }
     Ok(updated)
 }
@@ -1096,8 +1096,8 @@ pub fn move_folder(conn: &Connection, id: i64, target_project_id: i64, target_pa
         }
         Ok(())
     })?;
-    let _ = normalize_sibling_order(conn, "folders", "folder", old_project_id, "parent_id", old_parent_id);
-    let _ = normalize_sibling_order(conn, "folders", "folder", target_project_id, "parent_id", target_parent_id);
+    normalize_sibling_order(conn, "folders", "folder", old_project_id, "parent_id", old_parent_id)?;
+    normalize_sibling_order(conn, "folders", "folder", target_project_id, "parent_id", target_parent_id)?;
     let _ = crate::store::flush_project(conn, old_project_id);
     if old_project_id != target_project_id {
         let _ = crate::store::flush_project(conn, target_project_id);
@@ -1250,8 +1250,8 @@ pub fn save_api(conn: &Connection, a: &ApiDoc) -> Result<ApiDoc> {
         crate::vault::write_items(conn, ws_id, &uid, &merged).map_err(plain_err)?;
         crate::vault::apply_auth(&mut saved.spec.auth, &merged);
     }
-    let _ = normalize_sibling_order(conn, "apis", "api", saved.project_id, "folder_id", saved.folder_id);
-    let _ = crate::store::sync_api(conn, &stored);
+    normalize_sibling_order(conn, "apis", "api", saved.project_id, "folder_id", saved.folder_id)?;
+    crate::store::sync_api(conn, &stored);
     Ok(saved)
 }
 
@@ -1321,8 +1321,7 @@ pub fn retarget_mock_port(conn: &Connection, old_port: u16, new_port: u16) -> Re
     write_tx(conn, |tx| {
         let rows: Vec<(i64, String)> = {
             let mut stmt = tx.prepare("SELECT id, vars FROM environments")?;
-            let list = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?;
-            list
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?
         };
         let mut changed = 0usize;
         for (id, raw) in rows {
@@ -1468,7 +1467,7 @@ pub fn save_environment(conn: &Connection, e: &Environment) -> Result<Environmen
     }
     let mut stored = saved.clone();
     stored.vars = stored_vars;
-    let _ = crate::store::sync_environment(conn, &stored);
+    crate::store::sync_environment(conn, &stored);
     Ok(saved)
 }
 
@@ -1600,7 +1599,7 @@ pub fn save_test_case(conn: &Connection, c: &TestCase) -> Result<TestCase> {
             params![saved.name, saved.api_id, saved.env_id, to_json(&saved.assertions), saved.enabled as i64, saved.updated_at, c.id],
         )?;
     }
-    let _ = crate::store::sync_test_case(conn, &saved);
+    crate::store::sync_test_case(conn, &saved);
     Ok(saved)
 }
 
@@ -1687,7 +1686,7 @@ pub fn save_test_suite(conn: &Connection, s: &TestSuite) -> Result<TestSuite> {
             params![saved.name, to_json(&saved.case_ids), saved.updated_at, s.id],
         )?;
     }
-    let _ = crate::store::sync_test_suite(conn, &saved);
+    crate::store::sync_test_suite(conn, &saved);
     Ok(saved)
 }
 
@@ -1787,7 +1786,7 @@ pub fn save_flow(conn: &Connection, f: &Flow) -> Result<Flow> {
             params![saved.name, saved.description, to_json(&saved.steps), saved.updated_at, f.id],
         )?;
     }
-    let _ = crate::store::sync_flow(conn, &saved);
+    crate::store::sync_flow(conn, &saved);
     Ok(saved)
 }
 
@@ -1891,7 +1890,7 @@ pub fn save_mock_rule(conn: &Connection, r: &MockRule) -> Result<MockRule> {
             ],
         )?;
     }
-    let _ = crate::store::sync_mock_rule(conn, &saved);
+    crate::store::sync_mock_rule(conn, &saved);
     Ok(saved)
 }
 

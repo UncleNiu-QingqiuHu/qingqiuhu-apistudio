@@ -1,9 +1,11 @@
 //! 内置 API Agent：基于 OpenAI 兼容的 /chat/completions 接口，通过工具调用操作接口、发请求、跑测试。
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 
 use crate::db;
 use crate::http::truncate_chars;
@@ -55,6 +57,48 @@ fn emit(emit: Option<&(dyn Fn(Value) + Send + Sync)>, event: Value) {
         f(event);
     }
 }
+
+/// 写类工具集合：会新增、修改或删除项目 / 接口 / 环境 / Mock 服务，执行前需用户确认。
+const WRITE_TOOLS: &[&str] = &[
+    "create_project",
+    "create_api",
+    "update_api",
+    "delete_api",
+    "upsert_environment",
+    "import_openapi",
+    "mock_start",
+    "mock_stop",
+];
+
+/// 判断工具是否属于写类工具（需要用户确认）。
+fn is_write_tool(name: &str) -> bool {
+    WRITE_TOOLS.contains(&name)
+}
+
+/// 等待审批的挂起表：key 是 tool_call id。
+static PENDING_APPROVALS: OnceLock<Mutex<HashMap<String, oneshot::Sender<bool>>>> = OnceLock::new();
+
+fn pending_approvals() -> &'static Mutex<HashMap<String, oneshot::Sender<bool>>> {
+    PENDING_APPROVALS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 前端命令调用：对指定的待审批工具调用给出允许/拒绝；返回是否找到该挂起项。
+pub fn resolve_tool_approval(id: &str, approved: bool) -> bool {
+    let removed = {
+        let mut map = pending_approvals().lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(id)
+    };
+    match removed {
+        Some(tx) => {
+            let _ = tx.send(approved);
+            true
+        }
+        None => false,
+    }
+}
+
+/// 审批等待时长上限：超过该时长未收到前端决定则视为拒绝。
+const APPROVAL_TIMEOUT_SECS: u64 = 300;
 
 /// 归一化思考强度取值：非法或缺失一律回落为 medium。
 fn normalize_effort(value: &str) -> &'static str {
@@ -291,9 +335,43 @@ pub async fn chat(
             let args: Value = serde_json::from_str(raw_args).unwrap_or_else(|_| json!({}));
             emit(emit_fn, json!({ "type": "tool_call", "id": id, "name": name, "arguments": args }));
 
-            let (ok, result_value) = match tools::dispatch(core, &name, &args).await {
-                Ok(v) => (true, v),
-                Err(e) => (false, json!({ "error": e })),
+            let mut approved = true;
+            if cfg.confirm_writes && is_write_tool(&name) {
+                // 优先复用模型给出的 tool_call id，缺失时生成唯一审批 key
+                let key = if id.trim().is_empty() {
+                    format!("approval-{}", uuid::Uuid::new_v4())
+                } else {
+                    id.clone()
+                };
+                emit(
+                    emit_fn,
+                    json!({ "type": "tool_approval", "id": key, "name": name, "arguments": args }),
+                );
+                let (tx, rx) = oneshot::channel::<bool>();
+                {
+                    let mut map = pending_approvals().lock().unwrap_or_else(|e| e.into_inner());
+                    map.insert(key.clone(), tx);
+                }
+                let decision = tokio::time::timeout(Duration::from_secs(APPROVAL_TIMEOUT_SECS), rx).await;
+                // 无论允许、拒绝、超时还是通道关闭，都清理挂起项防止泄漏
+                {
+                    let mut map = pending_approvals().lock().unwrap_or_else(|e| e.into_inner());
+                    map.remove(&key);
+                }
+                approved = matches!(decision, Ok(Ok(true)));
+                emit(
+                    emit_fn,
+                    json!({ "type": "tool_approval_result", "id": key, "approved": approved }),
+                );
+            }
+
+            let (ok, result_value) = if approved {
+                match tools::dispatch(core, &name, &args).await {
+                    Ok(v) => (true, v),
+                    Err(e) => (false, json!({ "error": e })),
+                }
+            } else {
+                (false, json!({ "error": "用户拒绝了该写操作（写操作需确认）" }))
             };
             let result_text = serde_json::to_string(&result_value).unwrap_or_else(|_| "{}".into());
             let preview = truncate_chars(&result_text, 6000);
@@ -501,6 +579,84 @@ mod tests {
             "https://api.example.com/v1/models"
         );
         assert_eq!(models_endpoint("https://api.example.com/v1/models/"), "https://api.example.com/v1/models");
+    }
+
+    #[test]
+    fn confirm_writes_defaults_to_true() {
+        assert!(AgentConfig::default().confirm_writes);
+        // 旧版本保存的设置缺少该字段时应回落为 true
+        let parsed: AgentConfig = serde_json::from_str(r#"{"base_url":"http://127.0.0.1:11434/v1","model":"qwen"}"#).unwrap();
+        assert!(parsed.confirm_writes);
+        let off: AgentConfig = serde_json::from_str(r#"{"confirm_writes":false}"#).unwrap();
+        assert!(!off.confirm_writes);
+    }
+
+    #[test]
+    fn write_tool_classification() {
+        for name in [
+            "create_project",
+            "create_api",
+            "update_api",
+            "delete_api",
+            "upsert_environment",
+            "import_openapi",
+            "mock_start",
+            "mock_stop",
+        ] {
+            assert!(is_write_tool(name), "{name} 应判定为写类工具");
+        }
+        for name in [
+            "list_projects",
+            "list_tree",
+            "list_environments",
+            "list_history",
+            "get_api",
+            "search_apis",
+            "send_request",
+            "run_test_suite",
+            "run_flow",
+            "generate_code",
+            "parse_curl",
+            "mock_status",
+            "unknown_tool",
+        ] {
+            assert!(!is_write_tool(name), "{name} 不应判定为写类工具");
+        }
+    }
+
+    #[test]
+    fn resolve_unknown_approval_returns_false() {
+        assert!(!resolve_tool_approval("no-such-approval-id", true));
+        assert!(!resolve_tool_approval("", false));
+    }
+
+    #[test]
+    fn approval_channel_delivers_decision_once() {
+        let key = format!("test-approval-{}", uuid::Uuid::new_v4());
+        let (tx, mut rx) = oneshot::channel::<bool>();
+        pending_approvals()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.clone(), tx);
+
+        assert!(resolve_tool_approval(&key, true));
+        assert_eq!(rx.try_recv(), Ok(true));
+        // 已消费的挂起项再次审批应返回 false
+        assert!(!resolve_tool_approval(&key, true));
+    }
+
+    #[test]
+    fn approval_channel_supports_reject() {
+        let key = format!("test-approval-{}", uuid::Uuid::new_v4());
+        let (tx, mut rx) = oneshot::channel::<bool>();
+        pending_approvals()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.clone(), tx);
+
+        assert!(resolve_tool_approval(&key, false));
+        assert_eq!(rx.try_recv(), Ok(false));
+        assert!(!resolve_tool_approval(&key, false));
     }
 
     #[test]

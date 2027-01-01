@@ -58,9 +58,43 @@ fn default_content_type(body: &str) -> &'static str {
     }
 }
 
+/// 统一写入 CORS 头：带 Origin 时回显来源并允许携带凭据（便于前端带 Cookie 调 Mock），否则给 `*`。
+fn apply_cors(hm: &mut HeaderMap, origin: Option<&str>) {
+    if let Some(o) = origin {
+        if let Ok(v) = HeaderValue::from_str(o) {
+            hm.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, v);
+        }
+        hm.insert(header::ACCESS_CONTROL_ALLOW_CREDENTIALS, HeaderValue::from_static("true"));
+        hm.insert(header::VARY, HeaderValue::from_static("Origin"));
+    } else {
+        hm.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    }
+}
+
 async fn handle_mock(State(ctx): State<MockCtx>, req: Request) -> Response {
     let method = req.method().as_str().to_string();
     let path = req.uri().path().to_string();
+    let origin = req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()).map(str::to_string);
+    // 浏览器跨源预检：在规则匹配前短路返回 204，避免把 OPTIONS 当普通请求去匹配规则
+    if method == "OPTIONS" && req.headers().contains_key("access-control-request-method") {
+        let mut hm = HeaderMap::new();
+        apply_cors(&mut hm, origin.as_deref());
+        hm.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS"),
+        );
+        let allow_headers = req
+            .headers()
+            .get("access-control-request-headers")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+            .unwrap_or_else(|| "*".to_string());
+        if let Ok(v) = HeaderValue::from_str(&allow_headers) {
+            hm.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, v);
+        }
+        hm.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("600"));
+        return (StatusCode::NO_CONTENT, hm).into_response();
+    }
     let logged_path = match req.uri().query() {
         Some(q) => format!("{path}?{q}"),
         None => path.clone(),
@@ -73,7 +107,7 @@ async fn handle_mock(State(ctx): State<MockCtx>, req: Request) -> Response {
         .unwrap_or_default();
     let matched = rules.into_iter().filter(|r| r.enabled).find(|r| rule_matches(r, &method, &path));
 
-    let (status, headers, body, rule_name) = match matched {
+    let (status, mut headers, body, rule_name) = match matched {
         Some(rule) => {
             if rule.delay_ms > 0 {
                 tokio::time::sleep(std::time::Duration::from_millis(rule.delay_ms.min(60_000))).await;
@@ -114,6 +148,8 @@ async fn handle_mock(State(ctx): State<MockCtx>, req: Request) -> Response {
             (StatusCode::NOT_FOUND, hm, body, String::new())
         }
     };
+
+    apply_cors(&mut headers, origin.as_deref());
 
     if let Ok(mut logs) = ctx.logs.lock() {
         logs.push_front(MockHit {
@@ -213,6 +249,82 @@ impl MockManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 取一个本机空闲端口（绑定 0 后释放，紧接着交给 Mock 服务使用）
+    fn free_port() -> u16 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        drop(l);
+        port
+    }
+
+    #[tokio::test]
+    #[allow(deprecated)] // 与 http.rs 一致：工具链下仅 ring 提供者可用
+    async fn mock_responses_carry_cors_headers_and_answer_preflight() {
+        // reqwest 使用 rustls-no-provider，测试里直接构造客户端前先装一次加密提供者
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let conn = db::init_memory().unwrap();
+        let rule = MockRule {
+            name: "users".into(),
+            method: "GET".into(),
+            path: "/api/users".into(),
+            status_code: 200,
+            body: r#"{"ok":true}"#.into(),
+            enabled: true,
+            ..Default::default()
+        };
+        db::save_mock_rule(&conn, &rule).unwrap();
+        let manager = MockManager::new(Arc::new(Mutex::new(conn)));
+        let port = free_port();
+        manager.start(port).unwrap();
+        let base = format!("http://127.0.0.1:{port}");
+        let client = reqwest::Client::new();
+
+        // 普通请求（无 Origin）：给出通配 ACAO
+        let resp = client.get(format!("{base}/api/users")).send().await.unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(resp.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()), Some("*"));
+
+        // 带 Origin 的普通请求：回显来源并允许凭据
+        let resp = client
+            .get(format!("{base}/api/users"))
+            .header("Origin", "http://localhost:5173")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()),
+            Some("http://localhost:5173")
+        );
+        assert_eq!(resp.headers().get("access-control-allow-credentials").and_then(|v| v.to_str().ok()), Some("true"));
+
+        // 404 未命中响应同样带 CORS 头，避免浏览器把 404 变成不可读的跨源错误
+        let resp = client.get(format!("{base}/api/missing")).header("Origin", "http://localhost:5173").send().await.unwrap();
+        assert_eq!(resp.status().as_u16(), 404);
+        assert_eq!(
+            resp.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()),
+            Some("http://localhost:5173")
+        );
+
+        // 预检请求：短路返回 204，回显允许方法与请求头，且不计入命中日志
+        let resp = client
+            .request(reqwest::Method::OPTIONS, format!("{base}/api/users"))
+            .header("Origin", "http://localhost:5173")
+            .header("Access-Control-Request-Method", "POST")
+            .header("Access-Control-Request-Headers", "content-type, authorization")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 204);
+        assert!(resp.headers().get("access-control-allow-methods").and_then(|v| v.to_str().ok()).unwrap_or("").contains("POST"));
+        assert_eq!(
+            resp.headers().get("access-control-allow-headers").and_then(|v| v.to_str().ok()),
+            Some("content-type, authorization")
+        );
+        assert_eq!(manager.status().logs.len(), 3, "OPTIONS 预检不应写入命中日志");
+
+        manager.stop().unwrap();
+    }
 
     #[test]
     fn rule_path_matching_supports_prefix_wildcard() {

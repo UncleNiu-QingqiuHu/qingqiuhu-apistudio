@@ -97,6 +97,16 @@ jobs:
           workspaces: "src-tauri -> target"
           shared-key: ci-${{ matrix.os }}
 
+      - name: 安装 clippy 组件
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: rustup component add clippy
+
+      - name: clippy 静态检查（-D warnings）
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: cargo clippy --workspace --all-targets --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
+
       - name: 运行工作区测试
         shell: bash
         run: cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml

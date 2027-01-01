@@ -740,6 +740,15 @@ onUnmounted(() => {
                 {{ collabOn ? t("workspace.collabOn") : t("workspace.collabOff") }}
               </span>
               <span class="spacer"></span>
+              <button
+                v-if="!collabOn"
+                class="btn xs primary"
+                :title="t('workspace.enableDesc')"
+                :disabled="busy === 'enable'"
+                @click="doEnableCollab"
+              >
+                {{ busy === "enable" ? t("workspace.working") : t("workspace.enableCollab") }}
+              </button>
               <button class="btn xs" :disabled="listBusy || !!busy" @click="doRefresh">
                 {{ t("workspace.refreshStatus") }}
               </button>
@@ -829,14 +838,9 @@ onUnmounted(() => {
                 </template>
               </div>
 
-              <!-- 未启用协作 -->
+              <!-- 未启用协作：启用按钮已移至卡片标题栏，这里保留说明文字 -->
               <div v-if="!collabOn" class="ws-enable">
                 <p class="hint">{{ t("workspace.enableDesc") }}</p>
-                <div class="row">
-                  <button class="btn sm primary" :disabled="busy === 'enable'" @click="doEnableCollab">
-                    {{ busy === "enable" ? t("workspace.working") : t("workspace.enableCollab") }}
-                  </button>
-                </div>
               </div>
 
               <!-- 已启用协作 -->
@@ -1013,15 +1017,11 @@ onUnmounted(() => {
   min-width: 0;
 }
 .ws-layout {
+  /* 单列布局：工作区列表与详情纵向堆叠，宽度随内容区伸缩 */
   display: grid;
-  grid-template-columns: minmax(250px, 320px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-items: start;
-}
-@media (max-width: 980px) {
-  .ws-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 .ws-side,
 .ws-main {

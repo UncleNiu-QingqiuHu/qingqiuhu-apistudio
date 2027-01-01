@@ -197,9 +197,8 @@ pub fn close_decision(
     action: CloseAction,
     remember: bool,
 ) -> Result<(), String> {
-    match action {
-        CloseAction::Ask => return Err("无效的关闭方式".into()),
-        _ => {}
+    if action == CloseAction::Ask {
+        return Err("无效的关闭方式".into());
     }
     if remember {
         save_action(action)?;

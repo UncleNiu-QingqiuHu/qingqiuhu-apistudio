@@ -10,6 +10,10 @@
 //! - `console.log/info/warn/error`
 
 use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use boa_engine::{Context, Source};
 use serde::{Deserialize, Serialize};
@@ -325,10 +329,28 @@ fn build_program(script: &str, input_json: &str) -> String {
     code
 }
 
+/// 单帧循环迭代上限，用于阻断 `while(true){}` 一类死循环把调用线程永久卡死。
+/// Boa 0.22 没有中断/超时钩子（整个 crate 不存在 interrupt handler），只能用引擎自带的运行时限额；
+/// 该限额按调用帧计数，递归由默认的 recursion_limit(512) 与栈上限兜底。
+const SCRIPT_LOOP_ITERATION_LIMIT: u64 = 5_000_000;
+
+/// 把 Boa 的限额错误翻译成用户可读的中文，其余错误保留原文。
+fn describe_js_error(e: boa_engine::JsError) -> String {
+    let raw = e.to_string();
+    if raw.contains("maximum number of iteration loops") {
+        format!("脚本执行超出循环上限（单次最多 {SCRIPT_LOOP_ITERATION_LIMIT} 次迭代）")
+    } else if raw.contains("maximum number of recursive calls") || raw.contains("maximum stack size") {
+        format!("脚本执行超出递归/调用栈上限：{raw}")
+    } else {
+        raw
+    }
+}
+
 fn eval_js(code: &str) -> Result<String, String> {
     let mut context = Context::default();
-    let value = context.eval(Source::from_bytes(code.as_bytes())).map_err(|e| format!("{e}"))?;
-    let text = value.to_string(&mut context).map_err(|e| format!("{e}"))?;
+    context.runtime_limits_mut().set_loop_iteration_limit(SCRIPT_LOOP_ITERATION_LIMIT);
+    let value = context.eval(Source::from_bytes(code.as_bytes())).map_err(describe_js_error)?;
+    let text = value.to_string(&mut context).map_err(describe_js_error)?;
     Ok(text.to_std_string_escaped())
 }
 
@@ -382,6 +404,164 @@ pub fn run_script(
             Err(e) => ScriptOutcome { error: Some(format!("脚本返回结果解析失败: {e}")), ..Default::default() },
         },
         Err(e) => ScriptOutcome { error: Some(format!("脚本执行失败: {e}")), ..Default::default() },
+    }
+}
+
+/// 脚本子进程入口参数：父进程通过 stdin 传入一份 JSON。
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ScriptJob {
+    pub script: String,
+    pub vars: Vec<KeyValue>,
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<KeyValue>,
+    pub body: String,
+    pub response: Option<HttpResponsePayload>,
+}
+
+/// 子进程超时上限：超过后由父进程 kill 并回收，内存与 CPU 随进程一起释放。
+const SCRIPT_EXEC_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 子进程入口标记参数，由 `main.rs` 在进入 Tauri 之前分流。
+pub const SCRIPT_WORKER_ARG: &str = "--eval-script";
+
+/// 子进程入口：从 stdin 读入 [`ScriptJob`]，在独立进程内执行脚本，把 [`ScriptOutcome`] 以 JSON 写到 stdout。
+/// 不初始化 Tauri、不接触数据库与网络；脚本只能经管道回传结果，内存与死循环都被限制在该进程内。
+pub fn run_script_worker() {
+    let mut raw = String::new();
+    let outcome = match std::io::stdin().read_to_string(&mut raw) {
+        Ok(_) => match serde_json::from_str::<ScriptJob>(&raw) {
+            Ok(job) => run_script(
+                &job.script,
+                &job.vars,
+                &job.method,
+                &job.url,
+                &job.headers,
+                &job.body,
+                job.response.as_ref(),
+            ),
+            Err(e) => ScriptOutcome { error: Some(format!("脚本子进程参数解析失败: {e}")), ..Default::default() },
+        },
+        Err(e) => ScriptOutcome { error: Some(format!("脚本子进程读取参数失败: {e}")), ..Default::default() },
+    };
+    let text = serde_json::to_string(&outcome)
+        .unwrap_or_else(|e| format!("{{\"error\":\"脚本结果序列化失败: {e}\"}}"));
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout.write_all(text.as_bytes());
+    let _ = stdout.flush();
+}
+
+/// 在独立子进程中执行脚本：父进程以 `current_exe --eval-script` 拉起子进程，经 stdin/stdout 管道传参取结果，
+/// 超过 [`SCRIPT_EXEC_TIMEOUT`] 直接 kill 子进程并回收，循环死循环与内存炸弹都不会波及主进程。
+/// lib 单测下 `current_exe` 是测试 harness，自有入口不可用，此时退回进程内执行（隔离行为由集成测试覆盖）。
+pub fn run_script_isolated(
+    script: &str,
+    vars: &[KeyValue],
+    method: &str,
+    url: &str,
+    headers: &[KeyValue],
+    body: &str,
+    response: Option<&HttpResponsePayload>,
+) -> ScriptOutcome {
+    if cfg!(test) {
+        return run_script(script, vars, method, url, headers, body, response);
+    }
+    match std::env::current_exe() {
+        Ok(exe) => run_script_with_worker(&exe, script, vars, method, url, headers, body, response),
+        Err(e) => ScriptOutcome { error: Some(format!("定位脚本子进程失败: {e}")), ..Default::default() },
+    }
+}
+
+/// 指定子进程可执行文件的隔离执行实现（`run_script_isolated` 传主程序自身，集成测试传主程序二进制路径）。
+#[allow(clippy::too_many_arguments)]
+pub fn run_script_with_worker(
+    exe: &std::path::Path,
+    script: &str,
+    vars: &[KeyValue],
+    method: &str,
+    url: &str,
+    headers: &[KeyValue],
+    body: &str,
+    response: Option<&HttpResponsePayload>,
+) -> ScriptOutcome {
+    let payload = match serde_json::to_vec(&ScriptJob {
+        script: script.to_string(),
+        vars: vars.to_vec(),
+        method: method.to_string(),
+        url: url.to_string(),
+        headers: headers.to_vec(),
+        body: body.to_string(),
+        response: response.cloned(),
+    }) {
+        Ok(p) => p,
+        Err(e) => return ScriptOutcome { error: Some(format!("构造脚本参数失败: {e}")), ..Default::default() },
+    };
+    let spawned = Command::new(exe)
+        .arg(SCRIPT_WORKER_ARG)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) => return ScriptOutcome { error: Some(format!("启动脚本子进程失败: {e}")), ..Default::default() },
+    };
+    let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return ScriptOutcome { error: Some("脚本子进程管道创建失败".into()), ..Default::default() };
+    };
+    let child = Arc::new(Mutex::new(child));
+
+    // 读写分两条线程，避免大输入写满管道时与子进程输出互相阻塞
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&payload);
+        let _ = stdin.flush();
+    });
+    let (tx, rx) = mpsc::channel();
+    let child_reader = Arc::clone(&child);
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let _ = stdout.read_to_end(&mut out);
+        let _ = stderr.read_to_end(&mut err);
+        let _ = child_reader.lock().map(|mut c| c.wait());
+        let _ = tx.send((out, err));
+    });
+
+    let result = rx.recv_timeout(SCRIPT_EXEC_TIMEOUT);
+    match result {
+        Ok((out, err)) => {
+            let _ = writer.join();
+            let _ = reader.join();
+            let stderr_text = String::from_utf8_lossy(&err).trim().to_string();
+            match serde_json::from_slice::<ScriptOutcome>(&out) {
+                Ok(outcome) => outcome,
+                Err(e) if out.is_empty() => ScriptOutcome {
+                    error: Some(if stderr_text.is_empty() {
+                        format!("脚本子进程异常退出: {e}")
+                    } else {
+                        format!("脚本子进程异常退出: {e}（{stderr_text}）")
+                    }),
+                    ..Default::default()
+                },
+                Err(e) => ScriptOutcome { error: Some(format!("脚本子进程返回结果解析失败: {e}")), ..Default::default() },
+            }
+        }
+        Err(_) => {
+            if let Ok(mut c) = child.lock() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            let _ = writer.join();
+            let _ = reader.join();
+            ScriptOutcome {
+                error: Some(format!("脚本执行超时（{} 秒），已终止脚本子进程", SCRIPT_EXEC_TIMEOUT.as_secs())),
+                ..Default::default()
+            }
+        }
     }
 }
 
@@ -460,5 +640,47 @@ mod tests {
     fn syntax_error_is_reported() {
         let out = run_script("function (", &[], "GET", "http://x", &[], "", None);
         assert!(out.error.is_some());
+    }
+
+    /// 死循环必须在限额内被终止，不能挂住调用线程。
+    fn assert_blocked_within_budget(script: &str, expected_hint: &str) {
+        let started = std::time::Instant::now();
+        let out = run_script(script, &[], "GET", "http://x", &[], "", None);
+        let cost = started.elapsed();
+        let error = out.error.unwrap_or_default();
+        assert!(error.contains(expected_hint), "脚本 `{script}` 的错误应包含 `{expected_hint}`，实际: {error:?}");
+        assert!(cost.as_secs() < 10, "脚本 `{script}` 应在限额内终止，实际耗时 {cost:?}");
+    }
+
+    #[test]
+    fn infinite_while_loop_is_blocked() {
+        assert_blocked_within_budget("while (true) {}", "循环上限");
+        assert_blocked_within_budget("for (;;) {}", "循环上限");
+        assert_blocked_within_budget("do {} while (true);", "循环上限");
+    }
+
+    #[test]
+    fn infinite_loop_with_try_catch_is_blocked() {
+        assert_blocked_within_budget("while (true) { try { while (true) {} } catch (e) {} }", "循环上限");
+    }
+
+    #[test]
+    fn infinite_recursion_is_blocked() {
+        assert_blocked_within_budget("function f() { return f(); } f();", "递归");
+    }
+
+    #[test]
+    fn finite_loops_within_budget_still_work() {
+        let out = run_script(
+            "var sum = 0; for (var i = 0; i < 10000; i++) { sum += i; } pm.variables.set('sum', String(sum));",
+            &[],
+            "GET",
+            "http://x",
+            &[],
+            "",
+            None,
+        );
+        assert!(out.error.is_none(), "限额不应影响正常循环: {:?}", out.error);
+        assert_eq!(out.vars.get("sum").map(String::as_str), Some("49995000"));
     }
 }
