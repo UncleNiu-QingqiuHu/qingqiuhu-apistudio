@@ -52,7 +52,7 @@ fn infinite_loop_is_blocked_before_timeout() {
 
 #[test]
 fn cpu_heavy_script_is_killed_by_parent_timeout() {
-    // 循环次数 100 万低于 500 万循环限额、内存占用只有几十 KB，但反复对 1 万字符做大小写转换足以超过 5 秒
+    // 循环次数 100 万低于 150 万循环限额、内存占用只有几十 KB，但反复对 1 万字符做大小写转换足以超过 5 秒
     let script = r#"var s = "x".repeat(10000); for (var i = 0; i < 1000000; i++) { s = s.toUpperCase(); }"#;
     let started = Instant::now();
     let out = run_script_with_worker(&worker_exe(), script, &[], "GET", "http://x", &[], "", None);

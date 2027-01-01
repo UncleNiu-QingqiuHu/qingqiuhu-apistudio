@@ -329,8 +329,9 @@ fn build_program(script: &str, input_json: &str) -> String {
 
 /// 单帧循环迭代上限，用于阻断 `while(true){}` 一类死循环把调用线程永久卡死。
 /// Boa 0.22 没有中断/超时钩子（整个 crate 不存在 interrupt handler），只能用引擎自带的运行时限额；
-/// 该限额按调用帧计数，递归由默认的 recursion_limit(512) 与栈上限兜底。
-const SCRIPT_LOOP_ITERATION_LIMIT: u64 = 5_000_000;
+/// 该限额按调用帧计数，递归由默认的 recursion_limit(512) 与栈上限兜底；
+/// 取 150 万可在 macOS 调试构建下早于脚本子进程的 5 秒墙钟超时触发，同时仍高于正常脚本与压测用例的迭代量。
+const SCRIPT_LOOP_ITERATION_LIMIT: u64 = 1_500_000;
 
 /// 把 Boa 的限额错误翻译成用户可读的中文，其余错误保留原文。
 fn describe_js_error(e: boa_engine::JsError) -> String {
