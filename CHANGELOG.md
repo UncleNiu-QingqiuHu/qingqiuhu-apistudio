@@ -18,9 +18,13 @@
 - 变更记录整体下线：删除 `changelog` 表、`add_changelog` 埋点、`list_changelog` / `clear_changelog` 命令、`ChangeLogEntry` 模型与视图卡片，操作历史以 Git 提交为准。
 - 回收站由软删除改为本地快照表：非协作工作区删除接口先提交快照再删文件与索引行，恢复沿用原 uid 并支持原目录消失回落根目录与同名加后缀，协作工作区删除直接删文件不进回收站、未提交文件在确认框提示不可恢复。
 
+### 修复
+
+- 提交前凭据扫描误把 `api_key_in`、`api_key_name` 等字段名判为明文导致普通接口文件被拦截，改为键名边界判定，并补充识别以 `{"key": "Authorization"}` 分行保存的敏感请求头；启用协作后新仓库首次推送没有 upstream 时自动回退 `git push -u origin HEAD`；改名与改名冲突下 `git checkout --ours/--theirs` 取不到干净版本且索引 stage 版本带冲突标记，改为从 `HEAD:<路径>` 与 `MERGE_HEAD:<路径>` 取选定一侧原始版本落盘、该侧树中不存在路径时删除并暂存，全部解决后自动重建索引。
+
 ### 测试与验证
 
-- `cargo test` 全量通过（lib 96 项、workspace crates 6 项），新增工作区文件往返与改名不残留、凭据覆盖与脱敏、非协作与协作删除差异、合并中只增不删、悬空引用与损坏文件识别、按工作区环境隔离、mtime 过期拒绝保存、跨工作区移动拒绝与 `sort_order` 归一化等单元测试，`git.rs` 自带 7 项真实 Git 场景测试；`pnpm build` 通过（`vue-tsc --noEmit` 与 vite 构建）。
+- `cargo test` 全量通过（lib 98 项、`agent_http` 6 项、`check_workspace_cli` 2 项、workspace crates 6 项），新增工作区文件往返与改名不残留、凭据覆盖与脱敏、非协作与协作删除差异、合并中只增不删、悬空引用与损坏文件识别、按工作区环境隔离、mtime 过期拒绝保存、跨工作区移动拒绝与 `sort_order` 归一化等单元测试，`git.rs` 自带 7 项真实 Git 场景测试；`pnpm build` 通过（`vue-tsc --noEmit` 与 vite 构建）。
 
 ## [0.6.2] - 2026-12-31
 

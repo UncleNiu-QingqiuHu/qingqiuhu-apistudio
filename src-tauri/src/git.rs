@@ -511,8 +511,21 @@ pub fn pull_merge(dir: &Path) -> Result<MergeOutcome, String> {
 
 /// 推送当前分支；失败时 Err 原样包含 git 的 stderr，供界面直接展示。
 pub fn push(dir: &Path) -> Result<String, String> {
-    let (stdout, stderr) = run_full(dir, &["push"])?;
-    Ok(join_outputs(&stdout, &stderr))
+    match run_full(dir, &["push"]) {
+        Ok((stdout, stderr)) => Ok(join_outputs(&stdout, &stderr)),
+        Err(err) => {
+            // 新初始化的仓库首次推送没有 upstream，自动补 -u origin HEAD，其余失败原样返回 stderr
+            let no_upstream = err.contains("no upstream branch")
+                || err.contains("has no upstream branch")
+                || err.contains("--set-upstream")
+                || err.contains("no upstream");
+            if no_upstream {
+                let (stdout, stderr) = run_full(dir, &["push", "-u", "origin", "HEAD"])?;
+                return Ok(join_outputs(&stdout, &stderr));
+            }
+            Err(err)
+        }
+    }
 }
 
 /// 未解决的冲突文件清单：`git diff --name-only --diff-filter=U -z`。

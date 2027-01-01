@@ -184,10 +184,8 @@ pub fn workspace_remove(state: State<'_, AppState>, id: i64) -> Result<(), Strin
     Ok(())
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub fn workspace_enable_collab(state: State<'_, AppState>, id: i64) -> Result<store::WorkspaceInfo, String> {
-    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    let (info, path) = workspace_path(&conn, id)?;
+pub(crate) fn enable_collab_inner(conn: &Connection, id: i64) -> Result<store::WorkspaceInfo, String> {
+    let (info, path) = workspace_path(conn, id)?;
     if info.collab {
         return Err("该工作区已启用协作".into());
     }
@@ -195,7 +193,13 @@ pub fn workspace_enable_collab(state: State<'_, AppState>, id: i64) -> Result<st
     let branch = git::init(&path, &hooks_dir()).map_err(|e| format!("初始化 Git 仓库失败：{e}"))?;
     git::set_repo_config(&path, &hooks_dir())?;
     conn.execute("UPDATE workspaces SET branch = ?1 WHERE id = ?2", params![branch, id]).map_err(|e| e.to_string())?;
-    store::workspace_info(&conn, id)?.ok_or_else(|| "工作区不存在".to_string())
+    store::workspace_info(conn, id)?.ok_or_else(|| "工作区不存在".to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn workspace_enable_collab(state: State<'_, AppState>, id: i64) -> Result<store::WorkspaceInfo, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    enable_collab_inner(&conn, id)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -307,20 +311,37 @@ pub fn scan_staged_secrets(ws_id: i64, diff: &str) -> Vec<String> {
             continue;
         }
         let lower = body.to_lowercase();
+        // Header 在接口文件里以 {"key": "Authorization", "value": "..."} 分行保存，键名单独出现也要拦截
+        if lower.contains("\"authorization\"") || lower.contains("'authorization'") {
+            hits.push("敏感请求头 `Authorization` 出现明文值".into());
+            continue;
+        }
         for key in keys {
-            if let Some(pos) = lower.find(key) {
-                let rest = &body[pos + key.len()..];
-                // 冒号或等号之后的字面量值
-                let value = rest
-                    .split_once(':')
-                    .map(|(_, v)| v)
-                    .or_else(|| rest.split_once('=').map(|(_, v)| v))
-                    .unwrap_or("");
-                let value = value.trim().trim_matches(|c| c == '"' || c == ',' || c == '}' || c == '\'');
-                if value.len() >= 4 && !value.contains("******") && !value.contains("{{") && !value.starts_with('"') {
+            let mut from = 0usize;
+            let mut matched = false;
+            while let Some(rel) = lower[from..].find(key) {
+                let pos = from + rel;
+                let end = pos + key.len();
+                from = end;
+                // 键名边界：后面不能紧跟字母数字或下划线（避免 api_key 命中 api_key_in 之类的字段名）
+                let next = lower[end..].chars().next();
+                if let Some(c) = next {
+                    if c.is_ascii_alphanumeric() || c == '_' {
+                        continue;
+                    }
+                }
+                let rest = body[end..].trim_start_matches(['"', '\'', ' ', '\t']);
+                let Some(after_sep) = rest.strip_prefix(':').or_else(|| rest.strip_prefix('=')) else { continue };
+                let val = after_sep.trim_start_matches(['"', '\'', ' ', '\t']);
+                let val = val.split(|c| c == ',' || c == '"' || c == '\'' || c == '}').next().unwrap_or("").trim();
+                if val.len() >= 4 && !val.contains("******") && !val.contains("{{") {
                     hits.push(format!("敏感键 `{key}` 出现明文值"));
+                    matched = true;
                     break;
                 }
+            }
+            if matched {
+                break;
             }
         }
     }
@@ -355,10 +376,8 @@ fn collect_strings(v: &serde_json::Value, out: &mut Vec<String>) {
     }
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub fn workspace_commit(state: State<'_, AppState>, id: i64, message: String) -> Result<String, String> {
-    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    let (info, root) = workspace_path(&conn, id)?;
+pub(crate) fn commit_inner(conn: &Connection, id: i64, message: &str) -> Result<String, String> {
+    let (info, root) = workspace_path(conn, id)?;
     if !info.collab {
         return Err("该工作区尚未启用协作，请先点击「启用协作」".into());
     }
@@ -366,7 +385,7 @@ pub fn workspace_commit(state: State<'_, AppState>, id: i64, message: String) ->
         return Err("请填写提交信息".into());
     }
     // 引用一致性与文件格式校验：悬空引用阻断提交
-    let report = index::verify_workspace(&conn, id)?;
+    let report = index::verify_workspace(conn, id)?;
     if !report.format_ok {
         return Err("工作区格式版本高于当前程序支持的版本，请升级程序后再提交".into());
     }
@@ -385,22 +404,18 @@ pub fn workspace_commit(state: State<'_, AppState>, id: i64, message: String) ->
     if !hits.is_empty() {
         return Err(format!("提交被拦截：暂存内容疑似包含凭据明文\n{}\n请改为变量引用或把环境变量标记为 secret 后重试", hits.join("\n")));
     }
-    let summary = git::commit(&root, message.trim()).map_err(|e| format!("提交失败：{e}"))?;
-    let _ = conn.execute("SELECT 1", []);
-    Ok(summary)
+    git::commit(&root, message.trim()).map_err(|e| format!("提交失败：{e}"))
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub fn workspace_pull(state: State<'_, AppState>, id: i64) -> Result<SyncOutcome, String> {
-    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    let (info, root) = workspace_path(&conn, id)?;
+pub(crate) fn pull_inner(conn: &Connection, id: i64) -> Result<SyncOutcome, String> {
+    let (info, root) = workspace_path(conn, id)?;
     if !info.collab {
         return Err("该工作区尚未启用协作".into());
     }
     match git::pull_ff_only(&root).map_err(|e| format!("拉取失败：{e}"))? {
         git::PullOutcome::UpToDate => Ok(SyncOutcome { outcome: "up_to_date".into(), message: "已是最新".into(), conflicts: vec![] }),
         git::PullOutcome::FastForward => {
-            let summary = index::reindex_workspace(&conn, id)?;
+            let summary = index::reindex_workspace(conn, id)?;
             Ok(SyncOutcome {
                 outcome: "fast_forward".into(),
                 message: format!("已快进到远端最新，索引重建 {} 个接口", summary.apis),
@@ -415,20 +430,89 @@ pub fn workspace_pull(state: State<'_, AppState>, id: i64) -> Result<SyncOutcome
     }
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub fn workspace_merge(state: State<'_, AppState>, id: i64) -> Result<SyncOutcome, String> {
-    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    let (info, root) = workspace_path(&conn, id)?;
+pub(crate) fn merge_inner(conn: &Connection, id: i64) -> Result<SyncOutcome, String> {
+    let (info, root) = workspace_path(conn, id)?;
     if !info.collab {
         return Err("该工作区尚未启用协作".into());
     }
     let out = git::pull_merge(&root).map_err(|e| format!("拉取并合并失败：{e}"))?;
     if out.merged {
-        let _ = index::reindex_workspace(&conn, id);
+        let _ = index::reindex_workspace(conn, id);
         Ok(SyncOutcome { outcome: "merged".into(), message: "已合并远端提交，索引已重建".into(), conflicts: vec![] })
     } else {
         Ok(SyncOutcome { outcome: "conflict".into(), message: out.message, conflicts: out.conflicts })
     }
+}
+
+pub(crate) fn push_inner(conn: &Connection, id: i64) -> Result<String, String> {
+    let (info, root) = workspace_path(conn, id)?;
+    if !info.collab {
+        return Err("该工作区尚未启用协作".into());
+    }
+    git::push(&root).map_err(|e| format!("推送失败：{e}"))
+}
+
+pub(crate) fn resolve_inner(conn: &Connection, id: i64, path: &str, side: &str) -> Result<(), String> {
+    safe_rel(path)?;
+    let (info, root) = workspace_path(conn, id)?;
+    if !info.collab {
+        return Err("该工作区尚未启用协作".into());
+    }
+    // 直接取选定一侧提交里的原始版本落盘：我方取 HEAD、对方取 MERGE_HEAD。
+    // 改名/改名冲突时索引 stage 2/3 里是 git 生成的带冲突标记的合并结果，不能直接拿来当某一侧版本；
+    // 从提交树取文件既干净又同时覆盖同文件冲突、改删冲突与新增/新增冲突，某一侧树中不存在该路径即视为该侧删除了它。
+    let accept_side = |root: &Path, path: &str, rev: &str| -> Result<(), String> {
+        match git::run(root, &["show", &format!("{rev}:{path}")]) {
+            Ok(content) => {
+                let mut body = content;
+                if !body.ends_with('\n') {
+                    body.push('\n');
+                }
+                workspace::atomic_write(&root.join(path), body.as_bytes())?;
+                git::add_path(root, path)
+            }
+            Err(_) => {
+                let full = root.join(path);
+                if full.exists() {
+                    let _ = std::fs::remove_file(&full);
+                }
+                let _ = git::run(root, &["rm", "--ignore-unmatch", "-f", "--", path]);
+                let _ = git::run(root, &["add", "-A", "--", path]);
+                if git::conflicts(root).unwrap_or_default().iter().any(|p| p == path) {
+                    return Err(format!("无法自动采用该版本，请手工处理后点击「标记已解决」：{path}"));
+                }
+                Ok(())
+            }
+        }
+    };
+    match side {
+        "ours" => accept_side(&root, path, "HEAD")?,
+        "theirs" => accept_side(&root, path, "MERGE_HEAD")?,
+        "staged" => git::add_path(&root, path)?,
+        other => return Err(format!("不支持的冲突解决方式: {other}")),
+    }
+    if git::conflicts(&root).map(|c| c.is_empty()).unwrap_or(false) {
+        let _ = index::reindex_workspace(conn, id);
+    }
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn workspace_commit(state: State<'_, AppState>, id: i64, message: String) -> Result<String, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    commit_inner(&conn, id, &message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn workspace_pull(state: State<'_, AppState>, id: i64) -> Result<SyncOutcome, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    pull_inner(&conn, id)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub fn workspace_merge(state: State<'_, AppState>, id: i64) -> Result<SyncOutcome, String> {
+    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+    merge_inner(&conn, id)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -446,31 +530,13 @@ pub fn workspace_abort_merge(state: State<'_, AppState>, id: i64) -> Result<(), 
 #[tauri::command(rename_all = "snake_case")]
 pub fn workspace_push(state: State<'_, AppState>, id: i64) -> Result<String, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    let (info, root) = workspace_path(&conn, id)?;
-    if !info.collab {
-        return Err("该工作区尚未启用协作".into());
-    }
-    git::push(&root).map_err(|e| format!("推送失败：{e}"))
+    push_inner(&conn, id)
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn workspace_resolve(state: State<'_, AppState>, id: i64, path: String, side: String) -> Result<(), String> {
-    safe_rel(&path)?;
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    let (info, root) = workspace_path(&conn, id)?;
-    if !info.collab {
-        return Err("该工作区尚未启用协作".into());
-    }
-    match side.as_str() {
-        "ours" => git::checkout_ours(&root, &path)?,
-        "theirs" => git::checkout_theirs(&root, &path)?,
-        "staged" => git::add_path(&root, &path)?,
-        other => return Err(format!("不支持的冲突解决方式: {other}")),
-    }
-    if git::conflicts(&root).map(|c| c.is_empty()).unwrap_or(false) {
-        let _ = index::reindex_workspace(&conn, id);
-    }
-    Ok(())
+    resolve_inner(&conn, id, &path, &side)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -529,3 +595,167 @@ pub fn workspace_verify(state: State<'_, AppState>, id: i64) -> Result<index::Ve
 
 #[allow(dead_code)]
 fn _assert_paths(_: &Path) {}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ApiDoc, KeyValue, Project, RequestSpec, TestCase};
+    use rusqlite::Connection;
+
+    struct Peer {
+        conn: Connection,
+        ws_id: i64,
+        ws_path: PathBuf,
+        project_id: i64,
+    }
+
+    fn setup_peer(root: &Path, ws_dir: &Path, db_name: &str) -> Peer {
+        let conn = crate::db::init(&root.join(db_name)).unwrap();
+        let ws_id = store::create_workspace(&conn, "测试工作区", ws_dir).unwrap();
+        let p = crate::db::save_project(&conn, &Project { name: "订单中心".into(), ..Default::default() }).unwrap();
+        store::place_project(&conn, p.id, ws_id, "订单中心").unwrap();
+        Peer { conn, ws_id, ws_path: ws_dir.to_path_buf(), project_id: p.id }
+    }
+
+    fn init_bare(root: &Path) -> PathBuf {
+        let bare = root.join("remote.git");
+        std::fs::create_dir_all(&bare).unwrap();
+        let ok = std::process::Command::new("git").arg("init").arg("--bare").arg(&bare).output().unwrap().status.success();
+        assert!(ok, "初始化裸仓库失败");
+        bare
+    }
+
+    fn set_identity(ws: &Path) {
+        git::run(ws, &["config", "user.name", "tester"]).unwrap();
+        git::run(ws, &["config", "user.email", "tester@example.com"]).unwrap();
+    }
+
+    #[test]
+    fn commit_blocks_dangling_refs_and_credential_leaks_then_succeeds() {
+        let root = tempfile::tempdir().unwrap();
+        let a = setup_peer(root.path(), &root.path().join("wsA"), "a.db");
+        let info = enable_collab_inner(&a.conn, a.ws_id).unwrap();
+        assert!(info.collab);
+        set_identity(&a.ws_path);
+
+        // 明文 Authorization 头写入接口文件 → 凭据扫描必须拦截
+        let leaked = crate::db::save_api(
+            &a.conn,
+            &ApiDoc {
+                project_id: a.project_id,
+                name: "登录接口".into(),
+                spec: RequestSpec {
+                    method: "POST".into(),
+                    url: "https://example.test/login".into(),
+                    headers: vec![KeyValue::new("Authorization", "Bearer leak-token-1234")],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let err = commit_inner(&a.conn, a.ws_id, "首次提交").unwrap_err();
+        assert!(err.contains("凭据明文"), "应拦截明文凭据: {err}");
+
+        // 换成不含凭据的接口内容
+        let clean = crate::db::save_api(
+            &a.conn,
+            &ApiDoc { id: leaked.id, project_id: a.project_id, name: "登录接口".into(), spec: RequestSpec { method: "POST".into(), url: "https://example.test/login".into(), ..Default::default() }, ..Default::default() },
+        )
+        .unwrap();
+
+        // 悬空引用：用例引用了一个随后被删除的接口 → 提交前校验阻断
+        let temp_api = crate::db::save_api(&a.conn, &ApiDoc { project_id: a.project_id, name: "临时接口".into(), ..Default::default() }).unwrap();
+        let case = crate::db::save_test_case(&a.conn, &TestCase { project_id: a.project_id, name: "用例一".into(), api_id: temp_api.id, ..Default::default() }).unwrap();
+        crate::db::delete_api(&a.conn, temp_api.id).unwrap();
+        let err = commit_inner(&a.conn, a.ws_id, "带悬空引用").unwrap_err();
+        assert!(err.contains("悬空引用"), "应阻断悬空引用: {err}");
+
+        // 清掉悬空用例后可正常提交，日志出现一条记录
+        crate::db::delete_test_case(&a.conn, case.id).unwrap();
+        let summary = commit_inner(&a.conn, a.ws_id, "初始化提交").unwrap();
+        assert!(!summary.trim().is_empty());
+        let log = git::log(&a.ws_path, 10).unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].message, "初始化提交");
+        let _ = clean;
+    }
+
+    #[test]
+    fn two_peers_fast_forward_merge_conflict_resolve_and_push() {
+        let root = tempfile::tempdir().unwrap();
+        let bare = init_bare(root.path());
+        let a = setup_peer(root.path(), &root.path().join("wsA"), "a.db");
+        enable_collab_inner(&a.conn, a.ws_id).unwrap();
+        set_identity(&a.ws_path);
+        git::run(&a.ws_path, &["remote", "add", "origin", &bare.display().to_string()]).unwrap();
+        crate::db::save_api(&a.conn, &ApiDoc { project_id: a.project_id, name: "登录接口".into(), spec: RequestSpec { method: "POST".into(), url: "https://example.test/login".into(), ..Default::default() }, ..Default::default() }).unwrap();
+        commit_inner(&a.conn, a.ws_id, "初始化").unwrap();
+        // 新仓库首次推送自动补 -u origin HEAD
+        push_inner(&a.conn, a.ws_id).unwrap();
+        let heads = git::run(&a.ws_path, &["ls-remote", "--heads", "origin"]).unwrap();
+        assert!(heads.contains("refs/heads/"), "裸仓库应有分支: {heads}");
+
+        // B 克隆并登记为工作区，重建索引后能看到 A 的接口
+        let ws_b_path = root.path().join("wsB");
+        git::clone(&bare.display().to_string(), &ws_b_path, &hooks_dir()).unwrap();
+        let conn_b = crate::db::init(&root.path().join("b.db")).unwrap();
+        let ws_b = store::create_workspace(&conn_b, "克隆工作区", &ws_b_path).unwrap();
+        index::reindex_workspace(&conn_b, ws_b).unwrap();
+        let mut b = Peer { conn: conn_b, ws_id: ws_b, ws_path: ws_b_path, project_id: 0 };
+        b.project_id = crate::db::list_projects(&b.conn)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.name == "订单中心")
+            .expect("克隆后的索引应包含订单中心项目")
+            .id;
+        set_identity(&b.ws_path);
+        let b_apis = crate::db::list_apis(&b.conn, b.project_id).unwrap();
+        assert_eq!(b_apis.len(), 1);
+        assert_eq!(b_apis[0].name, "登录接口");
+        let b_api = b_apis[0].clone();
+
+        // A 改名提交推送 → B 快进拉取并自动重建索引
+        let a_api = crate::db::list_apis(&a.conn, a.project_id).unwrap().remove(0);
+        crate::db::save_api(&a.conn, &ApiDoc { id: a_api.id, project_id: a.project_id, name: "登录接口A改".into(), spec: a_api.spec.clone(), ..Default::default() }).unwrap();
+        commit_inner(&a.conn, a.ws_id, "A 改名").unwrap();
+        push_inner(&a.conn, a.ws_id).unwrap();
+        let pull = pull_inner(&b.conn, b.ws_id).unwrap();
+        assert_eq!(pull.outcome, "fast_forward", "{}", pull.message);
+        let b_now = crate::db::get_api(&b.conn, b_api.id).unwrap().unwrap();
+        assert_eq!(b_now.name, "登录接口A改");
+
+        // 双方各自提交同一接口的不同名字 → B 本地提交后拉取得到 merge_required，显式合并产生冲突
+        crate::db::save_api(&b.conn, &ApiDoc { id: b_api.id, project_id: b.project_id, name: "登录接口B改".into(), spec: b_now.spec.clone(), ..Default::default() }).unwrap();
+        commit_inner(&b.conn, b.ws_id, "B 改名").unwrap();
+        crate::db::save_api(&a.conn, &ApiDoc { id: a_api.id, project_id: a.project_id, name: "登录接口A再改".into(), spec: a_api.spec.clone(), ..Default::default() }).unwrap();
+        commit_inner(&a.conn, a.ws_id, "A 再改名").unwrap();
+        push_inner(&a.conn, a.ws_id).unwrap();
+
+        let pull = pull_inner(&b.conn, b.ws_id).unwrap();
+        assert_eq!(pull.outcome, "merge_required", "分叉时应要求显式合并: {}", pull.message);
+        let merged = merge_inner(&b.conn, b.ws_id).unwrap();
+        assert_eq!(merged.outcome, "conflict", "应产生冲突: {}", merged.message);
+        assert!(!merged.conflicts.is_empty());
+        // 改名/改名冲突会在冲突清单里列出涉及改名的两个路径，逐个按「采用我的版本」解决
+        for conflict_path in &merged.conflicts {
+            resolve_inner(&b.conn, b.ws_id, conflict_path, "ours").unwrap();
+        }
+        assert!(git::conflicts(&b.ws_path).unwrap().is_empty());
+        // 冲突解决后 B 的索引应回到 B 的版本
+        let b_after = crate::db::get_api(&b.conn, b_api.id).unwrap().unwrap();
+        assert_eq!(b_after.name, "登录接口B改");
+        commit_inner(&b.conn, b.ws_id, "合并冲突解决").unwrap();
+        push_inner(&b.conn, b.ws_id).unwrap();
+
+        // A 拉取后索引重建为 B 的最终版本
+        let pull = pull_inner(&a.conn, a.ws_id).unwrap();
+        assert_eq!(pull.outcome, "fast_forward", "{}", pull.message);
+        let a_final = crate::db::get_api(&a.conn, a_api.id).unwrap().unwrap();
+        assert_eq!(a_final.name, "登录接口B改");
+        // 历史记录完整
+        let log = git::log(&a.ws_path, 20).unwrap();
+        assert!(log.len() >= 4, "应包含全部提交: {}", log.len());
+    }
+}
