@@ -26,6 +26,7 @@ import type {
   MockStatus,
   Project,
   RequestSpec,
+  SecretStatus,
   SharedParams,
   SuiteReport,
   SyncOutcome,
@@ -48,6 +49,9 @@ export const api = {
   getSettings: () => invoke<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) => invoke<AppSettings>("save_settings", { settings }),
   testAgentConnection: (cfg: AgentConfig) => invoke<string>("test_agent_connection", { cfg }),
+  secretStatus: () => invoke<SecretStatus>("secret_status"),
+  clearWorkspaceSecrets: (workspace_id?: number) => invoke<number>("clear_workspace_secrets", { workspace_id }),
+  resetKeystore: () => invoke<void>("reset_keystore"),
 
   // 项目 / 目录 / 接口
   examplesInfo: () => invoke<ExamplesInfo | null>("examples_info"),

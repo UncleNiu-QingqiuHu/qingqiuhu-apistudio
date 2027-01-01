@@ -337,6 +337,16 @@ export interface AppSettings {
   global_vars: KV[];
   agent: AgentConfig;
   mock_port: number;
+  /** MCP 读取类工具是否允许返回明文凭据；默认关闭，仅由用户在设置页显式开启 */
+  mcp_expose_secrets: boolean;
+  /** 运行期告警（不持久化）：模型 API Key 无法解密时由后端返回并在设置页展示 */
+  settings_warning?: string;
+}
+
+/** 当前主密钥保护载体与主密钥是否就绪（设置页「凭据保护」卡片展示用） */
+export interface SecretStatus {
+  backend: string;
+  key_ready: boolean;
 }
 
 export interface AgentMessage {

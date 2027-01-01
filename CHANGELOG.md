@@ -2,6 +2,20 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
+## [0.6.4] - 2027-01-01
+
+### 安全
+
+- 敏感凭据加密存储（单一密文副本）：接口、目录统一参数与项目统一参数的 `AuthConfig` 五字段（`bearer_token`、`basic_username`、`basic_password`、`api_key_value`、`oauth2_token`）以及环境变量中 `secret=true` 的值，改为仅以 XChaCha20-Poly1305 密文保存在 `<数据目录>/local-secrets/<工作区 id>/<实体 uid>.secret`（`enc:v1:<base64url(nonce||ct||tag)>`，AAD 绑定工作区 uid、实体 uid 与字段名），SQLite 索引列（`apis.spec`、`environments.vars`、`projects.shared`、`folders.shared`）与工作区文件只保存剥离后的定义，读取时由新增 `vault.rs` 解密水合并回内存，`index.rs` 不再把覆盖凭据反向写入索引；schema 升至 v8 并开启 `secure_delete`，旧库按既有策略弃用重建清掉历史明文页；启动时把旧版明文 `local-secrets/*.json` 逐文件迁移为 `.secret` 密文（回读校验一致后删除原文件），重建索引时把旧版 `project.json`、`folder.json` 里残留的明文统一参数认证迁移进加密覆盖并把文件改写为剥离形态。
+- 主密钥与平台载体：扩展 `crates/qqhu-secret` 为 `Keystore` + `MasterKey`，每个数据目录一把 32 字节随机主密钥（并发安全原子创建、已存在不覆盖），Windows 用 DPAPI（CurrentUser + 固定 entropy，`keystore/master.key.dpapi`）、macOS 用钥匙串（条目账号按数据目录路径 FNV-1a 哈希隔离）、Linux 用 0600 文件（界面明示降级）；主密钥缺失或损坏时拒绝自动生成新密钥并明确报错要求重新录入，密文被篡改或跨实体复制时解密失败报错不回落空值；设置页新增「凭据保护」卡片（主密钥载体与就绪状态、允许 MCP 读取明文凭据开关、清除本工作区凭据、重建主密钥），新增 `secret_status`、`clear_workspace_secrets`、`reset_keystore` 三个命令；保留 `SecretStore` 条目式接口供 `qqhu-codesign` 继续保存 PFX 口令。
+- MCP 与 Agent 出口脱敏：新增 `redact.rs`，`tools::dispatch` 统一对返回值做脱敏，认证五字段、`secret=true` 环境变量、键名命中 `authorization`/`token`/`password`/`secret`/`api_key`/`apikey`/`cookie` 的键值行以及 URL 查询串敏感参数一律输出 `******`；默认全部工具脱敏，仅当设置页开启 `mcp_expose_secrets` 后读取类工具（`get_api`、`list_environments`、`parse_curl`、`generate_code`）返回明文，执行类与写入类工具任何情况下都不回显凭据；`generate_code` 默认输出 `{{变量}}` 占位、仅在开关开启且显式传 `resolve_secrets=true` 时展开实际值；`upsert_environment` 的键值项支持 `secret`/`description` 标记；请求历史写入前对 URL 敏感查询参数掩码，`list_history` 出口再脱敏兜底；MCP `instructions` 同步说明默认脱敏口径。
+- 模型 API Key 纳入加密与旧库自动迁移：schema 升至 v9，`db::save_settings` 在写 `meta.settings` 前清空 `agent.api_key` 并写入全局设置作用域的加密覆盖 `local-secrets/_global/<作用域 uid>.secret`（作用域 uid 持久化于 `meta.vault_scope_uid`，AAD 为 `enc:v1|global|<作用域 uid>|agent.api_key`，不同数据库互不干扰），`db::get_settings` 读取后解密水合；旧库（schema 7 正式库与 schema 8 开发库）弃用重建前先取出旧 `meta.settings` 里的明文 API Key，重建后自动写入加密覆盖，用户无需重填且旧库文件里的明文随删除消失；主密钥缺失或密文被篡改时应用仍可启动，`get_settings` 返回空 Key 并把可读告警放进运行期字段 `settings_warning`（不持久化），设置页「凭据保护」卡片红色提示，此时保存其它设置不会覆盖或删除原有密文；「清除本工作区凭据」同时清除 `_global` 密文作为修复后的统一重新录入入口；设置页凭据说明文案同步改为「模型 API Key 已加密、未标记密钥的环境变量与请求头/请求体仍为明文」。
+- 工作区统一参数凭据剥离补漏：`workspace.rs::project_to_file` 与 `folder_to_file` 此前直接复制 `shared`，导致项目与目录统一参数里的认证凭据明文写入 `project.json`、`folder.json`，现与接口同口径剥离并纳入加密覆盖；提交前凭据扫描改为解密覆盖后在内存比对，不产生明文落盘。
+
+### 测试与验证
+
+- `cargo test --workspace` 全量通过（主程序 lib 109 项、`agent_http` 6 项、`check_workspace_cli` 2 项、`qqhu-codesign` 33 项、`qqhu-secret` 9 项，共 159 项）；新增 `vault` 模块 8 项测试（密文往返与篡改/跨实体调包拒绝、旧明文 `.json` 迁移、项目与目录 shared 认证剥离与水合、旧明文 shared 索引迁移、清空覆盖与重置主密钥拒绝、环境 secret 与接口 auth 经 SQLite 往返、模型 API Key 写入 `_global` 密文覆盖且篡改后告警并保留原密文、旧库明文模型 API Key 重建时自动迁入加密覆盖）、`redact` 2 项测试与 MCP 端到端哨兵测试（断言 SQLite、工作区文件与 `.secret` 覆盖中检索不到 `SENTINEL_*` 明文，默认工具输出脱敏、开关只放开读取类工具、写工具不回显、`generate_code` 默认占位、历史 URL 掩码）；`pnpm build` 通过。
+
 ## [0.6.3] - 2027-01-01
 
 ### 变更

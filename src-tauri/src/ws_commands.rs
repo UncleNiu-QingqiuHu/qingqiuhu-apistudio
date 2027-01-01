@@ -1,21 +1,15 @@
 //! 协作线（Git 工作区）的 Tauri 命令：工作区登记、状态、提交/拉取/推送、冲突解决、索引与校验。
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use rusqlite::{Connection, params};
 use serde::Serialize;
 use tauri::State;
 
 use crate::index;
-use crate::runtime::Core;
 use crate::store;
 use crate::workspace;
 use crate::{git, AppState};
-
-fn core(state: &State<'_, AppState>) -> Arc<Core> {
-    state.core.clone()
-}
 
 fn hooks_dir() -> PathBuf {
     let dir = crate::runtime::data_info().root.join("empty-hooks");
@@ -299,7 +293,7 @@ pub fn workspace_diff(state: State<'_, AppState>, id: i64, path: String) -> Resu
 }
 
 /// 提交前凭据扫描：检查暂存差异里的敏感键字面量与本机已登记的凭据明文。
-pub fn scan_staged_secrets(ws_id: i64, diff: &str) -> Vec<String> {
+pub fn scan_staged_secrets(conn: &Connection, ws_id: i64, diff: &str) -> Vec<String> {
     let mut hits: Vec<String> = Vec::new();
     let keys = ["authorization", "token", "password", "secret", "api_key", "apikey"];
     for line in diff.lines() {
@@ -345,35 +339,15 @@ pub fn scan_staged_secrets(ws_id: i64, diff: &str) -> Vec<String> {
             }
         }
     }
-    // 本机已登记的覆盖凭据明文
-    let dir = workspace::secrets_dir(ws_id);
-    if let Ok(rd) = std::fs::read_dir(&dir) {
-        for e in rd.flatten() {
-            if let Ok(text) = std::fs::read_to_string(e.path()) {
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-                    let mut vals = Vec::new();
-                    collect_strings(&v, &mut vals);
-                    for s in vals {
-                        if s.len() >= 6 && diff.contains(&s) {
-                            hits.push("暂存差异包含本机已登记的凭据明文".into());
-                        }
-                    }
-                }
-            }
+    // 本机已登记的覆盖凭据明文：解密到内存后比对，不落盘
+    for s in crate::vault::collect_plaintexts(conn, ws_id) {
+        if s.len() >= 6 && diff.contains(&s) {
+            hits.push("暂存差异包含本机已登记的凭据明文".into());
         }
     }
     hits.sort();
     hits.dedup();
     hits
-}
-
-fn collect_strings(v: &serde_json::Value, out: &mut Vec<String>) {
-    match v {
-        serde_json::Value::String(s) => out.push(s.clone()),
-        serde_json::Value::Object(m) => m.values().for_each(|x| collect_strings(x, out)),
-        serde_json::Value::Array(a) => a.iter().for_each(|x| collect_strings(x, out)),
-        _ => {}
-    }
 }
 
 pub(crate) fn commit_inner(conn: &Connection, id: i64, message: &str) -> Result<String, String> {
@@ -400,7 +374,7 @@ pub(crate) fn commit_inner(conn: &Connection, id: i64, message: &str) -> Result<
     git::add_managed(&root, &paths).map_err(|e| format!("暂存受管文件失败：{e}"))?;
     // 凭据扫描
     let diff = git::diff_cached(&root, &paths).unwrap_or_default();
-    let hits = scan_staged_secrets(id, &diff);
+    let hits = scan_staged_secrets(conn, id, &diff);
     if !hits.is_empty() {
         return Err(format!("提交被拦截：暂存内容疑似包含凭据明文\n{}\n请改为变量引用或把环境变量标记为 secret 后重试", hits.join("\n")));
     }

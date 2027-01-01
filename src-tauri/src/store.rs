@@ -386,29 +386,6 @@ fn unique_in_dir(dir: &Path, file_name: &str, exclude: Option<&Path>) -> String 
     file_name.to_string()
 }
 
-/// 计算实体（非目录）的相对路径：返回 (目录前缀, 文件名基准)。
-fn entity_rel_base(kind: &str, project_dir: &str, conn: &Connection, id: i64) -> (String, String) {
-    match kind {
-        KIND_MOCK => {
-            let name: String = conn.query_row("SELECT name FROM mock_rules WHERE id = ?1", params![id], |r| r.get(0)).unwrap_or_default();
-            (format!("projects/{project_dir}/mock"), format!("{}.json", workspace::sanitize_file_name(&name)))
-        }
-        KIND_CASE => {
-            let name: String = conn.query_row("SELECT name FROM test_cases WHERE id = ?1", params![id], |r| r.get(0)).unwrap_or_default();
-            (format!("projects/{project_dir}/tests/cases"), format!("{}.json", workspace::sanitize_file_name(&name)))
-        }
-        KIND_SUITE => {
-            let name: String = conn.query_row("SELECT name FROM test_suites WHERE id = ?1", params![id], |r| r.get(0)).unwrap_or_default();
-            (format!("projects/{project_dir}/tests/suites"), format!("{}.json", workspace::sanitize_file_name(&name)))
-        }
-        KIND_FLOW => {
-            let name: String = conn.query_row("SELECT name FROM flows WHERE id = ?1", params![id], |r| r.get(0)).unwrap_or_default();
-            (format!("projects/{project_dir}/flows"), format!("{}.json", workspace::sanitize_file_name(&name)))
-        }
-        _ => (String::new(), String::new()),
-    }
-}
-
 fn folder_dir_rel(conn: &Connection, project_dir: &str, folder_id: i64) -> String {
     let chain = folder_chain(conn, folder_id);
     if chain.is_empty() {
@@ -428,18 +405,9 @@ fn env_file_rel(conn: &Connection, env_id: i64) -> String {
     format!("environments/{}.json", workspace::sanitize_file_name(&name))
 }
 
-fn project_file_rel(project_dir: &str) -> String {
-    format!("projects/{project_dir}/project.json")
-}
-
 // ---------------------------------------------------------------------------
 // 落盘核心：解析目标相对路径、处理改名、写 JSON、登记映射、维护本地凭据覆盖
 // ---------------------------------------------------------------------------
-
-struct Placed {
-    rel: String,
-    mtime: i64,
-}
 
 fn place_entity(
     conn: &Connection,
@@ -451,7 +419,7 @@ fn place_entity(
     pre_dir: &str,
     base_name: &str,
     content: &str,
-) -> Result<Placed, String> {
+) -> Result<(), String> {
     let (old_path_rel, _) = old_rel(conn, kind, id);
     let old_full = if old_path_rel.is_empty() { None } else { Some(root.join(&old_path_rel)) };
     let target_dir = root.join(pre_dir);
@@ -474,7 +442,7 @@ fn place_entity(
     workspace::atomic_write(&new_full, content.as_bytes())?;
     let mtime = workspace::mtime_millis(&new_full);
     record_file(conn, kind, id, uid, ws_id, &rel, mtime);
-    Ok(Placed { rel, mtime })
+    Ok(())
 }
 
 fn remove_old_file(conn: &Connection, kind: &str, id: i64, root: &Path) {
@@ -559,9 +527,9 @@ fn sync_api_inner(conn: &Connection, a: &ApiDoc) -> Result<(), String> {
     let Some(ctx) = project_ctx(conn, a.project_id) else { return Ok(()) };
     let _lock = WriteLock::acquire()?;
     let uid = ensure_uid(conn, KIND_API, a.id);
-    let mut secrets = workspace::load_secret(ctx.ws_id, &uid);
-    let file = workspace::api_to_file(a, &uid, &mut secrets);
-    workspace::save_secret(ctx.ws_id, &uid, &secrets)?;
+    // 凭据覆盖由 db 写入路径维护（加密落盘），这里只写剥离后的仓库文件
+    let mut discard = serde_json::Value::Null;
+    let file = workspace::api_to_file(a, &uid, &mut discard);
     let content = workspace::to_canonical_json(&file)?;
     let dir = api_dir_rel(conn, &ctx.project_dir, a.id);
     let base = format!("{}.json", workspace::sanitize_file_name(&a.name));
@@ -577,9 +545,8 @@ fn sync_environment_inner(conn: &Connection, e: &Environment) -> Result<(), Stri
     let Some((ws_id, root)) = ctx_for_env(conn, e.id) else { return Ok(()) };
     let _lock = WriteLock::acquire()?;
     let uid = ensure_uid(conn, KIND_ENV, e.id);
-    let mut secrets = workspace::load_secret(ws_id, &uid);
-    let file = workspace::env_to_file(e, &uid, &mut secrets);
-    workspace::save_secret(ws_id, &uid, &secrets)?;
+    let mut discard = serde_json::Value::Null;
+    let file = workspace::env_to_file(e, &uid, &mut discard);
     let content = workspace::to_canonical_json(&file)?;
     let rel = env_file_rel(conn, e.id);
     let (dir, base) = match rel.rsplit_once('/') {
@@ -713,24 +680,17 @@ pub fn flush_workspace(conn: &Connection, ws_id: i64) -> Result<(), String> {
 // 删除：协作工作区直接删文件；非协作工作区先落回收站快照
 // ---------------------------------------------------------------------------
 
-fn is_collab_ctx(conn: &Connection, project_id: i64) -> bool {
-    match project_ctx(conn, project_id) {
-        Some(ctx) => workspace::is_collab(&ctx.root),
-        None => false,
-    }
-}
-
 pub fn delete_api(conn: &Connection, id: i64) -> Result<(), String> {
     let Some(api) = db::get_api(conn, id).map_err(wrap_err)? else { return Ok(()) };
     let ctx = project_ctx(conn, api.project_id);
+    let mut removed_collab: Option<(i64, String)> = None;
     if let Some(ctx) = ctx.clone() {
         let _lock = WriteLock::acquire()?;
         let uid = ensure_uid(conn, KIND_API, id);
         if !workspace::is_collab(&ctx.root) {
             // 非协作工作区：先把完整快照提交进回收站，随后删文件、删索引行
-            let mut secrets = workspace::load_secret(ctx.ws_id, &uid);
-            let file = workspace::api_to_file(&api, &uid, &mut secrets);
-            workspace::save_secret(ctx.ws_id, &uid, &secrets)?;
+            let mut discard = serde_json::Value::Null;
+            let file = workspace::api_to_file(&api, &uid, &mut discard);
             let snapshot = serde_json::to_string(&file).map_err(wrap_err)?;
             let folder_path = folder_chain(conn, api.folder_id).join("/");
             conn.execute(
@@ -753,11 +713,17 @@ pub fn delete_api(conn: &Connection, id: i64) -> Result<(), String> {
                 ],
             )
             .map_err(wrap_err)?;
+        } else {
+            // 协作工作区不进回收站，删除后同步清掉本机加密覆盖，避免孤儿密文
+            removed_collab = Some((ctx.ws_id, uid.clone()));
         }
         remove_old_file(conn, KIND_API, id, &ctx.root);
     }
     conn.execute("DELETE FROM apis WHERE id = ?1", params![id]).map_err(wrap_err)?;
     let _ = conn.execute("DELETE FROM entity_uids WHERE kind = ?1 AND local_id = ?2", params![KIND_API, id]);
+    if let Some((ws_id, uid)) = removed_collab {
+        crate::vault::remove_items(ws_id, &uid);
+    }
     Ok(())
 }
 
@@ -817,7 +783,7 @@ fn delete_simple_file_entity(conn: &Connection, kind: &str, table: &str, id: i64
         let _lock = WriteLock::acquire()?;
         remove_old_file(conn, kind, id, &root);
         if let Some(uid) = entity_uid(conn, kind, id) {
-            workspace::remove_secret(ws_id, &uid);
+            crate::vault::remove_items(ws_id, &uid);
         }
     }
     conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id]).map_err(wrap_err)?;
@@ -887,7 +853,7 @@ fn purge_trash_row(conn: &Connection, trash_id: i64) -> Result<(), String> {
         .map_err(wrap_err)?;
     if let Some((ws_id, uid, api_id)) = row {
         conn.execute("UPDATE test_cases SET api_id = 0 WHERE api_id = ?1", params![api_id]).map_err(wrap_err)?;
-        workspace::remove_secret(ws_id, &uid);
+        crate::vault::remove_items(ws_id, &uid);
     }
     conn.execute("DELETE FROM trash_items WHERE id = ?1", params![trash_id]).map_err(wrap_err)?;
     Ok(())
@@ -1127,13 +1093,17 @@ pub fn place_project(conn: &Connection, project_id: i64, ws_id: i64, name: &str)
 /// 把环境移动到指定工作区（导入分享包时用）：清掉原工作区的文件与覆盖，再按新工作区重写。
 pub fn move_env_to_workspace(conn: &Connection, env_id: i64, ws_id: i64) -> Result<(), String> {
     let old = ctx_for_env(conn, env_id);
+    let mut carried: Option<(String, std::collections::BTreeMap<String, String>)> = None;
     if let Some((old_ws, root)) = old {
         if old_ws != ws_id {
             let _lock = WriteLock::acquire()?;
             if let Some(uid) = entity_uid(conn, KIND_ENV, env_id) {
-                if !is_collab_ctx_ws(conn, old_ws) {
-                    workspace::remove_secret(old_ws, &uid);
+                // 覆盖密文的 AAD 绑定工作区 uid：迁移前先解出明文，迁到新工作区后按新 AAD 重新加密
+                let items = crate::vault::read_items(conn, old_ws, &uid)?;
+                if !items.is_empty() {
+                    carried = Some((uid.clone(), items));
                 }
+                crate::vault::remove_items(old_ws, &uid);
             }
             remove_old_file(conn, KIND_ENV, env_id, &root);
         } else {
@@ -1143,19 +1113,13 @@ pub fn move_env_to_workspace(conn: &Connection, env_id: i64, ws_id: i64) -> Resu
     conn.execute("UPDATE environments SET workspace_id = ?1 WHERE id = ?2", params![ws_id, env_id]).map_err(wrap_err)?;
     let uid = ensure_uid(conn, KIND_ENV, env_id);
     entity_uids_insert(conn, KIND_ENV, env_id, &uid, ws_id)?;
+    if let Some((_, items)) = carried {
+        crate::vault::write_items(conn, ws_id, &uid, &items)?;
+    }
     if let Ok(Some(env)) = db::get_environment(conn, env_id) {
         sync_environment(conn, &env);
     }
     Ok(())
-}
-
-fn is_collab_ctx_ws(conn: &Connection, ws_id: i64) -> bool {
-    conn.query_row("SELECT path FROM workspaces WHERE id = ?1", params![ws_id], |r| r.get::<_, String>(0))
-        .optional()
-        .ok()
-        .flatten()
-        .map(|p| workspace::is_collab(Path::new(&p)))
-        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -1210,8 +1174,16 @@ mod tests {
         assert!(!text.contains("tok-secret"), "接口文件中不得含凭据明文");
         assert!(text.contains("用户登录"));
         let uid = entity_uid(&f.conn, KIND_API, api.id).unwrap();
-        let overlay = std::fs::read_to_string(workspace::secrets_path(f.ws_id, &uid)).unwrap();
-        assert!(overlay.contains("tok-secret"));
+        let overlay_raw = std::fs::read_to_string(crate::vault::secret_path(f.ws_id, &uid)).unwrap();
+        assert!(!overlay_raw.contains("tok-secret"), "覆盖文件必须是密文");
+        assert!(overlay_raw.contains("enc:v1:"), "覆盖文件应为 enc:v1 密文格式");
+        let items = crate::vault::read_items(&f.conn, f.ws_id, &uid).unwrap();
+        assert_eq!(items.get("bearer_token").map(String::as_str), Some("tok-secret"));
+        let spec_json: String = f
+            .conn
+            .query_row("SELECT spec FROM apis WHERE id = ?1", rusqlite::params![api.id], |r| r.get(0))
+            .unwrap();
+        assert!(!spec_json.contains("tok-secret"), "数据库索引不得含凭据明文");
         assert!(f.ws_path.join("projects/订单中心/apis/用户中心/folder.json").is_file());
 
         // 用例、用例集、流程、环境都落盘并能经索引重建恢复
@@ -1235,6 +1207,13 @@ mod tests {
         let env_file = f.ws_path.join("environments/默认环境.json");
         let env_text = std::fs::read_to_string(&env_file).unwrap();
         assert!(!env_text.contains("env-secret"), "环境文件不得含密钥明文");
+        let env_vars_raw: String = f
+            .conn
+            .query_row("SELECT vars FROM environments WHERE id = ?1", rusqlite::params![env_id], |r| r.get(0))
+            .unwrap();
+        assert!(!env_vars_raw.contains("env-secret"), "数据库环境变量索引不得含密钥明文");
+        let env_hydrated = crate::db::get_environment(&f.conn, env_id).unwrap().unwrap();
+        assert!(env_hydrated.vars.iter().any(|kv| kv.key == "token" && kv.value == "env-secret"), "读取路径应水合回密钥密文对应明文");
 
         // 直接改盘上文件模拟同事修改，重建索引后数据库随之变化且凭据从覆盖恢复
         let edited = text.replace("用户登录", "用户登录（改）");

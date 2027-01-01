@@ -292,12 +292,20 @@ pub fn file_to_env(file: &FileEnv, secrets: &Value) -> Vec<KeyValue> {
     vars
 }
 
+/// 统一参数写入文件前剥离认证凭据（与接口同口径，值保存在本地加密覆盖）。
+fn strip_shared_auth(shared: &SharedParams) -> SharedParams {
+    let (auth, _) = strip_auth(&shared.auth);
+    let mut out = shared.clone();
+    out.auth = auth;
+    out
+}
+
 pub fn folder_to_file(f: &Folder, uid: &str) -> FileFolder {
-    FileFolder { uid: uid.to_string(), name: f.name.clone(), sort_order: f.sort_order, shared: f.shared.clone() }
+    FileFolder { uid: uid.to_string(), name: f.name.clone(), sort_order: f.sort_order, shared: strip_shared_auth(&f.shared) }
 }
 
 pub fn project_to_file(p: &Project, uid: &str) -> FileProject {
-    FileProject { uid: uid.to_string(), name: p.name.clone(), description: p.description.clone(), shared: p.shared.clone() }
+    FileProject { uid: uid.to_string(), name: p.name.clone(), description: p.description.clone(), shared: strip_shared_auth(&p.shared) }
 }
 
 pub fn mock_to_file(m: &MockRule, uid: &str) -> FileMock {
@@ -477,37 +485,12 @@ pub fn mtime_millis(path: &Path) -> i64 {
 }
 
 // ---------------------------------------------------------------------------
-// 本地凭据覆盖：<数据目录>/local-secrets/<工作区 id>/<实体 uid>.json
+// 本地凭据覆盖目录：<数据目录>/local-secrets/<工作区 id>/<实体 uid>.secret
+//（具体文件的加解密与读写由 crate::vault 负责）
 // ---------------------------------------------------------------------------
 
 pub fn secrets_dir(workspace_id: i64) -> PathBuf {
     crate::runtime::data_info().root.join("local-secrets").join(workspace_id.to_string())
-}
-
-pub fn secrets_path(workspace_id: i64, uid: &str) -> PathBuf {
-    secrets_dir(workspace_id).join(format!("{uid}.json"))
-}
-
-pub fn load_secret(workspace_id: i64, uid: &str) -> Value {
-    let path = secrets_path(workspace_id, uid);
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .unwrap_or(Value::Null)
-}
-
-pub fn save_secret(workspace_id: i64, uid: &str, value: &Value) -> Result<(), String> {
-    if value.as_object().map(|m| m.is_empty()).unwrap_or(true) {
-        // 没有需要保留的凭据时清掉旧覆盖，避免残留
-        let _ = std::fs::remove_file(secrets_path(workspace_id, uid));
-        return Ok(());
-    }
-    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
-    atomic_write(&secrets_path(workspace_id, uid), text.as_bytes())
-}
-
-pub fn remove_secret(workspace_id: i64, uid: &str) {
-    let _ = std::fs::remove_file(secrets_path(workspace_id, uid));
 }
 
 // ---------------------------------------------------------------------------

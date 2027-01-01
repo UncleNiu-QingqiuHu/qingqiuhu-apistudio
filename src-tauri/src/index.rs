@@ -88,9 +88,8 @@ impl<'a> Upserter<'a> {
 
 fn upsert_env(conn: &Connection, ups: &Upserter, root: &Path, rel: &str, file: &FileEnv) -> Result<i64, String> {
     let existing = find_local(conn, KIND_ENV, &file.uid);
-    let secrets = workspace::load_secret(ups.ws_id, &file.uid);
-    let vars = workspace::file_to_env(file, &secrets);
-    let vars_json = serde_json::to_string(&vars).map_err(wrap)?;
+    // 索引只保存剥离后的定义；凭据值保留在本地加密覆盖，由读取路径水合
+    let vars_json = serde_json::to_string(&file.vars).map_err(wrap)?;
     let name = file.name.trim().to_string();
     let name = if name.is_empty() { "未命名环境".to_string() } else { name };
     let mut final_name = name.clone();
@@ -136,7 +135,23 @@ fn upsert_env(conn: &Connection, ups: &Upserter, root: &Path, rel: &str, file: &
 fn upsert_project(conn: &Connection, ups: &Upserter, root: &Path, dir_name: &str, file: &FileProject, rel: &str) -> Result<i64, String> {
     let existing = find_local(conn, KIND_PROJECT, &file.uid);
     let t = now();
-    let shared = serde_json::to_string(&file.shared).map_err(wrap)?;
+    // 统一参数中的认证字段只进加密覆盖：旧版本文件若含明文字段，在此迁移并把文件改写为剥离形态
+    let (stored_shared, own_secrets) = crate::vault::strip_shared(&file.shared);
+    if !own_secrets.is_empty() && crate::vault::workspace_uid(conn, ups.ws_id).is_some() {
+        if let Ok(merged) = crate::vault::read_items(conn, ups.ws_id, &file.uid) {
+            let mut merged = merged;
+            for (k, v) in &own_secrets {
+                merged.insert(k.clone(), v.clone());
+            }
+            let _ = crate::vault::write_items(conn, ups.ws_id, &file.uid, &merged);
+            let mut clean = file.clone();
+            clean.shared = stored_shared.clone();
+            if let Ok(content) = crate::workspace::to_canonical_json(&clean) {
+                let _ = crate::workspace::atomic_write(&root.join(rel), content.as_bytes());
+            }
+        }
+    }
+    let shared = serde_json::to_string(&stored_shared).map_err(wrap)?;
     let name = if file.name.trim().is_empty() { "未命名项目".to_string() } else { file.name.trim().to_string() };
     let id = match existing {
         Some(id) => {
@@ -163,7 +178,24 @@ fn upsert_project(conn: &Connection, ups: &Upserter, root: &Path, dir_name: &str
 fn upsert_folder(conn: &Connection, ups: &Upserter, root: &Path, project_id: i64, parent_id: i64, rel_dir: &str, file: &FileFolder) -> Result<i64, String> {
     let existing = find_local(conn, KIND_FOLDER, &file.uid);
     let t = now();
-    let shared = serde_json::to_string(&file.shared).map_err(wrap)?;
+    // 同项目：旧版本文件里统一参数的认证明文迁移到加密覆盖并回写剥离后的文件
+    let rel_path = format!("{rel_dir}/folder.json");
+    let (stored_shared, own_secrets) = crate::vault::strip_shared(&file.shared);
+    if !own_secrets.is_empty() && crate::vault::workspace_uid(conn, ups.ws_id).is_some() {
+        if let Ok(items) = crate::vault::read_items(conn, ups.ws_id, &file.uid) {
+            let mut merged = items;
+            for (k, v) in &own_secrets {
+                merged.insert(k.clone(), v.clone());
+            }
+            let _ = crate::vault::write_items(conn, ups.ws_id, &file.uid, &merged);
+            let mut clean = file.clone();
+            clean.shared = stored_shared.clone();
+            if let Ok(content) = crate::workspace::to_canonical_json(&clean) {
+                let _ = crate::workspace::atomic_write(&root.join(&rel_path), content.as_bytes());
+            }
+        }
+    }
+    let shared = serde_json::to_string(&stored_shared).map_err(wrap)?;
     let name = if file.name.trim().is_empty() { "未命名目录".to_string() } else { file.name.trim().to_string() };
     let id = match existing {
         Some(id) => {
@@ -183,16 +215,14 @@ fn upsert_folder(conn: &Connection, ups: &Upserter, root: &Path, project_id: i64
             conn.last_insert_rowid()
         }
     };
-    let rel = format!("{rel_dir}/folder.json");
-    ups.touch(KIND_FOLDER, id, &file.uid, &rel, root);
+    ups.touch(KIND_FOLDER, id, &file.uid, &rel_path, root);
     Ok(id)
 }
 
 fn upsert_api(conn: &Connection, ups: &Upserter, root: &Path, project_id: i64, folder_id: i64, rel: &str, file: &FileApi) -> Result<i64, String> {
     let existing = find_local(conn, KIND_API, &file.uid);
-    let secrets = workspace::load_secret(ups.ws_id, &file.uid);
-    let spec = workspace::file_to_api(file, &secrets);
-    let spec_json = serde_json::to_string(&spec).map_err(wrap)?;
+    // 索引只保存剥离后的定义；凭据值保留在本地加密覆盖，由读取路径水合
+    let spec_json = serde_json::to_string(&file.spec).map_err(wrap)?;
     let status = if file.status.trim().is_empty() { "developing".to_string() } else { file.status.clone() };
     let name = if file.name.trim().is_empty() { "未命名接口".to_string() } else { file.name.trim().to_string() };
     let t = now();

@@ -137,6 +137,8 @@ function defaultSettings(): AppSettings {
       context_tokens: 600000,
     },
     mock_port: 3658,
+    mcp_expose_secrets: false,
+    settings_warning: "",
   };
 }
 

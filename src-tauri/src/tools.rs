@@ -64,7 +64,7 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "get_api",
-            description: "读取一个接口的完整定义：方法、URL、query、headers、cookies、认证、body、预/后脚本、断言。",
+            description: "读取一个接口的完整定义：方法、URL、query、headers、cookies、认证、body、预/后脚本、断言。凭据字段（认证五项与环境 secret 变量）默认以 ****** 脱敏返回，不会暴露明文。",
             input_schema: json!({
                 "type": "object",
                 "properties": { "api_id": { "type": "integer" } },
@@ -159,7 +159,7 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "list_environments",
-            description: "列出所有环境及变量。",
+            description: "列出所有环境及变量；标记 secret 的变量值默认以 ****** 脱敏返回。",
             input_schema: json!({ "type": "object", "properties": {} }),
         },
         ToolSpec {
@@ -214,13 +214,14 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "generate_code",
-            description: "把接口或临时请求生成为指定语言的调用代码（curl/fetch/axios/python/rust/go）。",
+            description: "把接口或临时请求生成为指定语言的调用代码（curl/fetch/axios/python/rust/go）。默认以 {{变量}} 占位输出、不展开凭据；仅当本地设置开启允许 MCP 读取明文且显式传 resolve_secrets=true 时才展开实际值。",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "api_id": { "type": "integer" },
                     "language": { "type": "string", "enum": ["curl", "fetch", "axios", "python", "rust", "go"] },
-                    "env_id": { "type": "integer" }
+                    "env_id": { "type": "integer" },
+                    "resolve_secrets": { "type": "boolean", "default": false, "description": "是否展开凭据实际值（默认否，受本地明文开关约束）" }
                 },
                 "required": ["api_id", "language"]
             }),
@@ -239,7 +240,7 @@ pub fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "parse_curl",
-            description: "解析 curl 命令为请求规格（method/url/headers/query/body/auth）。",
+            description: "解析 curl 命令为请求规格（method/url/headers/query/body/auth）；返回里的认证凭据默认脱敏为 ******。",
             input_schema: json!({
                 "type": "object",
                 "properties": { "command": { "type": "string" } },
@@ -301,7 +302,9 @@ fn parse_kv_list(v: &Value) -> Option<Vec<KeyValue>> {
                         Some(other) => other.to_string(),
                     };
                     let enabled = item.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true);
-                    Some(KeyValue { key: key.to_string(), value, enabled, description: String::new(), ..Default::default() })
+                    let secret = item.get("secret").and_then(|e| e.as_bool()).unwrap_or(false);
+                    let description = item.get("description").and_then(|d| d.as_str()).unwrap_or("").to_string();
+                    Some(KeyValue { key: key.to_string(), value, enabled, description, secret, ..Default::default() })
                 })
                 .collect(),
         ),
@@ -415,7 +418,24 @@ fn apply_spec_patch(spec: &mut RequestSpec, args: &Value) {
 // 工具执行
 // ---------------------------------------------------------------------------
 
+/// 读取类且可能携带凭据的工具：仅当本地设置开启 `mcp_expose_secrets` 时允许返回明文。
+fn is_secret_read_tool(name: &str) -> bool {
+    matches!(name, "get_api" | "list_environments" | "parse_curl" | "generate_code")
+}
+
+/// 工具入口：统一在出口做凭据脱敏；默认所有工具返回值都会经过 `redact::scrub`，
+/// 只有显式开启本地开关后，读取类工具才返回未脱敏结果。
 pub async fn dispatch(core: &Arc<Core>, name: &str, args: &Value) -> Result<Value, String> {
+    let expose = core.settings().map(|s| s.mcp_expose_secrets).unwrap_or(false);
+    let keep_raw = expose && is_secret_read_tool(name);
+    let mut value = dispatch_raw(core, name, args).await?;
+    if !keep_raw {
+        crate::redact::scrub(&mut value);
+    }
+    Ok(value)
+}
+
+async fn dispatch_raw(core: &Arc<Core>, name: &str, args: &Value) -> Result<Value, String> {
     match name {
         "list_projects" => {
             let conn = core.db.lock().map_err(|e| e.to_string())?;
@@ -621,13 +641,34 @@ pub async fn dispatch(core: &Arc<Core>, name: &str, args: &Value) -> Result<Valu
             let id = arg_i64(args, "api_id").ok_or("缺少参数 api_id")?;
             let lang = arg_str(args, "language").ok_or("缺少参数 language")?;
             let env_id = arg_i64(args, "env_id").unwrap_or(0);
+            let resolve = arg_bool(args, "resolve_secrets", false);
             let settings = core.settings()?;
             let conn = core.db.lock().map_err(|e| e.to_string())?;
             let api = db::get_api(&conn, id).map_err(|e| e.to_string())?.ok_or_else(|| format!("接口 {id} 不存在"))?;
             let env = runner::resolve_env(&conn, &settings, env_id)?;
-            let vars = crate::variables::merge_vars(&settings.global_vars, &env.vars, &[]);
-            let code = convert::generate_code(&api.spec, &vars, &lang)?;
-            Ok(json!({ "language": lang, "code": code }))
+            let (spec, vars) = if resolve && settings.mcp_expose_secrets {
+                let vars = crate::variables::merge_vars(&settings.global_vars, &env.vars, &[]);
+                (api.spec.clone(), vars)
+            } else {
+                // 默认占位模式：凭据字段与 secret 变量都以 {{变量}} 保留，不展开实际值
+                let mut spec = api.spec.clone();
+                crate::vault::placeholder_auth(&mut spec.auth);
+                let placeholder_vars: Vec<KeyValue> = env
+                    .vars
+                    .iter()
+                    .map(|kv| {
+                        let mut kv = kv.clone();
+                        if kv.secret && kv.enabled && !kv.value.is_empty() {
+                            kv.value = format!("{{{{{}}}}}", kv.key);
+                        }
+                        kv
+                    })
+                    .collect();
+                let vars = crate::variables::merge_vars(&settings.global_vars, &placeholder_vars, &[]);
+                (spec, vars)
+            };
+            let code = convert::generate_code(&spec, &vars, &lang)?;
+            Ok(json!({ "language": lang, "code": code, "secrets_resolved": resolve && settings.mcp_expose_secrets }))
         }
         "import_openapi" => {
             let content = arg_str(args, "content").ok_or("缺少参数 content")?;

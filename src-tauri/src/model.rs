@@ -802,6 +802,11 @@ pub struct AppSettings {
     pub global_vars: Vec<KeyValue>,
     pub agent: AgentConfig,
     pub mock_port: u16,
+    /// MCP 读取类工具是否允许返回明文凭据；默认关闭，仅由用户在设置页显式开启。
+    pub mcp_expose_secrets: bool,
+    /// 本机凭据解密告警（仅运行期返回给界面，不持久化）：模型 API Key 无法解密时给出可读提示。
+    #[serde(default)]
+    pub settings_warning: String,
 }
 
 impl Default for AppSettings {
@@ -816,6 +821,8 @@ impl Default for AppSettings {
             global_vars: Vec::new(),
             agent: AgentConfig::default(),
             mock_port: 3658,
+            mcp_expose_secrets: false,
+            settings_warning: String::new(),
         }
     }
 }

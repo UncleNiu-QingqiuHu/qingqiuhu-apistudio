@@ -6,9 +6,11 @@ use rusqlite::{params, Connection, OptionalExtension, Result};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+use std::collections::BTreeMap;
+
 use crate::model::*;
 
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 9;
 
 /// 内置示例接口的目录名与 meta 标记键。
 ///
@@ -177,76 +179,6 @@ pub(crate) fn write_tx<T>(conn: &Connection, mut f: impl FnMut(&Connection) -> R
         }
     }
     unreachable!("重试循环最后一次必然直接返回")
-}
-
-fn has_table(conn: &Connection, table: &str) -> Result<bool> {
-    let n: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
-        params![table],
-        |r| r.get(0),
-    )?;
-    Ok(n > 0)
-}
-
-fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
-    let n: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
-        params![table, column],
-        |r| r.get(0),
-    )?;
-    Ok(n > 0)
-}
-
-struct LegacyApi {
-    name: String,
-    method: String,
-    url: String,
-    headers: Vec<KeyValue>,
-    query: Vec<KeyValue>,
-    body: String,
-    body_type: String,
-    updated_at: String,
-}
-
-struct LegacyData {
-    apis: Vec<LegacyApi>,
-    env_vars: Vec<KeyValue>,
-}
-
-fn read_legacy(conn: &Connection) -> Result<LegacyData> {
-    let mut apis = Vec::new();
-    {
-        let mut stmt = conn.prepare(
-            "SELECT name, method, url, headers, query, body, body_type, updated_at FROM apis ORDER BY id ASC",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            let headers: String = row.get(3)?;
-            let query: String = row.get(4)?;
-            Ok(LegacyApi {
-                name: row.get(0)?,
-                method: row.get(1)?,
-                url: row.get(2)?,
-                headers: from_json(&headers),
-                query: from_json(&query),
-                body: row.get(5)?,
-                body_type: row.get(6)?,
-                updated_at: row.get(7)?,
-            })
-        })?;
-        for r in rows {
-            apis.push(r?);
-        }
-    }
-    let mut env_vars: Vec<KeyValue> = Vec::new();
-    if has_table(conn, "envs")? {
-        let raw: Option<String> = conn
-            .query_row("SELECT vars FROM envs WHERE name = 'default'", [], |r| r.get(0))
-            .optional()?;
-        if let Some(raw) = raw {
-            env_vars = from_json(&raw);
-        }
-    }
-    Ok(LegacyData { apis, env_vars })
 }
 
 fn create_schema(conn: &Connection) -> Result<()> {
@@ -652,62 +584,6 @@ fn seed_examples(conn: &Connection, project_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// 旧库升级：还没有示例标记的数据库补种一次示例——已有「示例接口」根目录时登记它，
-/// 否则给第一个项目写入示例接口与配套 Mock 规则，并补齐示例依赖的默认环境变量。
-/// 已有标记的库（含用户已删除示例的库）直接跳过，不重复写入。
-fn ensure_examples(conn: &Connection) -> Result<()> {
-    if meta_get(conn, META_EXAMPLES_SEEDED)?.is_some() {
-        return Ok(());
-    }
-    let existing: Option<(i64, i64)> = conn
-        .query_row(
-            "SELECT f.project_id, f.id FROM folders f JOIN projects p ON p.id = f.project_id
-             WHERE f.parent_id = 0 AND f.name = ?1 ORDER BY f.id ASC LIMIT 1",
-            params![EXAMPLES_FOLDER_NAME],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    if let Some((_, folder_id)) = existing {
-        meta_set(conn, META_EXAMPLES_FOLDER_ID, &folder_id.to_string())?;
-    } else {
-        let project_id: Option<i64> = conn
-            .query_row("SELECT id FROM projects ORDER BY id ASC LIMIT 1", [], |r| r.get(0))
-            .optional()?;
-        if let Some(project_id) = project_id {
-            seed_examples(conn, project_id)?;
-            ensure_example_env_vars(conn)?;
-        }
-    }
-    meta_set(conn, META_EXAMPLES_SEEDED, "1")?;
-    Ok(())
-}
-
-/// 旧库补种示例时，保证默认环境里存在示例接口引用的 `baseUrl` 与 `token` 变量（缺哪个补哪个）。
-fn ensure_example_env_vars(conn: &Connection) -> Result<()> {
-    let Some((env_id, raw)) = conn
-        .query_row("SELECT id, vars FROM environments ORDER BY id ASC LIMIT 1", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
-        .optional()?
-    else {
-        return Ok(());
-    };
-    let mut vars: Vec<KeyValue> = from_json(&raw);
-    let mut changed = false;
-    for (key, value, description) in [
-        ("baseUrl", format!("http://127.0.0.1:{}", AppSettings::default().mock_port), "内置 Mock 服务地址，启动 Mock 服务后示例接口可直接发送"),
-        ("token", "demo-token".to_string(), "示例登录态令牌，供「当前登录用户」示例接口引用"),
-    ] {
-        if !vars.iter().any(|v| v.key == key) {
-            vars.push(KeyValue { key: key.into(), value, enabled: true, description: description.into(), ..Default::default() });
-            changed = true;
-        }
-    }
-    if changed {
-        let t = now();
-        conn.execute("UPDATE environments SET vars = ?1, updated_at = ?2 WHERE id = ?3", params![to_json(&vars), t, env_id])?;
-    }
-    Ok(())
-}
-
 /// 置顶示例目录所属的项目与目录 id：`(project_id, folder_id)`。
 /// 目录被删除（或库内没有示例）时返回 `None`，前端据此隐藏置顶示例区。
 pub fn examples_folder_info(conn: &Connection) -> Result<Option<(i64, i64)>> {
@@ -725,40 +601,6 @@ pub fn examples_folder_info(conn: &Connection) -> Result<Option<(i64, i64)>> {
     .optional()
 }
 
-fn migrate_legacy(conn: &Connection, legacy: LegacyData) -> Result<()> {
-    write_tx(conn, |tx| {
-        tx.execute_batch("DROP TABLE IF EXISTS apis; DROP TABLE IF EXISTS envs;")?;
-        create_schema(tx)?;
-        seed_defaults(tx, false)?;
-        let project_id: i64 = tx.query_row("SELECT id FROM projects ORDER BY id ASC LIMIT 1", [], |r| r.get(0))?;
-        let t = now();
-        for api in &legacy.apis {
-            let spec = RequestSpec {
-                method: api.method.clone(),
-                url: api.url.clone(),
-                headers: api.headers.clone(),
-                query: api.query.clone(),
-                body: api.body.clone(),
-                body_type: api.body_type.clone(),
-                ..Default::default()
-            };
-            tx.execute(
-                "INSERT INTO apis (project_id, folder_id, name, description, sort_order, spec, created_at, updated_at)
-                 VALUES (?1, 0, ?2, '', 0, ?3, ?4, ?5)",
-                params![project_id, api.name, to_json(&spec), api.updated_at, api.updated_at],
-            )?;
-        }
-        if !legacy.env_vars.is_empty() {
-            let env_id: i64 = tx.query_row("SELECT id FROM environments ORDER BY id ASC LIMIT 1", [], |r| r.get(0))?;
-            tx.execute(
-                "UPDATE environments SET vars = ?1, updated_at = ?2 WHERE id = ?3",
-                params![to_json(&legacy.env_vars), t, env_id],
-            )?;
-        }
-        Ok(())
-    })
-}
-
 /// 内存数据库（测试用）：schema 与默认数据与磁盘库一致（无工作区）。
 pub fn init_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
@@ -771,12 +613,30 @@ pub fn init_memory() -> Result<Connection> {
 /// 打开数据库并完成 schema 初始化。没有历史用户：结构版本不同的旧库直接弃用重建索引，
 /// 同步数据以工作区文件为准；首次启动时创建默认工作区并把种子项目与环境落成文件。
 pub fn init(path: &Path) -> Result<Connection> {
+    let mut legacy_ai_key = String::new();
     if path.exists() {
         let ver: i64 = Connection::open(path)
             .ok()
             .and_then(|c| c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).ok())
             .unwrap_or(0);
         if ver != SCHEMA_VERSION && ver != 0 {
+            // 结构版本不同的旧库整体弃用重建：删除前先把旧设置里的模型 API Key 取出来，
+            // 重建完成后写入加密覆盖，用户无需重新填写（旧版本为明文存储）。
+            if let Ok(old) = Connection::open(path) {
+                if let Ok(Some(raw)) = old
+                    .query_row("SELECT value FROM meta WHERE key = 'settings'", [], |r| r.get::<_, String>(0))
+                    .optional()
+                {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        legacy_ai_key = v
+                            .get("agent")
+                            .and_then(|a| a.get("api_key"))
+                            .and_then(|k| k.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                    }
+                }
+            }
             let _ = std::fs::remove_file(path);
             let _ = std::fs::remove_file(format!("{}-wal", path.display()));
             let _ = std::fs::remove_file(format!("{}-shm", path.display()));
@@ -784,7 +644,7 @@ pub fn init(path: &Path) -> Result<Connection> {
     }
     let conn = Connection::open(path)?;
     conn.execute_batch(
-        "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 15000;",
+        "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 15000; PRAGMA secure_delete = ON;",
     )?;
     write_tx(&conn, |tx| create_schema(tx))?;
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -793,6 +653,17 @@ pub fn init(path: &Path) -> Result<Connection> {
         write_tx(&conn, |tx| seed_defaults(tx, true))?;
     }
     crate::store::bootstrap_workspace(&conn).map_err(plain_err)?;
+    if !legacy_ai_key.trim().is_empty() {
+        let mut migrated = get_settings(&conn)?;
+        migrated.agent.api_key = legacy_ai_key;
+        if let Err(e) = save_settings(&conn, &migrated) {
+            eprintln!("[apistudio] 旧库模型 API Key 迁移加密失败: {e}");
+        }
+    }
+    // 把旧版本遗留的明文 local-secrets/*.json 迁移为加密覆盖；失败时保留原文件，下次启动重试
+    if let Err(e) = crate::vault::migrate_legacy(&conn) {
+        eprintln!("[apistudio] 遗留明文凭据覆盖迁移未完成: {e}");
+    }
     Ok(conn)
 }
 
@@ -800,19 +671,94 @@ pub fn init(path: &Path) -> Result<Connection> {
 // 设置
 // ---------------------------------------------------------------------------
 
+/// 数据库是否为内存库（内存库只存在于进程内，不落盘，也不启用加密覆盖）。
+fn is_memory_db(conn: &Connection) -> bool {
+    let file: Option<String> = conn
+        .query_row("PRAGMA database_list", [], |r| r.get::<_, String>(2))
+        .optional()
+        .ok()
+        .flatten();
+    file.map(|f| f.is_empty()).unwrap_or(true)
+}
+
+/// 读取本库的设置凭据作用域 uid（不存在返回 None，不创建）。
+fn settings_scope_uid(conn: &Connection) -> Result<Option<String>> {
+    let raw = meta_get(conn, "vault_scope_uid")?;
+    Ok(raw.filter(|s| !s.is_empty()))
+}
+
+/// 生成并持久化本库的设置凭据作用域 uid（AAD 与覆盖文件名的一部分）。
+fn ensure_settings_scope_uid(conn: &Connection) -> Result<String> {
+    if let Some(uid) = settings_scope_uid(conn)? {
+        return Ok(uid);
+    }
+    let uid = crate::workspace::new_uid();
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES ('vault_scope_uid', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![uid],
+    )?;
+    Ok(uid)
+}
+
 pub fn get_settings(conn: &Connection) -> Result<AppSettings> {
     let raw: Option<String> = conn
         .query_row("SELECT value FROM meta WHERE key = 'settings'", [], |r| r.get(0))
         .optional()?;
-    let settings = raw.and_then(|s| serde_json::from_str::<AppSettings>(&s).ok()).unwrap_or_default();
+    let mut settings = raw.and_then(|s| serde_json::from_str::<AppSettings>(&s).ok()).unwrap_or_default();
+    settings.settings_warning.clear();
+    if !is_memory_db(conn) {
+        if let Some(scope) = settings_scope_uid(conn)? {
+            match crate::vault::read_settings_items(&scope) {
+                Ok(items) => {
+                    if let Some(key) = items.get(crate::vault::SETTINGS_API_KEY_FIELD) {
+                        if !key.is_empty() {
+                            settings.agent.api_key = key.clone();
+                        }
+                    }
+                }
+                Err(e) => {
+                    // 不阻断启动：留空 API Key 并把明确告警带给界面，绝不回退明文或生成新密钥覆盖
+                    eprintln!("[apistudio] 模型 API Key 解密失败: {e}");
+                    settings.agent.api_key.clear();
+                    settings.settings_warning =
+                        format!("模型 API Key 无法解密（{e}），请在设置页「凭据保护」清除本工作区凭据后重新录入。");
+                }
+            }
+        }
+    }
     Ok(settings)
 }
 
 pub fn save_settings(conn: &Connection, s: &AppSettings) -> Result<()> {
+    let mut stored = s.clone();
+    stored.settings_warning.clear();
+    let api_key = std::mem::take(&mut stored.agent.api_key);
+    if !is_memory_db(conn) {
+        let scope = ensure_settings_scope_uid(conn)?;
+        match crate::vault::read_settings_items(&scope) {
+            Ok(mut items) => {
+                if api_key.trim().is_empty() {
+                    items.remove(crate::vault::SETTINGS_API_KEY_FIELD);
+                } else {
+                    items.insert(crate::vault::SETTINGS_API_KEY_FIELD.to_string(), api_key);
+                }
+                crate::vault::write_settings_items(&scope, &items).map_err(plain_err)?;
+            }
+            Err(e) if !api_key.trim().is_empty() => {
+                // 已有密文无法读取时拒绝写入新 Key，避免生成新主密钥覆盖或静默丢失
+                return Err(plain_err(e));
+            }
+            Err(e) => {
+                // 仅保存其它设置项：保留原有密文不动，下次读取仍会给出告警
+                eprintln!("[apistudio] 保存设置时跳过模型 API Key（原有密文不可解密）: {e}");
+            }
+        }
+    }
     conn.execute(
         "INSERT INTO meta (key, value) VALUES ('settings', ?1)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![to_json(s)],
+        params![to_json(&stored)],
     )?;
     Ok(())
 }
@@ -837,17 +783,32 @@ pub fn list_projects(conn: &Connection) -> Result<Vec<Project>> {
     let mut stmt = conn.prepare(
         "SELECT id, name, description, shared, created_at, updated_at FROM projects ORDER BY updated_at DESC, id ASC",
     )?;
-    let rows = stmt.query_map([], row_to_project)?;
-    rows.collect()
+    let rows: Vec<Project> = stmt.query_map([], row_to_project)?.collect::<Result<Vec<_>>>()?;
+    let mut out = Vec::with_capacity(rows.len());
+    for mut p in rows {
+        let ws_id = project_workspace_id(conn, p.id);
+        crate::vault::hydrate_project(conn, ws_id, &mut p).map_err(plain_err)?;
+        out.push(p);
+    }
+    Ok(out)
 }
 
 pub fn get_project(conn: &Connection, id: i64) -> Result<Option<Project>> {
-    conn.query_row(
-        "SELECT id, name, description, shared, created_at, updated_at FROM projects WHERE id = ?1",
-        params![id],
-        row_to_project,
-    )
-    .optional()
+    let p = conn
+        .query_row(
+            "SELECT id, name, description, shared, created_at, updated_at FROM projects WHERE id = ?1",
+            params![id],
+            row_to_project,
+        )
+        .optional()?;
+    match p {
+        Some(mut p) => {
+            let ws_id = project_workspace_id(conn, id);
+            crate::vault::hydrate_project(conn, ws_id, &mut p).map_err(plain_err)?;
+            Ok(Some(p))
+        }
+        None => Ok(None),
+    }
 }
 
 pub fn save_project(conn: &Connection, p: &Project) -> Result<Project> {
@@ -859,15 +820,23 @@ pub fn save_project(conn: &Connection, p: &Project) -> Result<Project> {
     let mut saved = p.clone();
     saved.name = name.clone();
     saved.updated_at = t.clone();
+    let mut overlay: Option<(i64, BTreeMap<String, String>, SharedParams)> = None;
     if p.id == 0 {
         let ws_id = crate::store::default_workspace_id(conn);
         let dir = if ws_id != 0 { crate::store::project_dir_name(conn, ws_id, &name, 0) } else { String::new() };
+        // 统一参数中的认证凭据剥离到加密覆盖；无工作区（内存库）保持原样
+        let scoped = crate::vault::workspace_uid(conn, ws_id).is_some();
+        let (stored_shared, own) = if scoped { crate::vault::strip_shared(&p.shared) } else { (p.shared.clone(), BTreeMap::new()) };
         conn.execute(
             "INSERT INTO projects (name, description, shared, workspace_id, dir_name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![saved.name, p.description, to_json(&saved.shared), ws_id, dir, t, saved.updated_at],
+            params![saved.name, p.description, to_json(&stored_shared), ws_id, dir, t, saved.updated_at],
         )?;
         saved.id = conn.last_insert_rowid();
         saved.created_at = t;
+        saved.shared = stored_shared.clone();
+        if scoped {
+            overlay = Some((ws_id, own, stored_shared));
+        }
     } else {
         // 统一参数只由 set_project_shared 维护，改名 / 改描述时保留库中原值，避免被默认空值覆盖
         let (ws_id, old_dir): (i64, String) = conn
@@ -887,21 +856,47 @@ pub fn save_project(conn: &Connection, p: &Project) -> Result<Project> {
             params![saved.name, p.description, dir, saved.updated_at, p.id],
         )?;
     }
+    if let Some((ws_id, own, stored_shared)) = overlay {
+        let uid = crate::store::ensure_uid(conn, crate::store::KIND_PROJECT, saved.id);
+        let merged = crate::vault::merge_items(conn, ws_id, &uid, &own).map_err(plain_err)?;
+        crate::vault::write_items(conn, ws_id, &uid, &merged).map_err(plain_err)?;
+        let mut stored = saved.clone();
+        stored.shared = stored_shared;
+        let _ = crate::store::sync_project(conn, &stored);
+        saved.shared = p.shared.clone();
+        return Ok(saved);
+    }
     let _ = crate::store::sync_project(conn, &saved);
     Ok(saved)
 }
 
 /// 更新项目级统一参数。
 pub fn set_project_shared(conn: &Connection, id: i64, shared: &SharedParams) -> Result<Option<Project>> {
+    let ws_id = project_workspace_id(conn, id);
+    let scoped = crate::vault::workspace_uid(conn, ws_id).is_some();
+    let (stored_shared, own) = if scoped { crate::vault::strip_shared(shared) } else { (shared.clone(), BTreeMap::new()) };
     conn.execute(
         "UPDATE projects SET shared = ?1, updated_at = ?2 WHERE id = ?3",
-        params![to_json(shared), now(), id],
+        params![to_json(&stored_shared), now(), id],
     )?;
+    if scoped {
+        let uid = crate::store::ensure_uid(conn, crate::store::KIND_PROJECT, id);
+        let mut items = crate::vault::read_items(conn, ws_id, &uid).map_err(plain_err)?;
+        for f in crate::vault::AUTH_FIELDS {
+            items.remove(f);
+        }
+        for (k, v) in own {
+            if !v.is_empty() {
+                items.insert(k, v);
+            }
+        }
+        crate::vault::write_items(conn, ws_id, &uid, &items).map_err(plain_err)?;
+    }
     let updated = get_project(conn, id)?;
     if let Some(p) = updated.as_ref() {
-        let mut safe = p.clone();
-        safe.shared = crate::workspace::sanitize_shared(&p.shared);
-        let _ = crate::store::sync_project(conn, &safe);
+        let mut stored = p.clone();
+        stored.shared = stored_shared;
+        let _ = crate::store::sync_project(conn, &stored);
     }
     Ok(updated)
 }
@@ -933,17 +928,30 @@ pub fn list_folders(conn: &Connection, project_id: i64) -> Result<Vec<Folder>> {
         "SELECT id, project_id, parent_id, name, sort_order, shared, created_at, updated_at
          FROM folders WHERE project_id = ?1 ORDER BY sort_order ASC, id ASC",
     )?;
-    let rows = stmt.query_map(params![project_id], row_to_folder)?;
-    rows.collect()
+    let rows: Vec<Folder> = stmt.query_map(params![project_id], row_to_folder)?.collect::<Result<Vec<_>>>()?;
+    let mut out = Vec::with_capacity(rows.len());
+    for mut f in rows {
+        crate::vault::hydrate_folder(conn, &mut f).map_err(plain_err)?;
+        out.push(f);
+    }
+    Ok(out)
 }
 
 pub fn get_folder(conn: &Connection, id: i64) -> Result<Option<Folder>> {
-    conn.query_row(
-        "SELECT id, project_id, parent_id, name, sort_order, shared, created_at, updated_at FROM folders WHERE id = ?1",
-        params![id],
-        row_to_folder,
-    )
-    .optional()
+    let f = conn
+        .query_row(
+            "SELECT id, project_id, parent_id, name, sort_order, shared, created_at, updated_at FROM folders WHERE id = ?1",
+            params![id],
+            row_to_folder,
+        )
+        .optional()?;
+    match f {
+        Some(mut f) => {
+            crate::vault::hydrate_folder(conn, &mut f).map_err(plain_err)?;
+            Ok(Some(f))
+        }
+        None => Ok(None),
+    }
 }
 
 pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
@@ -955,14 +963,22 @@ pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
     let mut saved = f.clone();
     saved.name = name;
     saved.updated_at = t.clone();
+    let mut overlay: Option<(i64, BTreeMap<String, String>, SharedParams)> = None;
     if f.id == 0 {
+        let ws_id = crate::store::project_ws_id(conn, f.project_id);
+        let scoped = crate::vault::workspace_uid(conn, ws_id).is_some();
+        let (stored_shared, own) = if scoped { crate::vault::strip_shared(&f.shared) } else { (f.shared.clone(), BTreeMap::new()) };
         conn.execute(
             "INSERT INTO folders (project_id, parent_id, name, sort_order, shared, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![f.project_id, f.parent_id, saved.name, f.sort_order, to_json(&saved.shared), t, saved.updated_at],
+            params![f.project_id, f.parent_id, saved.name, f.sort_order, to_json(&stored_shared), t, saved.updated_at],
         )?;
         saved.id = conn.last_insert_rowid();
         saved.created_at = t;
+        saved.shared = stored_shared.clone();
+        if scoped {
+            overlay = Some((ws_id, own, stored_shared));
+        }
     } else {
         // 统一参数只由 set_folder_shared 维护，移动 / 重命名时保留库中原值
         conn.execute(
@@ -974,6 +990,17 @@ pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
             saved.created_at = old.created_at;
         }
     }
+    if let Some((ws_id, own, stored_shared)) = overlay {
+        let uid = crate::store::ensure_uid(conn, crate::store::KIND_FOLDER, saved.id);
+        let merged = crate::vault::merge_items(conn, ws_id, &uid, &own).map_err(plain_err)?;
+        crate::vault::write_items(conn, ws_id, &uid, &merged).map_err(plain_err)?;
+        let mut stored = saved.clone();
+        stored.shared = stored_shared;
+        let _ = normalize_sibling_order(conn, "folders", "folder", stored.project_id, "parent_id", stored.parent_id);
+        let _ = crate::store::sync_folder(conn, &stored);
+        saved.shared = f.shared.clone();
+        return Ok(saved);
+    }
     let _ = normalize_sibling_order(conn, "folders", "folder", saved.project_id, "parent_id", saved.parent_id);
     let _ = crate::store::sync_folder(conn, &saved);
     Ok(saved)
@@ -981,15 +1008,38 @@ pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
 
 /// 更新目录级统一参数。
 pub fn set_folder_shared(conn: &Connection, id: i64, shared: &SharedParams) -> Result<Option<Folder>> {
+    let ws_id: i64 = conn
+        .query_row(
+            "SELECT p.workspace_id FROM folders f JOIN projects p ON p.id = f.project_id WHERE f.id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0);
+    let scoped = crate::vault::workspace_uid(conn, ws_id).is_some();
+    let (stored_shared, own) = if scoped { crate::vault::strip_shared(shared) } else { (shared.clone(), BTreeMap::new()) };
     conn.execute(
         "UPDATE folders SET shared = ?1, updated_at = ?2 WHERE id = ?3",
-        params![to_json(shared), now(), id],
+        params![to_json(&stored_shared), now(), id],
     )?;
+    if scoped {
+        let uid = crate::store::ensure_uid(conn, crate::store::KIND_FOLDER, id);
+        let mut items = crate::vault::read_items(conn, ws_id, &uid).map_err(plain_err)?;
+        for f in crate::vault::AUTH_FIELDS {
+            items.remove(f);
+        }
+        for (k, v) in own {
+            if !v.is_empty() {
+                items.insert(k, v);
+            }
+        }
+        crate::vault::write_items(conn, ws_id, &uid, &items).map_err(plain_err)?;
+    }
     let updated = get_folder(conn, id)?;
     if let Some(f) = updated.as_ref() {
-        let mut safe = f.clone();
-        safe.shared = crate::workspace::sanitize_shared(&f.shared);
-        let _ = crate::store::sync_folder(conn, &safe);
+        let mut stored = f.clone();
+        stored.shared = stored_shared;
+        let _ = crate::store::sync_folder(conn, &stored);
     }
     Ok(updated)
 }
@@ -1097,13 +1147,25 @@ pub fn list_apis(conn: &Connection, project_id: i64) -> Result<Vec<ApiDoc>> {
         "SELECT {API_COLS} FROM apis WHERE project_id = ?1 ORDER BY sort_order ASC, id ASC"
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![project_id], row_to_api)?;
-    rows.collect()
+    let rows: Vec<ApiDoc> = stmt.query_map(params![project_id], row_to_api)?.collect::<Result<Vec<_>>>()?;
+    let mut out = Vec::with_capacity(rows.len());
+    for mut api in rows {
+        crate::vault::hydrate_api(conn, &mut api).map_err(plain_err)?;
+        out.push(api);
+    }
+    Ok(out)
 }
 
 pub fn get_api(conn: &Connection, id: i64) -> Result<Option<ApiDoc>> {
     let sql = format!("SELECT {API_COLS} FROM apis WHERE id = ?1");
-    conn.query_row(&sql, params![id], row_to_api).optional()
+    let api = conn.query_row(&sql, params![id], row_to_api).optional()?;
+    match api {
+        Some(mut api) => {
+            crate::vault::hydrate_api(conn, &mut api).map_err(plain_err)?;
+            Ok(Some(api))
+        }
+        None => Ok(None),
+    }
 }
 
 pub fn save_api(conn: &Connection, a: &ApiDoc) -> Result<ApiDoc> {
@@ -1122,6 +1184,14 @@ pub fn save_api(conn: &Connection, a: &ApiDoc) -> Result<ApiDoc> {
         saved.project_id = conn.query_row("SELECT id FROM projects ORDER BY id ASC LIMIT 1", [], |r| r.get(0))?;
     }
     saved.updated_at = t.clone();
+    // 归属工作区时把认证凭据剥离到本地加密覆盖，数据库列只写剥离后的定义
+    let ws_id = crate::store::project_ws_id(conn, saved.project_id);
+    let scoped = crate::vault::workspace_uid(conn, ws_id).is_some();
+    let (spec_for_db, own_items) = if scoped {
+        crate::vault::strip_spec(&saved.spec)
+    } else {
+        (saved.spec.clone(), BTreeMap::new())
+    };
     if a.id == 0 {
         conn.execute(
             "INSERT INTO apis (project_id, folder_id, name, description, status, sort_order, spec, created_at, updated_at)
@@ -1133,7 +1203,7 @@ pub fn save_api(conn: &Connection, a: &ApiDoc) -> Result<ApiDoc> {
                 saved.description,
                 saved.status,
                 saved.sort_order,
-                to_json(&saved.spec),
+                to_json(&spec_for_db),
                 t,
                 saved.updated_at
             ],
@@ -1166,14 +1236,22 @@ pub fn save_api(conn: &Connection, a: &ApiDoc) -> Result<ApiDoc> {
                 saved.description,
                 saved.status,
                 saved.sort_order,
-                to_json(&saved.spec),
+                to_json(&spec_for_db),
                 saved.updated_at,
                 a.id
             ],
         )?;
     }
+    let mut stored = saved.clone();
+    stored.spec = spec_for_db;
+    if scoped {
+        let uid = crate::store::ensure_uid(conn, crate::store::KIND_API, saved.id);
+        let merged = crate::vault::merge_items(conn, ws_id, &uid, &own_items).map_err(plain_err)?;
+        crate::vault::write_items(conn, ws_id, &uid, &merged).map_err(plain_err)?;
+        crate::vault::apply_auth(&mut saved.spec.auth, &merged);
+    }
     let _ = normalize_sibling_order(conn, "apis", "api", saved.project_id, "folder_id", saved.folder_id);
-    let _ = crate::store::sync_api(conn, &saved);
+    let _ = crate::store::sync_api(conn, &stored);
     Ok(saved)
 }
 
@@ -1239,12 +1317,21 @@ pub fn retarget_mock_port(conn: &Connection, old_port: u16, new_port: u16) -> Re
     if old_port == 0 || old_port == new_port {
         return Ok(0);
     }
+    // 直接改数据库中的剥离值：secret 变量的真实值保存在加密覆盖里，不在此处读写
     write_tx(conn, |tx| {
-        let envs = list_environments(tx)?;
+        let rows: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare("SELECT id, vars FROM environments")?;
+            let list = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+            list
+        };
         let mut changed = 0usize;
-        for mut env in envs {
+        for (id, raw) in rows {
+            let mut vars: Vec<KeyValue> = from_json(&raw);
             let mut dirty = false;
-            for kv in env.vars.iter_mut() {
+            for kv in vars.iter_mut() {
+                if kv.secret {
+                    continue;
+                }
                 if let Some(next) = replace_local_port(&kv.value, old_port, new_port) {
                     kv.value = next;
                     dirty = true;
@@ -1254,7 +1341,7 @@ pub fn retarget_mock_port(conn: &Connection, old_port: u16, new_port: u16) -> Re
             if dirty {
                 tx.execute(
                     "UPDATE environments SET vars = ?1, updated_at = ?2 WHERE id = ?3",
-                    params![to_json(&env.vars), now(), env.id],
+                    params![to_json(&vars), now(), id],
                 )?;
             }
         }
@@ -1264,17 +1351,24 @@ pub fn retarget_mock_port(conn: &Connection, old_port: u16, new_port: u16) -> Re
 
 pub fn list_environments(conn: &Connection) -> Result<Vec<Environment>> {
     let mut stmt = conn.prepare("SELECT id, name, vars, created_at, updated_at FROM environments ORDER BY id ASC")?;
-    let rows = stmt.query_map([], |row| {
-        let raw: String = row.get(2)?;
-        Ok(Environment {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            vars: from_json(&raw),
-            created_at: row.get(3)?,
-            updated_at: row.get(4)?,
-        })
-    })?;
-    rows.collect()
+    let rows: Vec<Environment> = stmt
+        .query_map([], |row| {
+            let raw: String = row.get(2)?;
+            Ok(Environment {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                vars: from_json(&raw),
+                created_at: row.get(3)?,
+                updated_at: row.get(4)?,
+            })
+        })?
+        .collect::<Result<Vec<_>>>()?;
+    let mut out = Vec::with_capacity(rows.len());
+    for mut env in rows {
+        crate::vault::hydrate_environment(conn, &mut env).map_err(plain_err)?;
+        out.push(env);
+    }
+    Ok(out)
 }
 
 pub fn get_environment(conn: &Connection, id: i64) -> Result<Option<Environment>> {
@@ -1283,13 +1377,15 @@ pub fn get_environment(conn: &Connection, id: i64) -> Result<Option<Environment>
     match rows.next()? {
         Some(row) => {
             let raw: String = row.get(2)?;
-            Ok(Some(Environment {
+            let mut env = Environment {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 vars: from_json(&raw),
                 created_at: row.get(3)?,
                 updated_at: row.get(4)?,
-            }))
+            };
+            crate::vault::hydrate_environment(conn, &mut env).map_err(plain_err)?;
+            Ok(Some(env))
         }
         None => Ok(None),
     }
@@ -1304,8 +1400,21 @@ pub fn save_environment(conn: &Connection, e: &Environment) -> Result<Environmen
     let mut saved = e.clone();
     saved.name = name;
     saved.updated_at = t.clone();
+    // 环境归属工作区：secret=true 的变量值剥离到本地加密覆盖
+    let ws_id: i64 = if e.id == 0 {
+        crate::store::default_workspace_id(conn)
+    } else {
+        conn.query_row("SELECT workspace_id FROM environments WHERE id = ?1", params![e.id], |r| r.get(0))
+            .optional()?
+            .unwrap_or(0)
+    };
+    let scoped = crate::vault::workspace_uid(conn, ws_id).is_some();
+    let (stored_vars, own) = if scoped {
+        crate::vault::strip_env_vars(&e.vars)
+    } else {
+        (e.vars.clone(), BTreeMap::new())
+    };
     if e.id == 0 {
-        let ws_id = crate::store::default_workspace_id(conn);
         let mut final_name = saved.name.clone();
         let mut bump = 2;
         while conn
@@ -1325,7 +1434,7 @@ pub fn save_environment(conn: &Connection, e: &Environment) -> Result<Environmen
             tx.execute(
                 "INSERT INTO environments (workspace_id, name, vars, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(workspace_id, name) DO UPDATE SET vars = excluded.vars, updated_at = excluded.updated_at",
-                params![ws_id, saved.name, to_json(&e.vars), t, saved.updated_at],
+                params![ws_id, saved.name, to_json(&stored_vars), t, saved.updated_at],
             )?;
             tx.query_row("SELECT id FROM environments WHERE workspace_id = ?1 AND name = ?2", params![ws_id, saved.name], |r| r.get(0))
         })?;
@@ -1334,10 +1443,32 @@ pub fn save_environment(conn: &Connection, e: &Environment) -> Result<Environmen
     } else {
         conn.execute(
             "UPDATE environments SET name = ?1, vars = ?2, updated_at = ?3 WHERE id = ?4",
-            params![saved.name, to_json(&e.vars), saved.updated_at, e.id],
+            params![saved.name, to_json(&stored_vars), saved.updated_at, e.id],
         )?;
     }
-    let _ = crate::store::sync_environment(conn, &saved);
+    if scoped {
+        let uid = crate::store::ensure_uid(conn, crate::store::KIND_ENV, saved.id);
+        let mut items = crate::vault::read_items(conn, ws_id, &uid).map_err(plain_err)?;
+        // 仅保留仍标记为 secret 的键；显式清空的值从覆盖中删除，避免旧密文复活
+        let secret_keys: std::collections::BTreeSet<&str> =
+            e.vars.iter().filter(|kv| kv.secret).map(|kv| kv.key.as_str()).collect();
+        items.retain(|k, _| secret_keys.contains(k.as_str()));
+        for kv in e.vars.iter().filter(|kv| kv.secret) {
+            match own.get(&kv.key) {
+                Some(v) if !v.is_empty() => {
+                    items.insert(kv.key.clone(), v.clone());
+                }
+                _ => {
+                    items.remove(&kv.key);
+                }
+            }
+        }
+        crate::vault::write_items(conn, ws_id, &uid, &items).map_err(plain_err)?;
+        crate::vault::apply_env_vars(&mut saved.vars, &items);
+    }
+    let mut stored = saved.clone();
+    stored.vars = stored_vars;
+    let _ = crate::store::sync_environment(conn, &stored);
     Ok(saved)
 }
 
@@ -1371,11 +1502,13 @@ pub fn merge_env_vars(conn: &Connection, env_id: i64, updates: &[KeyValue]) -> R
 pub fn add_history(conn: &Connection, h: &HistoryItem, limit: i64) -> Result<i64> {
     let t = now();
     let keep = limit.clamp(10, 10_000);
+    // 历史 URL 落库前屏蔽查询串里的敏感参数值（如 apikey 放在 query 的认证配置）
+    let masked_url = crate::redact::mask_url(&h.url);
     write_tx(conn, |tx| {
         tx.execute(
             "INSERT INTO history (project_id, api_id, name, method, url, status, duration_ms, size_bytes, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![h.project_id, h.api_id, h.name, h.method, h.url, h.status, h.duration_ms, h.size_bytes, t],
+            params![h.project_id, h.api_id, h.name, h.method, masked_url, h.status, h.duration_ms, h.size_bytes, t],
         )?;
         let id = tx.last_insert_rowid();
         tx.execute(

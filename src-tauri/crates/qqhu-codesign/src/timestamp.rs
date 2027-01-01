@@ -265,13 +265,20 @@ pub fn parse_timestamp_token(token_der: &[u8]) -> Result<ParsedTimestamp, CodeSi
     })
 }
 
+/// 安装进程级默认加密提供者：reqwest 使用 rustls-no-provider，必须显式提供。
+/// ring 提供者在 Windows 工具链下无需 cmake/nasm，aws-lc 无法直接构建，故沿用 ring 并屏蔽上游弃用提示。
+#[allow(deprecated)]
+fn ensure_crypto_provider() {
+    // 重复安装无副作用，忽略安装失败（已安装其它提供者时保持现状）
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 /// 向 TSA 请求时间戳；依次尝试多个地址，全部失败才报错。
 pub async fn fetch_timestamp(
     signature_value: &[u8],
     urls: &[String],
 ) -> Result<FetchedTimestamp, CodeSignError> {
-    // reqwest 使用 rustls-no-provider，这里确保进程内有默认加密提供者（重复安装无副作用）
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    ensure_crypto_provider();
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()

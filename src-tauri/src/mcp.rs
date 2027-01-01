@@ -30,7 +30,7 @@ fn err_response(id: Value, code: i64, message: impl Into<String>) -> Value {
 
 fn instructions() -> String {
     format!(
-        "青丘湖 ApiStudio 的 MCP 工具集（v{}）。可以管理项目与接口、按环境变量发送 HTTP 请求、运行自动化测试集与流程测试、导入 OpenAPI/Postman、生成调用代码、启停本地 Mock 服务。数据保存在本机 SQLite，与桌面端共用同一个库。",
+        "青丘湖 ApiStudio 的 MCP 工具集（v{}）。可以管理项目与接口、按环境变量发送 HTTP 请求、运行自动化测试集与流程测试、导入 OpenAPI/Postman、生成调用代码、启停本地 Mock 服务。数据保存在本机 SQLite，与桌面端共用同一个库；工具返回中的认证凭据与密钥类字段默认脱敏为 ******，需由用户在本机设置页显式开启后才对读取类工具返回明文。",
         server_version()
     )
 }
@@ -285,6 +285,161 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(bad["result"]["isError"], true);
+    }
+
+    #[tokio::test]
+    async fn credentials_are_masked_unless_switch_enabled_and_never_persisted_in_plaintext() {
+        use crate::model::{ApiDoc, AuthConfig, Environment, KeyValue, Project, RequestSpec};
+        use rusqlite::params;
+
+        const API_TOKEN: &str = "SENTINEL_API_9f3";
+        const ENV_TOKEN: &str = "SENTINEL_ENV_9f3";
+        const WRITE_TOKEN: &str = "SENTINEL_WRITE_9f3";
+        const HIST_TOKEN: &str = "SENTINEL_HIST_9f3";
+        const WS_ID: i64 = 940_001;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("mcp-secret.db");
+        let core = Core::open(&db_path).unwrap();
+        let ws_path = dir.path().join("ws");
+        crate::workspace::scaffold_workspace(&ws_path, "MCP 保护测试").unwrap();
+        let api_id;
+        let env_id;
+        {
+            let conn = core.db.lock().unwrap();
+            conn.execute(
+                "INSERT INTO workspaces (id, uid, name, path, remote_url, branch, active_env_uid, last_index_at, created_at)
+                 VALUES (?1, 'ws-uid-940001', 'MCP 保护测试', ?2, '', '', '', '', ?3)",
+                params![WS_ID, ws_path.display().to_string(), crate::db::now()],
+            )
+            .unwrap();
+            let project = crate::db::save_project(&conn, &Project { name: "MCP 保护".into(), ..Default::default() }).unwrap();
+            crate::store::place_project(&conn, project.id, WS_ID, "MCP 保护").unwrap();
+            let env = crate::db::save_environment(
+                &conn,
+                &Environment {
+                    name: "保护环境".into(),
+                    vars: vec![
+                        KeyValue { key: "token".into(), value: ENV_TOKEN.into(), secret: true, ..Default::default() },
+                        KeyValue::new("baseUrl", "http://127.0.0.1:1"),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            env_id = env.id;
+            crate::store::move_env_to_workspace(&conn, env.id, WS_ID).unwrap();
+            let api = crate::db::save_api(
+                &conn,
+                &ApiDoc {
+                    project_id: project.id,
+                    name: "鉴权接口".into(),
+                    spec: RequestSpec {
+                        method: "GET".into(),
+                        url: "https://example.test/x".into(),
+                        headers: vec![KeyValue::new("Authorization", "Bearer {{token}}")],
+                        auth: AuthConfig { auth_type: "bearer".into(), bearer_token: API_TOKEN.into(), ..Default::default() },
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            api_id = api.id;
+        }
+
+        // 落盘硬证据：索引、工作区文件、加密覆盖文件全部不含哨兵明文；覆盖文件为 enc:v1 密文
+        for needle in [API_TOKEN, ENV_TOKEN] {
+            for path in [
+                db_path.clone(),
+                ws_path.join("projects/MCP 保护/apis/鉴权接口.json"),
+                ws_path.join("projects/MCP 保护/project.json"),
+                ws_path.join("environments/保护环境.json"),
+            ] {
+                if path.exists() {
+                    let bytes = std::fs::read(&path).unwrap();
+                    let text = String::from_utf8_lossy(&bytes);
+                    assert!(!text.contains(needle), "落盘文件 {} 不应含明文 {needle}", path.display());
+                }
+            }
+        }
+        let secrets_dir = crate::workspace::secrets_dir(WS_ID);
+        let secret_files: Vec<_> = std::fs::read_dir(&secrets_dir).unwrap().flatten().map(|e| e.path()).collect();
+        assert!(secret_files.len() >= 2, "接口与环境都应生成加密覆盖文件");
+        for f in &secret_files {
+            let text = std::fs::read_to_string(f).unwrap();
+            assert!(text.contains("enc:v1:"), "覆盖文件应为 enc:v1 密文: {}", f.display());
+            assert!(!text.contains(API_TOKEN) && !text.contains(ENV_TOKEN));
+        }
+
+        let call = |name: &'static str, args: Value| {
+            let core = core.clone();
+            async move {
+                let resp = handle_message(
+                    &core,
+                    &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } }),
+                )
+                .await
+                .unwrap();
+                assert_eq!(resp["result"]["isError"], false, "{resp}");
+                resp["result"]["content"][0]["text"].as_str().unwrap().to_string()
+            }
+        };
+
+        // 默认开关关闭：读取类工具输出脱敏
+        let text = call("get_api", json!({ "api_id": api_id })).await;
+        assert!(!text.contains(API_TOKEN), "get_api 不应返回明文凭据: {text}");
+        assert!(text.contains("******"), "get_api 应包含掩码: {text}");
+        let text = call("list_environments", json!({})).await;
+        assert!(!text.contains(ENV_TOKEN), "list_environments 不应返回密钥明文: {text}");
+        assert!(text.contains("******") && text.contains("http://127.0.0.1:1"), "{text}");
+
+        // generate_code 默认占位，即便传 resolve_secrets=true 但开关未开也不展开
+        let text = call("generate_code", json!({ "api_id": api_id, "language": "curl", "env_id": env_id, "resolve_secrets": true })).await;
+        assert!(!text.contains(API_TOKEN) && !text.contains(ENV_TOKEN), "默认不得展开凭据: {text}");
+        assert!(text.contains("{{token}}") || text.contains("{{bearer_token}}"), "应保留变量占位: {text}");
+
+        // 开启本地开关：仅读取类工具返回明文
+        core.update_settings(|s| s.mcp_expose_secrets = true).unwrap();
+        let text = call("get_api", json!({ "api_id": api_id })).await;
+        assert!(text.contains(API_TOKEN), "开关开启后 get_api 应返回明文: {text}");
+        let text = call("list_environments", json!({})).await;
+        assert!(text.contains(ENV_TOKEN), "开关开启后 list_environments 应返回明文: {text}");
+        let text = call("generate_code", json!({ "api_id": api_id, "language": "curl", "env_id": env_id })).await;
+        assert!(!text.contains(API_TOKEN) && !text.contains(ENV_TOKEN), "未传 resolve_secrets 仍为占位: {text}");
+        let text = call("generate_code", json!({ "api_id": api_id, "language": "curl", "env_id": env_id, "resolve_secrets": true })).await;
+        assert!(text.contains(API_TOKEN) && text.contains(ENV_TOKEN), "开关开启且显式解析后应展开: {text}");
+        // 写工具无论开关如何都不回显明文
+        let text = call(
+            "update_api",
+            json!({ "api_id": api_id, "auth": { "auth_type": "bearer", "bearer_token": WRITE_TOKEN } }),
+        )
+        .await;
+        assert!(!text.contains(WRITE_TOKEN), "写工具不得回显凭据: {text}");
+
+        // 请求历史：入库前掩码，MCP 输出同样不泄漏
+        {
+            let conn = core.db.lock().unwrap();
+            crate::db::add_history(
+                &conn,
+                &crate::model::HistoryItem {
+                    project_id: 0,
+                    method: "GET".into(),
+                    url: format!("https://example.test/x?token={HIST_TOKEN}&page=2"),
+                    ..Default::default()
+                },
+                50,
+            )
+            .unwrap();
+        }
+        let text = call("list_history", json!({ "limit": 5 })).await;
+        assert!(!text.contains(HIST_TOKEN), "历史 URL 不应含令牌明文: {text}");
+        assert!(text.contains("token=******") && text.contains("page=2"), "{text}");
+        for b in std::fs::read(&db_path).unwrap().windows(HIST_TOKEN.len()) {
+            assert_ne!(b, HIST_TOKEN.as_bytes(), "历史表落盘不得含令牌明文");
+        }
+        // 清理本测试产生的加密覆盖
+        crate::vault::clear_workspace(WS_ID).unwrap();
     }
 
     #[tokio::test]

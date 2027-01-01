@@ -15,6 +15,7 @@ pub mod inherit;
 pub mod mcp;
 pub mod mock;
 pub mod model;
+pub mod redact;
 pub mod runner;
 pub mod runtime;
 pub mod script;
@@ -25,6 +26,7 @@ pub mod ws_commands;
 pub mod tray;
 pub mod updater;
 pub mod variables;
+pub mod vault;
 
 use std::sync::Arc;
 
@@ -155,6 +157,9 @@ pub fn run() {
             ws_commands::project_workspace_map,
             commands::active_env_id,
             commands::set_active_env,
+            commands::secret_status,
+            commands::clear_workspace_secrets,
+            commands::reset_keystore,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

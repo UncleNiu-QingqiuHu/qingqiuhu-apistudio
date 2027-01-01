@@ -4,7 +4,7 @@ import { api } from "../api";
 import { locale, setLocale, t } from "../i18n";
 import { errText, normalizeAgentBase, useAppStore } from "../stores/app";
 import { setTheme, theme } from "../theme";
-import type { AgentConfig, AppSettings, CloseAction } from "../types";
+import type { AgentConfig, AppSettings, CloseAction, SecretStatus } from "../types";
 import { copyText, deepClone } from "../utils";
 
 const store = useAppStore();
@@ -15,6 +15,51 @@ const testResult = ref("");
 const testOk = ref(false);
 const closeAction = ref<CloseAction>("ask");
 const closeSaving = ref(false);
+// 凭据保护：主密钥保护载体与主密钥状态、清凭据 / 重建主密钥的进行中标记
+const secretStatus = ref<SecretStatus | null>(null);
+const secretError = ref("");
+const clearingSecrets = ref(false);
+const resettingKeystore = ref(false);
+
+async function refreshSecretStatus() {
+  try {
+    secretStatus.value = await api.secretStatus();
+    secretError.value = "";
+  } catch (e) {
+    secretStatus.value = null;
+    secretError.value = errText(e);
+  }
+}
+
+async function clearWorkspaceSecrets() {
+  if (clearingSecrets.value) return;
+  const ok = await store.askConfirm(t("settings.clearWorkspaceSecretsConfirm"), t("settings.secretTitle"));
+  if (!ok) return;
+  clearingSecrets.value = true;
+  try {
+    const n = await api.clearWorkspaceSecrets();
+    store.notify(t("settings.clearWorkspaceSecretsDone", { n }), "ok");
+  } catch (e) {
+    store.notify(errText(e), "err");
+  } finally {
+    clearingSecrets.value = false;
+    await refreshSecretStatus();
+  }
+}
+
+async function resetKeystore() {
+  if (resettingKeystore.value) return;
+  resettingKeystore.value = true;
+  try {
+    await api.resetKeystore();
+    store.notify(t("settings.resetKeystoreDone"), "ok");
+  } catch (e) {
+    store.notify(errText(e), "err");
+  } finally {
+    resettingKeystore.value = false;
+    await refreshSecretStatus();
+  }
+}
 
 function syncDraft() {
   draft.value = deepClone(store.settings);
@@ -34,6 +79,7 @@ onMounted(async () => {
     }
   }
   syncDraft();
+  await refreshSecretStatus();
 });
 
 watch(
@@ -103,6 +149,7 @@ async function save() {
     await store.saveSettings(payload);
     syncDraft();
     store.notify(t("settings.saved"), "ok");
+    await refreshSecretStatus();
   } catch (e) {
     store.notify(errText(e), "err");
   } finally {
@@ -285,6 +332,45 @@ async function copy(text: string, label: string) {
                 </div>
               </div>
               <div v-if="testResult" class="test-result" :class="testOk ? 'ok' : 'err'">{{ testResult }}</div>
+            </div>
+          </section>
+
+          <section class="panel card">
+            <div class="card-head">{{ t("settings.secretTitle") }}</div>
+            <div class="card-body">
+              <div class="kv-line">
+                <span class="muted">{{ t("settings.secretBackend") }}</span>
+                <span class="secret-backend">{{ secretStatus?.backend || "—" }}</span>
+                <span class="spacer"></span>
+                <span
+                  v-if="secretError"
+                  class="secret-state err"
+                  :title="secretError"
+                >{{ secretError }}</span>
+                <span
+                  v-else-if="secretStatus"
+                  class="secret-state"
+                  :class="secretStatus.key_ready ? 'ok' : 'warn'"
+                >{{ secretStatus.key_ready ? t("settings.secretKeyReady") : t("settings.secretKeyMissing") }}</span>
+                <span v-else class="secret-state warn">{{ t("settings.secretUnknown") }}</span>
+              </div>
+              <p v-if="store.settings.settings_warning" class="hint secret-warning">{{ store.settings.settings_warning }}</p>
+              <p class="hint">{{ t("settings.secretHint") }}</p>
+              <label class="secret-switch-row">
+                <span class="secret-switch-text">
+                  <span class="secret-switch-title">{{ t("settings.mcpExposeTitle") }}</span>
+                  <span class="field-hint">{{ t("settings.mcpExposeHint") }}</span>
+                </span>
+                <input v-model="draft.mcp_expose_secrets" class="secret-switch" type="checkbox" />
+              </label>
+              <div class="row wrap">
+                <button class="btn sm danger" :disabled="clearingSecrets" @click="clearWorkspaceSecrets">
+                  {{ t("settings.clearWorkspaceSecrets") }}
+                </button>
+                <button class="btn sm" :disabled="resettingKeystore" @click="resetKeystore">
+                  {{ t("settings.resetKeystore") }}
+                </button>
+              </div>
             </div>
           </section>
 
@@ -559,5 +645,90 @@ async function copy(text: string, label: string) {
 .selectable {
   user-select: text;
   word-break: break-all;
+}
+.secret-warning {
+  color: var(--danger);
+}
+.secret-backend {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13.5px;
+}
+.secret-state {
+  flex: none;
+  font-size: 12px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+.secret-state.ok {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.secret-state.warn {
+  color: var(--muted);
+  background: var(--panel-2);
+}
+.secret-state.err {
+  max-width: 55%;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.secret-switch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  cursor: pointer;
+}
+.secret-switch-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.secret-switch-title {
+  font-size: 13.5px;
+}
+/* 开关控件：用原生 checkbox 绘制，颜色沿用主题变量 */
+.secret-switch {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 38px;
+  height: 22px;
+  margin: 1px 0 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.secret-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-2);
+  transition: transform 0.15s, background 0.15s;
+}
+.secret-switch:checked {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.secret-switch:checked::after {
+  transform: translateX(16px);
+  background: #fff;
+}
+.secret-switch:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 </style>

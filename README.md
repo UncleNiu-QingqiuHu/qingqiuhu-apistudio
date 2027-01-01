@@ -79,7 +79,7 @@
 ### 文档与协作
 
 - **接口文档**：按项目生成 Markdown、OpenAPI 3.0 JSON 与自包含静态 HTML 三种格式，并支持实时预览；Markdown 在界面内以渲染后的文档视图展示（标题、列表、表格、代码块等），OpenAPI 含 `paths` / `parameters` / `requestBody` / `securitySchemes` / `responses` 与 `x-assertions` 等扩展，HTML 为单文件内联样式可直接分发；支持复制全文与导出到数据目录下的 `exports/`，认证头等敏感值自动脱敏而模板变量原样保留。
-- **分享与 Git 工作区协作**：项目数据以工作区目录下的文本 JSON 文件为唯一事实源、SQLite 作为可重建的本地索引；「分享」视图保留带 FNV-1a 校验和的分享包导出与导入为新项目（分享包中凭据字段恒为空、导入总是生成新项目并重映射用例与流程引用），合并能力已整体移除；「协作」视图以 Git 仓库为通道，支持工作区的创建、附加与克隆，启用协作后提供状态与差异、提交、默认只快进拉取与分叉时显式拉取并合并、推送、逐文件冲突解决、历史查看与从历史恢复文件以及校验工作区，凭据剥离到应用数据目录的本地覆盖文件并不写入仓库文件，提交前扫描暂存区凭据并校验悬空引用；未启用 Git 的工作区删除接口时进入回收站，协作工作区删除直接删文件并由 Git 历史回滚；变更记录已下线，操作历史以 Git 提交为准。
+- **分享与 Git 工作区协作**：项目数据以工作区目录下的文本 JSON 文件为唯一事实源、SQLite 作为可重建的本地索引；「分享」视图保留带 FNV-1a 校验和的分享包导出与导入为新项目（分享包中凭据字段恒为空、导入总是生成新项目并重映射用例与流程引用），合并能力已整体移除；「协作」视图以 Git 仓库为通道，支持工作区的创建、附加与克隆，启用协作后提供状态与差异、提交、默认只快进拉取与分叉时显式拉取并合并、推送、逐文件冲突解决、历史查看与从历史恢复文件以及校验工作区，凭据剥离到应用数据目录的本地加密覆盖文件（`.secret` 密文）并不写入仓库文件，提交前扫描暂存区凭据并校验悬空引用；未启用 Git 的工作区删除接口时进入回收站，协作工作区删除直接删文件并由 Git 历史回滚；变更记录已下线，操作历史以 Git 提交为准。
 - **导入导出**：导入自动识别 apistudio、Postman v2.1、OpenAPI 3 与 Swagger 2（含 `$ref`、`allOf` 与示例 Body 生成）并新建项目、给出警告汇总；导出支持自有 `apistudio` JSON 与 Postman Collection v2.1。
 - **cURL 与代码生成**：可把 `curl` 命令解析为请求，也可把当前请求以右侧抽屉形式生成 16 种语言与格式的示例代码（cURL、HTTP、PowerShell、JavaScript fetch / axios、Python requests、Java HttpClient / OkHttp、Kotlin OkHttp、C# HttpClient、PHP cURL、Ruby Net::HTTP、Go net/http、Rust reqwest、Swift URLSession、Dart http），语言按生态分组、记住上次选择并按当前环境变量替换占位符。
 
@@ -154,6 +154,8 @@ MCP 提供两种等价入口，任选其一：
 
 应用内「设置 → MCP 服务」会按当前可执行文件路径生成可直接复制的配置 JSON。
 
+**凭据出口默认脱敏**：MCP 工具返回值统一过一层脱敏，认证五字段（`bearer_token`、`basic_username`、`basic_password`、`api_key_value`、`oauth2_token`）、`secret=true` 的环境变量、键名命中敏感词（`authorization`、`token`、`password`、`secret`、`api_key`、`apikey`、`cookie`）的键值行以及 URL 查询串中的敏感参数值一律输出 `******`；`generate_code` 默认输出 `{{变量}}` 占位而不展开实际凭据。只有用户在「设置 → 凭据保护」显式开启「允许 MCP 读取明文凭据」（默认关闭）后，读取类工具（`get_api`、`list_environments`、`parse_curl`、`generate_code` 传 `resolve_secrets=true`）才返回明文，执行类与写入类工具在任何情况下都不回显凭据。
+
 可用工具共 20 个：`list_projects`、`create_project`、`list_tree`、`get_api`、`create_api`、`update_api`、`delete_api`、`send_request`、`list_environments`、`upsert_environment`、`run_test_suite`、`run_flow`、`list_history`、`search_apis`、`generate_code`、`import_openapi`、`parse_curl`、`mock_status`、`mock_start`、`mock_stop`。
 
 ## 数据存储
@@ -163,6 +165,14 @@ MCP 提供两种等价入口，任选其一：
 - 首次以软件同目录模式启动时，若软件目录尚无数据库而旧用户数据目录已有，会把数据库与两个偏好文件复制过来，原目录保留不删，并在关于页提示；
 - 环境变量 `APISTUDIO_DB` 可将数据库指向其它路径（测试与多实例使用），GUI 与 MCP 进程遵循同一规则；
 - 跨语句写操作（删除项目 / 目录 / 接口 / 环境 / 用例、历史写入与裁剪、环境变量合并等）统一包在 `BEGIN IMMEDIATE` 事务中，任一步失败整体回滚；GUI 与 MCP 跨进程并发遇到锁竞争时按 25 ms 起步指数退避重试最多 6 次，`busy_timeout` 为 15 秒。
+
+### 凭据保护（加密存储口径）
+
+- **加密范围**：接口、目录与项目统一参数里 `AuthConfig` 的五个字段（`bearer_token`、`basic_username`、`basic_password`、`api_key_value`、`oauth2_token`），环境变量中勾选了「密钥」（`secret=true`）的值，以及 AI Agent 模型配置的 API Key（`settings.agent.api_key`，`meta.settings` 里恒为空，密文存 `local-secrets/_global/<作用域 uid>.secret`）；其余内容不在加密范围，按明文保存，包括未勾选密钥的环境变量、Header / Query / Cookie / Body 中的键值（即使键名像令牌）、全局变量、Mock 规则、请求历史 URL 中未被掩码的普通参数、脚本与描述文本。
+- **单一密文副本**：凭据密文只保存在数据目录下 `local-secrets/<工作区 id>/<实体 uid>.secret` 与全局设置作用域 `local-secrets/_global/<作用域 uid>.secret`（模型 API Key）；SQLite 索引列（`apis.spec`、`environments.vars`、`projects.shared`、`folders.shared`）与工作区仓库文件只保存剥离后的定义，读取时在 Rust 侧解密水合回内存模型，历史明文索引随 schema v8 重建一并清除，旧版遗留的明文 `local-secrets/*.json` 与旧项目 / 目录文件里的明文统一参数认证会在启动或重建索引时自动迁移为 `.secret` 密文并改写为剥离形态。
+- **密文格式**：`enc:v1:<base64url(nonce||ciphertext||tag)>`，算法 XChaCha20-Poly1305，每次写入随机 24 字节 nonce，AAD 绑定「工作区 uid + 实体 uid + 字段名」，密文被复制到其它实体或行会解密失败而不会串用；解密失败直接报错列出实体与字段，静默不回退为空值或明文。
+- **主密钥**：每个数据目录一把 32 字节随机密钥，保存在 `<数据目录>/keystore/`，Windows 用 DPAPI（当前用户，`master.key.dpapi`）、macOS 用钥匙串（条目名按数据目录路径哈希隔离）、Linux 用 0600 文件（仅隔离其他系统账号，界面明示降级）；主密钥缺失或损坏时拒绝自动生成新主密钥并提示「清除本工作区凭据」后重新录入；换设备、换用户或把数据目录拷到另一台机器时无法解密，需重新录入凭据；模型 API Key 无法解密时应用仍可启动，设置页给出红色告警且保留原密文，不静默回退明文；旧库（schema 7/8）重建时旧明文模型 API Key 自动迁入加密覆盖，无需重填。
+- **设置 → 凭据保护**：显示当前主密钥保护载体与是否就绪，提供「允许 MCP 读取明文凭据」开关（默认关闭）、「清除本工作区凭据」（同时清除模型 API Key 的全局加密覆盖）与「重建主密钥」（仅当数据目录没有已加密凭据时允许）。
 
 ## 技术栈
 
@@ -198,6 +208,8 @@ mock.html                   配合 pnpm dev:mock 的浏览器内预览入口
 src-tauri/src/              Rust 后端
   model.rs                  领域模型与默认值
   db.rs                     SQLite schema、CRUD、回收站与旧版迁移
+  vault.rs                  凭据保险库：加密覆盖读写、旧明文覆盖迁移、模型剥离与水合
+  redact.rs                 MCP / Agent 出口凭据脱敏与历史 URL 敏感参数掩码
   variables.rs / script.rs / assert.rs   变量替换、脚本沙箱与断言
   http.rs / runner.rs       请求执行与测试 / 流程运行器
   mock.rs / docs.rs / collab.rs          本地 Mock、接口文档生成与文件级协作
@@ -208,7 +220,7 @@ src-tauri/src/              Rust 后端
   bin/apistudio_mcp.rs      独立 MCP 二进制
   lib.rs / main.rs          库入口与主程序入口
   crates/qqhu-codesign/     纯 Rust Authenticode / RFC 3161 数字签名库与 qqhu-codesign 命令行
-  crates/qqhu-secret/       凭据保管（系统凭据管理器优先）
+  crates/qqhu-secret/       主密钥保管（DPAPI / 钥匙串 / 0600 文件）与 XChaCha20-Poly1305 加解密，兼条目式凭据存取
 ```
 
 ## 开发与构建

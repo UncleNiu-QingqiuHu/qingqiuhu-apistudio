@@ -160,6 +160,8 @@ function defaultSettings(): AppSettings {
       context_tokens: 600000,
     },
     mock_port: 3658,
+    mcp_expose_secrets: false,
+    settings_warning: "",
   };
 }
 
@@ -803,6 +805,12 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
       s.settings = { ...s.settings, ...next };
       return JSON.parse(JSON.stringify(s.settings));
     }
+    case "secret_status":
+      return { backend: "浏览器预览（无系统密钥）", key_ready: false };
+    case "clear_workspace_secrets":
+      return 0;
+    case "reset_keystore":
+      return null;
     case "test_agent_connection": {
       const cfg = args.cfg as AppSettings["agent"];
       if (!cfg.base_url.trim()) throw "Base URL 不能为空";
