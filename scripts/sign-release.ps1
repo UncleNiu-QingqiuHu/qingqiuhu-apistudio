@@ -10,8 +10,9 @@
        因此这里在签名前写入，并在打包阶段用 --no-binary-patching 禁止再次改写。
     3. 对载荷目录（默认 src-tauri\target\release）下的自有 exe / dll 批量签名（自动跳过第三方已签文件）。
     4. 可选：打包 NSIS 安装包（pnpm tauri bundle --bundles nsis --no-binary-patching）。
-       打包时通过 --config 注入 bundle.windows.signCommand（qqhu-codesign 快捷模式），
-       让 Tauri 生成的 NSIS 脚本带 !uninstfinalize，在 makensis 编译期把卸载器 uninstall.exe 一并签名。
+       打包时通过 --config 传入临时 JSON 文件注入 bundle.windows.signCommand（qqhu-codesign 快捷模式），
+       让 Tauri 生成的 NSIS 脚本带 !uninstfinalize，在 makensis 编译期把卸载器 uninstall.exe 一并签名；
+       这里必须走文件而不是内联 JSON 字符串，PowerShell 向 pnpm 传参时会剥掉 JSON 的双引号导致解析失败。
     5. 对生成的当前版本安装包签名。
     6. 安装包内容变化后重新生成 Tauri updater 的 .sig，保证在线更新清单与实际安装包一致。
     7. 可选 -VerifyUninstaller：静默安装到临时目录，校验卸载器签名后再静默卸载并清理。
@@ -129,6 +130,10 @@ if ($Bundle) {
     # 同时 Tauri 也会用同一命令签名安装包与 NSIS 插件；qqhu-codesign 快捷模式从环境变量读取证书库与身份。
     $signSpec = @{ cmd = $cli; args = @("%1") }
     $bundleConfig = @{ bundle = @{ windows = @{ signCommand = $signSpec } } } | ConvertTo-Json -Depth 8 -Compress
+    # PowerShell 7 将内联 JSON 传给 pnpm 时会剥掉双引号，tauri 解析报 "key must be a string"，
+    # 因此落成临时 JSON 文件再用 --config 文件路径传入，彻底绕开命令行引号转义。
+    $bundleConfigFile = Join-Path ([System.IO.Path]::GetTempPath()) "apistudio-bundle-sign-$PID.json"
+    [System.IO.File]::WriteAllText($bundleConfigFile, $bundleConfig, [System.Text.UTF8Encoding]::new($false))
     $tsaList = if ($AllowNoTimestamp) { "" } else { (($Tsa -split ",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join "," }
     $savedEnv = @{
         Store = $env:QQHU_CODESIGN_STORE
@@ -141,9 +146,11 @@ if ($Bundle) {
     if ($tsaList) { $env:QQHU_CODESIGN_TSA = $tsaList } else { Remove-Item Env:QQHU_CODESIGN_TSA -ErrorAction SilentlyContinue }
     if ($AllowNoTimestamp) { $env:QQHU_CODESIGN_NO_TIMESTAMP = "1" } else { Remove-Item Env:QQHU_CODESIGN_NO_TIMESTAMP -ErrorAction SilentlyContinue }
     try {
-        pnpm tauri bundle --bundles nsis --no-binary-patching --config $bundleConfig
+        Write-Host "==> 注入 signCommand 配置：$bundleConfigFile" -ForegroundColor DarkGray
+        pnpm tauri bundle --bundles nsis --no-binary-patching --config $bundleConfigFile
         if ($LASTEXITCODE -ne 0) { throw "tauri bundle 失败" }
     } finally {
+        Remove-Item -LiteralPath $bundleConfigFile -Force -ErrorAction SilentlyContinue
         if ($savedEnv.Store) { $env:QQHU_CODESIGN_STORE = $savedEnv.Store } else { Remove-Item Env:QQHU_CODESIGN_STORE -ErrorAction SilentlyContinue }
         if ($savedEnv.Id) { $env:QQHU_CODESIGN_ID = $savedEnv.Id } else { Remove-Item Env:QQHU_CODESIGN_ID -ErrorAction SilentlyContinue }
         if ($savedEnv.Tsa) { $env:QQHU_CODESIGN_TSA = $savedEnv.Tsa } else { Remove-Item Env:QQHU_CODESIGN_TSA -ErrorAction SilentlyContinue }
