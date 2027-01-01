@@ -5,6 +5,19 @@ use rusqlite::{Connection, Result, OptionalExtension};
 use super::util::*;
 use super::*;
 
+/// 把默认工作区在索引中的旧路径（旧数据根/workspace）改到新数据根下的 workspace；其它路径（附加或克隆的外部 Git 工作区）保持不变。
+fn migrate_legacy_workspace_path(conn: &Connection, old_root: &Path, new_root: &Path) -> Result<usize> {
+    let old_default = old_root.join("workspace").display().to_string();
+    let new_default = new_root.join("workspace").display().to_string();
+    if old_default == new_default || !new_root.join("workspace").is_dir() {
+        return Ok(0);
+    }
+    conn.execute(
+        "UPDATE workspaces SET path = ?1 WHERE path = ?2",
+        rusqlite::params![new_default, old_default],
+    )
+}
+
 /// 内存数据库（测试用）：schema 与默认数据与磁盘库一致（无工作区）。
 pub fn init_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
@@ -61,6 +74,10 @@ pub fn init(path: &Path) -> Result<Connection> {
         .filter(|p| !p.as_os_str().is_empty())
         .map(Path::to_path_buf)
         .unwrap_or_else(|| crate::runtime::data_info().root.clone());
+    // 旧版默认工作区与数据库同处一个目录；升级到 Data 子目录后工作区文件已一并复制，这里把索引里的旧路径改指新位置
+    if let Some(old_root) = crate::runtime::data_info().migrated_from.clone() {
+        migrate_legacy_workspace_path(&conn, &old_root, &data_root).map_err(|e| plain_err(e.to_string()))?;
+    }
     crate::store::bootstrap_workspace(&conn, &data_root).map_err(plain_err)?;
     if !legacy_ai_key.trim().is_empty() {
         let mut migrated = get_settings(&conn)?;
@@ -74,4 +91,62 @@ pub fn init(path: &Path) -> Result<Connection> {
         eprintln!("[apistudio] 遗留明文凭据覆盖迁移未完成: {e}");
     }
     Ok(conn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_schema_adds_color_column_without_rebuilding_v9_database() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE folders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER NOT NULL,
+                parent_id INTEGER NOT NULL DEFAULT 0,
+                name TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                shared TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO folders (project_id, name, created_at, updated_at) VALUES (1, '旧目录', '2027-01-01', '2027-01-01');",
+        )
+        .unwrap();
+        create_schema(&conn).unwrap();
+        let color: String = conn.query_row("SELECT color FROM folders WHERE name = '旧目录'", [], |r| r.get(0)).unwrap();
+        assert_eq!(color, "", "旧库原地补列后既有目录颜色应为空串");
+        // 幂等：再次调用不报 duplicate column
+        create_schema(&conn).unwrap();
+    }
+
+    #[test]
+    fn legacy_workspace_path_is_retargeted_after_data_dir_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let old_root = dir.path().join("exe");
+        let new_root = dir.path().join("exe").join("Data");
+        std::fs::create_dir_all(old_root.join("workspace")).unwrap();
+        std::fs::create_dir_all(new_root.join("workspace")).unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE workspaces (id INTEGER PRIMARY KEY, path TEXT NOT NULL);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO workspaces (id, path) VALUES (1, ?1), (2, ?2)",
+            rusqlite::params![
+                old_root.join("workspace").display().to_string(),
+                dir.path().join("external-repo").display().to_string()
+            ],
+        )
+        .unwrap();
+
+        let changed = migrate_legacy_workspace_path(&conn, &old_root, &new_root).unwrap();
+        assert_eq!(changed, 1);
+        let p1: String = conn.query_row("SELECT path FROM workspaces WHERE id = 1", [], |r| r.get(0)).unwrap();
+        let p2: String = conn.query_row("SELECT path FROM workspaces WHERE id = 2", [], |r| r.get(0)).unwrap();
+        assert_eq!(p1, new_root.join("workspace").display().to_string());
+        assert_eq!(p2, dir.path().join("external-repo").display().to_string(), "外部 Git 工作区路径不应被改写");
+    }
 }

@@ -1,13 +1,13 @@
 # Quick tour of Qingqiuhu ApiStudio
 
-Qingqiuhu ApiStudio is a local-first API debugging and collaboration workbench with a built-in AI Agent: requests, scripts, tests and storage all run on the Rust side, the AI Agent on the right can create requests, send calls, run tests and tidy up docs from a conversation, and all data stays in a local SQLite file.
+Qingqiuhu ApiStudio is a local-first API debugging and collaboration workbench with a built-in Xiaoqing Assistant: requests, scripts, tests and storage all run on the Rust side, Xiaoqing Assistant on the right can create requests, send calls, run tests and tidy up docs from a conversation, and all data stays in the local `Data` folder (workspace text files are the single source of truth and SQLite is only a rebuildable local index).
 
 ## What is Qingqiuhu ApiStudio?
 
-Built with Rust + Tauri 2 and Vue 3, Qingqiuhu ApiStudio brings request editing, environments, scripts and assertions, automated tests, flow tests, a local mock server, API docs and team collaboration into one desktop app; the left sidebar lists requests by project, the middle shows request editing and responses, the right side hosts a collapsible AI Agent, and all business data lives in `qingqiuhu-apistudio.db` (WAL mode) next to the executable with no cloud service involved.
+Built with Rust + Tauri 2 and Vue 3, Qingqiuhu ApiStudio brings request editing, environments, scripts and assertions, automated tests, flow tests, a local mock server, API docs and team collaboration into one desktop app; the left sidebar lists requests by project, the middle shows request editing and responses, the right side hosts a collapsible Xiaoqing Assistant, and all business data lives in the `Data` folder next to the executable (the `qingqiuhu-apistudio.db` SQLite file is a rebuildable WAL-mode index and runtime logs are written to daily files under `Data/logs`) with no cloud service involved.
 
 - Request editing covers 7 HTTP methods plus Params, Headers, Cookies, Auth (none / Bearer / Basic / API Key / OAuth2) and 9 body types, with `{{variable}}` placeholders and pre-request / post-response scripts.
-- The built-in AI Agent speaks the OpenAI Chat Completions protocol and points to DeepSeek (`https://api.deepseek.com`) by default: fill in a DeepSeek API key in Settings, click Refresh models and pick a model from the dropdown; OpenAI, Qwen compatible mode, Ollama, vLLM and others work by changing the Base URL, and the Agent shares the same 20 tools with the stdio-only MCP server.
+- The built-in Xiaoqing Assistant speaks the OpenAI Chat Completions protocol and points to DeepSeek (`https://api.deepseek.com`) by default: fill in a DeepSeek API key in Settings, click Refresh models and pick a model from the dropdown; OpenAI, Qwen compatible mode, Ollama, vLLM and others work by changing the Base URL, and Xiaoqing Assistant shares the same 20 tools with the stdio-only MCP server; full user documentation lives on the GitHub Wiki: https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio/wiki .
 - Deleting a request moves it to the trash for 90 days instead of erasing it immediately, and it can be restored or purged from Trash in the right side of the status bar.
 
 ## Send a request quickly
@@ -73,5 +73,5 @@ Collaborating covers continuous sync inside a team: in the Collaborate view crea
 - Manage `baseUrl`, `token` and tenant identifiers with environment variables, keep development and production values in separate environments, and never hard-code domains, secrets or accounts in requests.
 - Group requests by project and folder and name them by action plus object, such as "List users" or "Create order", so docs generation and search stay readable.
 - Add assertions to critical requests and include them in test suites, turning integration know-how into repeatable regression checks instead of chat logs; hook the suites into a CI gate with `apistudio-mcp --run` so regressions are blocked before merging.
-- Let the AI Agent handle repetitive work: adding descriptions and assertions in bulk, importing requests from OpenAPI, summarising failing cases; integrate external tools through the MCP server into Claude Code, Cursor and similar clients.
+- Let Xiaoqing Assistant handle repetitive work: adding descriptions and assertions in bulk, importing requests from OpenAPI, summarising failing cases; integrate external tools through the MCP server into Claude Code, Cursor and similar clients.
 - For team collaboration export a share package or OpenAPI document before merging and always review the preview and checksum; deleted requests stay in the trash for 90 days and can be restored from Trash in the status bar.

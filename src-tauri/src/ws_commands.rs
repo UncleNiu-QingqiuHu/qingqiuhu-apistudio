@@ -38,13 +38,13 @@ pub fn managed_paths() -> Vec<String> {
         .collect()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn workspace_list(state: State<'_, AppState>) -> Result<Vec<store::WorkspaceInfo>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     store::list_workspace_infos(&conn)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_init(state: State<'_, AppState>, path: String, name: String) -> Result<store::WorkspaceInfo, String> {
     let dir = PathBuf::from(path.trim());
     if path.trim().is_empty() {
@@ -68,7 +68,7 @@ pub fn workspace_init(state: State<'_, AppState>, path: String, name: String) ->
     store::workspace_info(&conn, id)?.ok_or_else(|| "工作区创建失败".to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_add(state: State<'_, AppState>, path: String) -> Result<store::WorkspaceInfo, String> {
     let dir = PathBuf::from(path.trim());
     if path.trim().is_empty() {
@@ -116,7 +116,7 @@ pub fn workspace_add(state: State<'_, AppState>, path: String) -> Result<store::
     store::workspace_info(&conn, id)?.ok_or_else(|| "工作区登记失败".to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_clone(state: State<'_, AppState>, url: String, path: String) -> Result<store::WorkspaceInfo, String> {
     if url.trim().is_empty() || path.trim().is_empty() {
         return Err("请填写仓库地址与本地目录".into());
@@ -154,7 +154,7 @@ pub fn workspace_clone(state: State<'_, AppState>, url: String, path: String) ->
     store::workspace_info(&conn, id)?.ok_or_else(|| "工作区登记失败".to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_remove(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let (info, _) = workspace_path(&conn, id)?;
@@ -190,7 +190,7 @@ pub(crate) fn enable_collab_inner(conn: &Connection, id: i64) -> Result<store::W
     store::workspace_info(conn, id)?.ok_or_else(|| "工作区不存在".to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_enable_collab(state: State<'_, AppState>, id: i64) -> Result<store::WorkspaceInfo, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     enable_collab_inner(&conn, id)
@@ -214,8 +214,12 @@ pub struct SyncOutcome {
     pub conflicts: Vec<String>,
 }
 
-fn build_status(conn: &Connection, id: i64) -> Result<WorkspaceStatus, String> {
-    let (info, path) = workspace_path(conn, id)?;
+/// 构建工作区状态：读库拿路径后立即释放数据库锁，再执行 git status，避免阻塞其它命令。
+fn build_status(db: &std::sync::Mutex<Connection>, id: i64) -> Result<WorkspaceStatus, String> {
+    let (info, path) = {
+        let conn = db.lock().map_err(|e| e.to_string())?;
+        workspace_path(&conn, id)?
+    };
     if !info.collab {
         return Ok(WorkspaceStatus {
             workspace_id: id,
@@ -231,6 +235,7 @@ fn build_status(conn: &Connection, id: i64) -> Result<WorkspaceStatus, String> {
     let st = git::status(&path)?;
     let branch = if st.branch.is_empty() { info.branch.clone() } else { st.branch.clone() };
     if branch != info.branch && !branch.is_empty() {
+        let conn = db.lock().map_err(|e| e.to_string())?;
         let _ = conn.execute("UPDATE workspaces SET branch = ?1 WHERE id = ?2", params![branch, id]);
     }
     Ok(WorkspaceStatus {
@@ -244,10 +249,9 @@ fn build_status(conn: &Connection, id: i64) -> Result<WorkspaceStatus, String> {
     })
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_status(state: State<'_, AppState>, id: i64) -> Result<WorkspaceStatus, String> {
-    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    build_status(&conn, id)
+    build_status(&state.core.db, id)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -257,7 +261,7 @@ pub struct ProjectWorkspace {
 }
 
 /// 项目与工作区的归属映射，供前端在「复制到其他项目 / 移动至」时过滤跨工作区目标。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn project_workspace_map(state: State<'_, AppState>) -> Result<Vec<ProjectWorkspace>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let mut stmt = conn.prepare("SELECT id, workspace_id FROM projects ORDER BY id ASC").map_err(|e| e.to_string())?;
@@ -268,20 +272,22 @@ pub fn project_workspace_map(state: State<'_, AppState>) -> Result<Vec<ProjectWo
 }
 
 /// 状态栏同步指示：按项目所属工作区返回状态，项目未归属或工作区不存在时返回 null。
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn project_workspace_status(state: State<'_, AppState>, project_id: i64) -> Result<Option<WorkspaceStatus>, String> {
-    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    let ws = store::project_ws_id(&conn, project_id);
+    let ws = {
+        let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+        store::project_ws_id(&conn, project_id)
+    };
     if ws == 0 {
         return Ok(None);
     }
-    match build_status(&conn, ws) {
+    match build_status(&state.core.db, ws) {
         Ok(st) => Ok(Some(st)),
         Err(_) => Ok(None),
     }
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_diff(state: State<'_, AppState>, id: i64, path: String) -> Result<String, String> {
     safe_rel(&path)?;
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
@@ -471,25 +477,25 @@ pub(crate) fn resolve_inner(conn: &Connection, id: i64, path: &str, side: &str) 
     Ok(())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_commit(state: State<'_, AppState>, id: i64, message: String) -> Result<String, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     commit_inner(&conn, id, &message)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_pull(state: State<'_, AppState>, id: i64) -> Result<SyncOutcome, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     pull_inner(&conn, id)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_merge(state: State<'_, AppState>, id: i64) -> Result<SyncOutcome, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     merge_inner(&conn, id)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_abort_merge(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let (info, root) = workspace_path(&conn, id)?;
@@ -501,19 +507,19 @@ pub fn workspace_abort_merge(state: State<'_, AppState>, id: i64) -> Result<(), 
     Ok(())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_push(state: State<'_, AppState>, id: i64) -> Result<String, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     push_inner(&conn, id)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_resolve(state: State<'_, AppState>, id: i64, path: String, side: String) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     resolve_inner(&conn, id, &path, &side)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_conflicts(state: State<'_, AppState>, id: i64) -> Result<Vec<String>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let (info, root) = workspace_path(&conn, id)?;
@@ -523,7 +529,7 @@ pub fn workspace_conflicts(state: State<'_, AppState>, id: i64) -> Result<Vec<St
     git::conflicts(&root)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_log(state: State<'_, AppState>, id: i64, limit: Option<i64>) -> Result<Vec<git::GitCommit>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let (info, root) = workspace_path(&conn, id)?;
@@ -533,7 +539,7 @@ pub fn workspace_log(state: State<'_, AppState>, id: i64, limit: Option<i64>) ->
     git::log(&root, limit.unwrap_or(50).clamp(1, 500) as usize)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_restore_file(state: State<'_, AppState>, id: i64, path: String) -> Result<(), String> {
     safe_rel(&path)?;
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
@@ -546,21 +552,21 @@ pub fn workspace_restore_file(state: State<'_, AppState>, id: i64, path: String)
     Ok(())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_reindex(state: State<'_, AppState>, id: i64) -> Result<index::IndexSummary, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let _ = workspace_path(&conn, id)?;
     index::reindex_workspace(&conn, id)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_poll(state: State<'_, AppState>, id: i64) -> Result<bool, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let _ = workspace_path(&conn, id)?;
     index::poll_changed(&conn, id)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn workspace_verify(state: State<'_, AppState>, id: i64) -> Result<index::VerifyReport, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let _ = workspace_path(&conn, id)?;

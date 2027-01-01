@@ -121,6 +121,9 @@ pub struct Folder {
     pub name: String,
     #[serde(default)]
     pub sort_order: i64,
+    /// 目录背景色（`#rrggbb` 或空串表示默认无颜色）。
+    #[serde(default)]
+    pub color: String,
     /// 目录级统一参数（Header / Query / Cookie），供目录及子目录下接口继承
     #[serde(default)]
     pub shared: SharedParams,
@@ -128,6 +131,14 @@ pub struct Folder {
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
+}
+
+/// 规整目录背景色：仅接受 `#rgb` / `#rrggbb` 十六进制颜色，其余一律视为无颜色，避免非法样式注入。
+pub fn normalize_folder_color(raw: &str) -> String {
+    let text = raw.trim().to_ascii_lowercase();
+    let hex = text.strip_prefix('#').unwrap_or("");
+    let valid = (hex.len() == 3 || hex.len() == 6) && hex.chars().all(|c| c.is_ascii_hexdigit());
+    if valid { text } else { String::new() }
 }
 
 /// 认证配置：none / bearer / basic / apikey / oauth2。

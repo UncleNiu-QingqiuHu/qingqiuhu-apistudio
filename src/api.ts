@@ -1,6 +1,6 @@
 // 后端命令的统一封装。所有命令参数均为 snake_case（Rust 侧标注 rename_all = "snake_case"）。
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke as invokeRaw } from "@tauri-apps/api/core";
 import type {
   AboutInfo,
   AgentConfig,
@@ -46,6 +46,29 @@ import type {
   WorkspaceStatus,
   KV,
 } from "./types";
+
+function describeError(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message || String(e);
+  try {
+    return JSON.stringify(e);
+  } catch {
+    return String(e);
+  }
+}
+
+/** 上报运行日志到 `<数据目录>/logs`；自身失败静默忽略，避免递归上报。 */
+export function logEvent(level: "info" | "warn" | "error", target: string, message: string): void {
+  void invokeRaw("log_event", { level, target, message: message.slice(0, 2000) }).catch(() => {});
+}
+
+/** 统一命令封装：任何命令失败都写一条前端日志（包含命令名与错误文本）后再把错误抛给调用方。 */
+function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  return invokeRaw<T>(cmd, args).catch((e) => {
+    logEvent("error", "command", `${cmd}: ${describeError(e)}`);
+    throw e;
+  });
+}
 
 export const api = {
   // 信息与设置
@@ -186,7 +209,7 @@ export const api = {
   aboutInfo: () => invoke<AboutInfo>("about_info"),
   licenseText: () => invoke<string>("license_text"),
   // 打开应用自己的受控目录（data = 数据目录根，exports = 数据目录下的导出子目录）
-  openAppFolder: (kind: "data" | "exports") => invoke<void>("open_app_folder", { kind }),
+  openAppFolder: (kind: "data" | "exports" | "logs") => invoke<void>("open_app_folder", { kind }),
 
   // 在线更新
   updateStatus: () => invoke<UpdateStatus>("update_status"),
@@ -203,6 +226,7 @@ export const api = {
   emptyTrash: (project_id: number) => invoke<number>("empty_trash", { project_id }),
 
   // 窗口关闭行为与系统托盘
+  logEvent: (level: "info" | "warn" | "error", target: string, message: string) => logEvent(level, target, message),
   closeActionGet: () => invoke<CloseAction>("close_action_get"),
   closeActionSet: (action: CloseAction) => invoke<CloseAction>("close_action_set", { action }),
   closeDecision: (action: CloseAction, remember: boolean) => invoke<void>("close_decision", { action, remember }),

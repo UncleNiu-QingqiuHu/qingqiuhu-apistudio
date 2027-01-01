@@ -25,7 +25,7 @@ fn core(state: &State<'_, AppState>) -> Arc<crate::runtime::Core> {
 // 应用信息与设置
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_app_info(state: State<'_, AppState>) -> Result<Value, String> {
     let db_path = default_db_path();
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "qingqiuhu-apistudio".into());
@@ -53,6 +53,7 @@ pub fn get_app_info(state: State<'_, AppState>) -> Result<Value, String> {
         "version": env!("CARGO_PKG_VERSION"),
         "db_path": db_path.display().to_string(),
         "data_dir": db_path.parent().map(|p| p.display().to_string()).unwrap_or_default(),
+        "log_dir": crate::logging::log_dir().display().to_string(),
         "transport": "stdio",
         "mcp_example": mcp_example,
         "mcp_example_standalone": mcp_example_standalone,
@@ -60,12 +61,12 @@ pub fn get_app_info(state: State<'_, AppState>) -> Result<Value, String> {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
     state.core.settings()
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<AppSettings, String> {
     state.core.update_settings(|s| *s = settings)
 }
@@ -80,7 +81,7 @@ pub async fn test_agent_connection(cfg: AgentConfig) -> Result<String, String> {
 // ---------------------------------------------------------------------------
 
 /// 置顶示例接口目录：返回 `{ project_id, folder_id }`；目录不存在（未种示例或已被删除）时返回 null。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn examples_info(state: State<'_, AppState>) -> Result<Value, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let info = db::examples_folder_info(&conn).map_err(|e| e.to_string())?;
@@ -90,19 +91,19 @@ pub fn examples_info(state: State<'_, AppState>) -> Result<Value, String> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_projects(state: State<'_, AppState>) -> Result<Vec<Project>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::list_projects(&conn).map_err(|e| e.to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn save_project(state: State<'_, AppState>, project: Project) -> Result<Project, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::save_project(&conn, &project).map_err(|e| e.to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn delete_project(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::delete_project(&conn, id).map_err(|e| e.to_string())?;
@@ -111,13 +112,13 @@ pub fn delete_project(state: State<'_, AppState>, id: i64) -> Result<(), String>
     Ok(())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_folders(state: State<'_, AppState>, project_id: i64) -> Result<Vec<Folder>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::list_folders(&conn, project_id).map_err(|e| e.to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn save_folder(state: State<'_, AppState>, folder: Folder) -> Result<Folder, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let _action = if folder.id == 0 { "create" } else { "update" };
@@ -125,7 +126,7 @@ pub fn save_folder(state: State<'_, AppState>, folder: Folder) -> Result<Folder,
     Ok(saved)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn move_folder(
     state: State<'_, AppState>,
     id: i64,
@@ -154,7 +155,7 @@ pub fn move_folder(
     Ok(())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn delete_folder(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let before = db::get_folder(&conn, id).ok().flatten();
@@ -164,19 +165,19 @@ pub fn delete_folder(state: State<'_, AppState>, id: i64) -> Result<(), String> 
     Ok(())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_apis(state: State<'_, AppState>, project_id: i64) -> Result<Vec<ApiDoc>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::list_apis(&conn, project_id).map_err(|e| e.to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn get_api(state: State<'_, AppState>, id: i64) -> Result<Option<ApiDoc>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::get_api(&conn, id).map_err(|e| e.to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn save_api(state: State<'_, AppState>, api: ApiDoc) -> Result<ApiDoc, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let _action = if api.id == 0 { "create" } else { "update" };
@@ -185,7 +186,7 @@ pub fn save_api(state: State<'_, AppState>, api: ApiDoc) -> Result<ApiDoc, Strin
     Ok(saved)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn delete_api(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let before = db::get_api(&conn, id).ok().flatten();
@@ -200,13 +201,13 @@ pub fn delete_api(state: State<'_, AppState>, id: i64) -> Result<(), String> {
 // 回收站（删除的接口保留 90 天，超期自动清理）
 // ---------------------------------------------------------------------------
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_trash(state: State<'_, AppState>, project_id: i64) -> Result<Vec<TrashItem>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::list_trash(&conn, project_id).map_err(|e| e.to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn restore_api(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     if let Some((_project_id, _name)) = db::restore_api(&conn, id).map_err(|e| e.to_string())? {
@@ -214,13 +215,13 @@ pub fn restore_api(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn purge_api(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::purge_api(&conn, id).map_err(|e| e.to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn empty_trash(state: State<'_, AppState>, project_id: i64) -> Result<usize, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::empty_trash(&conn, project_id).map_err(|e| e.to_string())
@@ -230,13 +231,13 @@ pub fn empty_trash(state: State<'_, AppState>, project_id: i64) -> Result<usize,
 // 环境
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_environments(state: State<'_, AppState>) -> Result<Vec<Environment>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::list_environments(&conn).map_err(|e| e.to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn save_environment(state: State<'_, AppState>, env: Environment) -> Result<Environment, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let _action = if env.id == 0 { "create" } else { "update" };
@@ -245,7 +246,7 @@ pub fn save_environment(state: State<'_, AppState>, env: Environment) -> Result<
     Ok(saved)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn delete_environment(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let before = db::list_environments(&conn).ok().and_then(|list| list.into_iter().find(|e| e.id == id));
@@ -358,7 +359,7 @@ fn download_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
 }
 
 /// 更新项目级统一参数（Header / Query / Cookie），返回更新后的项目。
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn set_project_shared(state: State<'_, AppState>, id: i64, shared: SharedParams) -> Result<Project, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::set_project_shared(&conn, id, &shared)
@@ -367,7 +368,7 @@ pub fn set_project_shared(state: State<'_, AppState>, id: i64, shared: SharedPar
 }
 
 /// 更新目录级统一参数（Header / Query / Cookie），返回更新后的目录。
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn set_folder_shared(state: State<'_, AppState>, id: i64, shared: SharedParams) -> Result<Folder, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::set_folder_shared(&conn, id, &shared)
@@ -375,13 +376,13 @@ pub fn set_folder_shared(state: State<'_, AppState>, id: i64, shared: SharedPara
         .ok_or_else(|| "目录不存在".to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_history(state: State<'_, AppState>, limit: Option<i64>) -> Result<Vec<HistoryItem>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::list_history(&conn, limit.unwrap_or(100)).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::clear_history(&conn).map_err(|e| e.to_string())
@@ -391,13 +392,13 @@ pub fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
 // 自动化测试
 // ---------------------------------------------------------------------------
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_test_cases(state: State<'_, AppState>, project_id: i64) -> Result<Vec<TestCase>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::list_test_cases(&conn, project_id).map_err(|e| e.to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn save_test_case(state: State<'_, AppState>, case: TestCase) -> Result<TestCase, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let _action = if case.id == 0 { "create" } else { "update" };
@@ -406,7 +407,7 @@ pub fn save_test_case(state: State<'_, AppState>, case: TestCase) -> Result<Test
     Ok(saved)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn delete_test_case(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let before = db::get_test_case(&conn, id).ok().flatten();
@@ -416,13 +417,13 @@ pub fn delete_test_case(state: State<'_, AppState>, id: i64) -> Result<(), Strin
     Ok(())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_test_suites(state: State<'_, AppState>, project_id: i64) -> Result<Vec<TestSuite>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::list_test_suites(&conn, project_id).map_err(|e| e.to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn save_test_suite(state: State<'_, AppState>, suite: TestSuite) -> Result<TestSuite, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let _action = if suite.id == 0 { "create" } else { "update" };
@@ -431,7 +432,7 @@ pub fn save_test_suite(state: State<'_, AppState>, suite: TestSuite) -> Result<T
     Ok(saved)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn delete_test_suite(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let before = db::get_test_suite(&conn, id).ok().flatten();
@@ -465,13 +466,13 @@ pub async fn run_test_suite(state: State<'_, AppState>, suite_id: i64) -> Result
 // 流程测试
 // ---------------------------------------------------------------------------
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_flows(state: State<'_, AppState>, project_id: i64) -> Result<Vec<Flow>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::list_flows(&conn, project_id).map_err(|e| e.to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn save_flow(state: State<'_, AppState>, flow: Flow) -> Result<Flow, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let _action = if flow.id == 0 { "create" } else { "update" };
@@ -480,7 +481,7 @@ pub fn save_flow(state: State<'_, AppState>, flow: Flow) -> Result<Flow, String>
     Ok(saved)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn delete_flow(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let before = db::get_flow(&conn, id).ok().flatten();
@@ -502,13 +503,13 @@ pub async fn run_flow(state: State<'_, AppState>, flow_id: i64) -> Result<FlowRe
 // Mock
 // ---------------------------------------------------------------------------
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn list_mock_rules(state: State<'_, AppState>, project_id: i64) -> Result<Vec<MockRule>, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     db::list_mock_rules(&conn, project_id).map_err(|e| e.to_string())
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn save_mock_rule(state: State<'_, AppState>, rule: MockRule) -> Result<MockRule, String> {
     let saved = {
         let conn = state.core.db.lock().map_err(|e| e.to_string())?;
@@ -519,7 +520,7 @@ pub fn save_mock_rule(state: State<'_, AppState>, rule: MockRule) -> Result<Mock
     Ok(saved)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn delete_mock_rule(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     {
         let conn = state.core.db.lock().map_err(|e| e.to_string())?;
@@ -552,7 +553,7 @@ pub async fn mock_stop(state: State<'_, AppState>) -> Result<MockStatus, String>
 // 导入导出 / 代码生成
 // ---------------------------------------------------------------------------
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn import_collection(state: State<'_, AppState>, project_id: i64, format: String, content: String) -> Result<ImportSummary, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let summary = convert::import_collection(&conn, project_id, &format, &content)?;
@@ -561,7 +562,7 @@ pub fn import_collection(state: State<'_, AppState>, project_id: i64, format: St
     Ok(summary)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn export_project(state: State<'_, AppState>, project_id: i64, format: String) -> Result<String, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     convert::export_project(&conn, project_id, &format)
@@ -571,7 +572,7 @@ pub fn export_project(state: State<'_, AppState>, project_id: i64, format: Strin
 // 接口文档
 // ---------------------------------------------------------------------------
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn generate_docs(state: State<'_, AppState>, project_id: i64, format: String) -> Result<String, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     docs::generate_docs(&conn, project_id, &format)
@@ -592,7 +593,8 @@ fn app_folder_path(kind: &str, base: &std::path::Path) -> Result<std::path::Path
     match kind {
         "data" => Ok(base.to_path_buf()),
         "exports" => Ok(base.join("exports")),
-        other => Err(format!("不支持的目录类型: {other}（可选 data/exports）")),
+        "logs" => Ok(base.join("logs")),
+        other => Err(format!("不支持的目录类型: {other}（可选 data/exports/logs）")),
     }
 }
 
@@ -601,7 +603,7 @@ fn app_folder_path(kind: &str, base: &std::path::Path) -> Result<std::path::Path
 /// 走 Rust 侧 opener API 而非前端 `plugin:opener|open_path`：后者受 ACL 路径作用域限制，而数据目录在便携模式
 /// （程序同目录）、用户目录回退与 `APISTUDIO_DB` 自定义路径下位置不固定，静态 scope 无法覆盖全部模式，
 /// 在 ACL 里放开宽泛路径又会让前端具备打开任意路径的能力，因此收敛为只允许打开这两个受控目录。
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn open_app_folder(kind: String) -> Result<(), String> {
     let dir = app_folder_path(&kind, &data_base_dir())?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败 {}: {e}", dir.display()))?;
@@ -624,7 +626,7 @@ fn write_export_file(project_name: &str, slug: &str, ext: &str, content: &str) -
     })
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn export_docs_file(state: State<'_, AppState>, project_id: i64, format: String) -> Result<docs::DocExport, String> {
     let (content, project_name) = {
         let conn = state.core.db.lock().map_err(|e| e.to_string())?;
@@ -647,13 +649,13 @@ pub fn export_docs_file(state: State<'_, AppState>, project_id: i64, format: Str
 // 分享包：导出分享包与导入为新项目（合并已移除，团队协作走 Git 工作区）
 // ---------------------------------------------------------------------------
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn export_share(state: State<'_, AppState>, project_id: i64) -> Result<String, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     collab::export_share(&conn, project_id)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn export_share_file(state: State<'_, AppState>, project_id: i64) -> Result<docs::DocExport, String> {
     let (content, project_name) = {
         let conn = state.core.db.lock().map_err(|e| e.to_string())?;
@@ -667,12 +669,12 @@ pub fn export_share_file(state: State<'_, AppState>, project_id: i64) -> Result<
     write_export_file(&project_name, "share", "json", &content)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn generate_code(spec: RequestSpec, vars: Vec<KeyValue>, language: String) -> Result<String, String> {
     convert::generate_code(&spec, &vars, &language)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn parse_curl(command: String) -> Result<RequestSpec, String> {
     convert::parse_curl(&command)
 }
@@ -699,14 +701,14 @@ pub async fn list_agent_models(cfg: AgentConfig) -> Result<Vec<String>, String> 
 // Cookie 罐（按项目隔离）
 // ---------------------------------------------------------------------------
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn cookie_list(state: State<'_, AppState>, project_id: i64) -> Result<Vec<crate::cookies::StoredCookie>, String> {
     let core = core(&state);
     let engine = core.engine()?;
     Ok(engine.cookies.list(project_id))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn cookie_clear(state: State<'_, AppState>, project_id: i64) -> Result<(), String> {
     let core = core(&state);
     let engine = core.engine()?;
@@ -800,7 +802,7 @@ pub fn perf_stop(run_id: u64) -> bool {
 
 
 /// 全局搜索：项目 / 目录 / 接口的名称、描述与 URL 多关键字匹配，只读轻字段、不回填凭据。
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn global_search(
     state: State<'_, AppState>,
     keyword: String,
@@ -821,6 +823,7 @@ mod tests {
         let base = Path::new("/tmp/apistudio-data");
         assert_eq!(app_folder_path("data", base).unwrap(), base);
         assert_eq!(app_folder_path("exports", base).unwrap(), base.join("exports"));
+        assert_eq!(app_folder_path("logs", base).unwrap(), base.join("logs"));
     }
 
     #[test]
@@ -834,7 +837,7 @@ mod tests {
 }
 
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn import_share_project(state: State<'_, AppState>, content: String, workspace_id: i64) -> Result<Project, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     collab::import_share_project(&conn, &content, workspace_id)
@@ -845,7 +848,7 @@ pub fn import_share_project(state: State<'_, AppState>, content: String, workspa
 // 环境激活（按工作区记录）
 // ---------------------------------------------------------------------------
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn active_env_id(state: State<'_, AppState>, project_id: Option<i64>) -> Result<i64, String> {
     use rusqlite::params;
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
@@ -867,7 +870,7 @@ pub fn active_env_id(state: State<'_, AppState>, project_id: Option<i64>) -> Res
     Ok(crate::db::resolve_active_env_for_project(&conn, pid))
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn set_active_env(state: State<'_, AppState>, project_id: i64, env_id: i64) -> Result<i64, String> {
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     let saved = crate::store::set_workspace_active_env(&conn, project_id, env_id)?;
@@ -881,7 +884,7 @@ pub fn set_active_env(state: State<'_, AppState>, project_id: i64, env_id: i64) 
 // ---------------------------------------------------------------------------
 
 /// 当前主密钥保护载体与是否已生成主密钥（设置页“凭据保护”卡片展示用）。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn secret_status(_state: State<'_, AppState>) -> Result<Value, String> {
     Ok(json!({
         "backend": crate::vault::backend(),
@@ -890,7 +893,7 @@ pub fn secret_status(_state: State<'_, AppState>) -> Result<Value, String> {
 }
 
 /// 清除某工作区在本机的全部加密覆盖文件，返回删除的文件数；凭据需重新录入。
-#[tauri::command(rename_all = "snake_case")]
+#[tauri::command(async, rename_all = "snake_case")]
 pub fn clear_workspace_secrets(state: State<'_, AppState>, workspace_id: Option<i64>) -> Result<usize, String> {
     let mut ws = workspace_id.unwrap_or(0);
     if ws == 0 {
@@ -909,7 +912,7 @@ pub fn clear_workspace_secrets(state: State<'_, AppState>, workspace_id: Option<
 }
 
 /// 重建主密钥：仅在数据目录没有任何已加密凭据时允许。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reset_keystore(_state: State<'_, AppState>) -> Result<(), String> {
     crate::vault::reset_keystore()
 }

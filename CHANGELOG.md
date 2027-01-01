@@ -2,6 +2,31 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
+## [0.6.8] - 2027-01-02
+
+### 新增
+
+- 数据目录统一收敛到 `Data`：可执行文件同目录优先创建 `Data` 子目录，数据库、默认工作区、`local-secrets/` 凭据密文、`keystore/` 主密钥、`exports/` 导出、`locks/`、`empty-hooks/`、偏好文件与新增的 `logs/` 运行日志全部收纳其中，程序目录不可写时回退到用户数据目录下的 `Data` 子目录；首次以新布局启动时若 `Data` 尚无数据库而旧版可执行文件同目录或旧用户数据目录已有数据，则把数据库、工作区、凭据、主密钥与偏好文件复制到 `Data` 并保留原目录，同时把索引中默认工作区的旧路径改指 `Data/workspace`，外部 Git 工作区路径保持不变。
+- 运行日志：新增 `logging` 模块把启动环境信息、数据迁移、panic 位置与消息、在线更新失败、前端未捕获异常与 Promise 拒绝以及全部 Tauri 命令的失败错误按天追加写入 `Data/logs/apistudio-YYYY-MM-DD.log`，自动清理超过 14 天的旧日志；`设置 → 关于` 区域新增日志目录路径、「打开日志目录」与复制按钮。
+- 目录背景色：目录右键菜单新增 8 色色板与「默认无颜色」，颜色以 `#rrggbb` 写入 `folder.json` 与 SQLite `folders.color` 列（schema 版本保持 9，旧库启动时通过 `PRAGMA table_info` 检测并原地 `ALTER TABLE` 补列，不触发整库重建），重命名、移动、复制目录、分享包导出导入与索引重建都会保留颜色，左侧接口树按颜色显示低透明度背景与左侧强调条。
+- 侧栏接口树底部在同一行新增「项目 K 个」统计，与原有的「接口 N 个 · 目录 M 个」并列显示（超出宽度时各段自行省略）；「快速了解」页头部新增可点击的 GitHub Wiki 地址（`https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio/wiki`），关于页同步展示 Wiki 链接，内置快速了解文档同步补充地址与 Data/日志说明。
+- 左侧导航中的「环境变量」与「历史记录」位置互换，「环境变量」调整到「历史记录」上方（接口调试 / 文档 / 分享 / 协作 / 自动化测试 / 流程测试 / Mock 服务 / 环境变量 / 历史记录）。
+
+### 变更
+
+- AI Agent 全部用户可见名称改为「小青助理」（英文界面为 Xiaoqing Assistant）：右侧面板标题与收起竖条、设置页标题与提示、写操作确认说明、快速了解与 Wiki 文档文案同步更新，内部命令名、配置字段与 MCP 工具名保持兼容不变。
+
+### 修复
+
+- Windows 开启协作后控制台黑框反复闪出：`git` 调用、脚本沙箱子进程与 headless 的 git 元信息查询统一附加 `CREATE_NO_WINDOW` 创建标志，后台拉起的控制台程序不再弹出窗口。
+- 协作开启后工作台卡顿：写锁心跳线程由固定 `sleep(500ms)` 改为 `park_timeout` 并在释放锁时 `unpark` 立即唤醒，消除每次保存/写入白等最多 500ms 的开销；`commands.rs` 与 `ws_commands.rs` 中 78 个同步 Tauri 命令改为 `async` 执行上下文移出主线程，避免 git 与文件 IO 阻塞界面；工作区状态查询改为先在锁内取出路径后立即释放数据库锁再执行 `git status`，状态栏轮询不再长时间占住全局数据库互斥锁。
+- Windows 卸载器未签名：发布脚本在 `tauri bundle` 阶段通过 `--config` 注入 `bundle.windows.signCommand` 指向 `qqhu-codesign` 快捷模式，使 Tauri NSIS 模板的 `!uninstfinalize` 在 makensis 编译期对生成的 `uninstall.exe` 一并签名（安装包与 NSIS 插件同时由同一命令签名），并新增 `-VerifyUninstaller` 开关与 release 流水线调用：把安装包静默安装到临时目录后用 `qqhu-codesign verify` 校验 `uninstall.exe`，再静默卸载清理。
+- 目录颜色输入校验：后端只接受 `#rgb` / `#rrggbb` 十六进制颜色并规范为小写，其它内容一律规整为空串，避免非法样式进入 `folder.json` 或界面。
+
+### 测试与验证
+
+- 新增后端回归测试：Data 子目录落点与旧布局迁移（含 `workspace`、`local-secrets`、`keystore` 复制与不覆盖已有数据库）、旧默认工作区路径改写、目录颜色经由 `folder.json` 与索引往返及非法颜色清空、写锁释放耗时小于 150ms。
+
 ## [0.6.7] - 2027-01-01
 
 ### 新增

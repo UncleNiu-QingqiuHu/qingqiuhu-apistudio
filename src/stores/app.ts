@@ -511,6 +511,11 @@ export const useAppStore = defineStore("app", () => {
     await reloadTreeFor(folder.project_id);
   }
 
+  async function setFolderColor(folder: Folder, color: string) {
+    await api.saveFolder({ ...folder, color });
+    await reloadTreeFor(folder.project_id);
+  }
+
   async function deleteFolder(folder: Folder) {
     const ok = await askConfirm(t("store.deleteFolderConfirm"), t("store.deleteFolderTitle"));
     if (!ok) return;
@@ -922,6 +927,7 @@ export const useAppStore = defineStore("app", () => {
     deleteProject,
     createFolder,
     renameFolder,
+    setFolderColor,
     deleteFolder,
     deleteApi,
     createTab,

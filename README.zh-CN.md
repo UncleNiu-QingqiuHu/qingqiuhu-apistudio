@@ -3,12 +3,12 @@
 **简体中文** | [English](README.md)
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.6.7-blue.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.6.8-blue.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](#快速开始)
 [![Tauri](https://img.shields.io/badge/Tauri-2.x-24C8DB.svg)](https://tauri.app)
 [![Vue](https://img.shields.io/badge/Vue-3.5-42b883.svg)](https://vuejs.org)
 
-青丘湖 ApiStudio 是一款以 AI Agent 为核心驱动力的本地 API 调试与协作工作台：内置的 API Agent 兼容 OpenAI Chat Completions 协议，通过同一套 20 个工具在对话中直接创建与修改接口、发送请求、管理环境与 Mock、运行测试集与流程、生成调用代码并解析 cURL，同时以仅走 stdio 的 MCP 服务把同一套能力开放给 Claude Code、Cursor 等外部 AI 客户端；在此基础上，它完整覆盖项目 / 目录 / 接口树、请求编辑、环境变量、脚本与断言、自动化测试、流程测试、本地 Mock、接口文档、本地文件级协作、历史记录与导入导出，请求链路、脚本沙箱、测试执行与 SQLite 存储全部位于 Rust 侧、界面只由系统 WebView 渲染，数据完全保存在本机。
+青丘湖 ApiStudio 是一款以内置小青助理为核心驱动力的本地 API 调试与协作工作台：小青助理兼容 OpenAI Chat Completions 协议，通过同一套 20 个工具在对话中直接创建与修改接口、发送请求、管理环境与 Mock、运行测试集与流程、生成调用代码并解析 cURL，同时以仅走 stdio 的 MCP 服务把同一套能力开放给 Claude Code、Cursor 等外部 AI 客户端；在此基础上，它完整覆盖项目 / 目录 / 接口树、请求编辑、环境变量、脚本与断言、自动化测试、流程测试、本地 Mock、接口文档、本地文件级协作、历史记录与导入导出，请求链路、脚本沙箱、测试执行与 SQLite 存储全部位于 Rust 侧、界面只由系统 WebView 渲染，数据完全保存在本机。
 
 ## 目录
 
@@ -28,7 +28,7 @@
 
 ## 界面预览
 
-| AI Agent 右侧面板 | 接口调试与响应查看 |
+| 小青助理右侧面板 | 接口调试与响应查看 |
 |---|---|
 | ![AI Agent 右侧面板](docs/screenshots/ai-agent.png) | ![接口调试与响应查看](docs/screenshots/debug.png) |
 | **自动化测试与用例运行结果** | **接口文档（Markdown / OpenAPI 3.0 / 静态 HTML）** |
@@ -43,11 +43,11 @@
 - HTTP 请求由 `reqwest`（rustls + ring，不依赖 OpenSSL / cmake）与 Tokio 发出，不经过 JS 堆；
 - 响应体流式读取，超过 2 MB 只计数并截断，前端拿到的始终是安全副本；
 - 脚本沙箱使用纯 Rust 的 `boa_engine`，不嵌入 V8 / Node，Agent 的工具调用与测试执行同样在 Rust 侧完成；
-- 全部业务数据落在一个 SQLite 文件（WAL 模式）中，GUI 与 MCP 进程共用同一个库，不依赖任何云端服务。
+- 全部业务数据以工作区文本文件为唯一事实源（默认工作区位于数据目录的 `workspace/` 下），SQLite（WAL 模式）只作为本地可重建的索引，GUI 与 MCP 进程共用同一索引库，不依赖任何云端服务。
 
 ## 特性
 
-### AI Agent 与自动化
+### 小青助理与自动化
 
 - **API Agent**：兼容 OpenAI Chat Completions 协议（OpenAI、DeepSeek、通义千问兼容模式、Ollama、vLLM 等），在应用内以工具调用循环驱动真实操作，并通过实时事件流回显工具调用、工具结果与回合级助手文本（非 token 级流式，不展示模型内部推理内容）；工具集覆盖项目与接口树的查询和增删改、请求发送、环境变量、测试集与流程的运行、历史搜索、代码生成、OpenAPI 导入、cURL 解析以及 Mock 启停，Agent 只能看到本地数据库里的内容，发出的请求同样经过当前环境与变量；面板常驻右侧且默认收起，可拖动分隔条调宽并在收起与展开之间保留对话、实时事件记录与输入草稿。
 - **MCP 服务**：JSON-RPC 2.0 over stdio（仅 stdio，不监听任何 HTTP 端口），与 API Agent 共用同一套 20 个工具，实现 `initialize`、`ping`、`tools/list`、`tools/call`、`resources/list` 与 `prompts/list`，可直接接入 Claude Code、Cursor、Cline、Cherry Studio 等客户端，接入方式见 [MCP 服务](#mcp-服务)。
@@ -75,7 +75,7 @@
 - **接口用例**：接口页的「接口用例」模式按当前接口筛选测试用例，可用当前断言一键新建用例并逐条运行，展示状态码、耗时与每条断言的通过情况，未保存的请求会先引导保存为接口。
 - **一键压测**：接口页的「一键压测」模式按当前请求定义在 Rust 侧直接并发发送请求（并发 1–200、总请求数 1–10000，不经过界面 IPC，仍包含脚本、断言与客户端开销），实时展示完成进度，结束后汇总成功率、QPS、总耗时、平均 / P50 / P95 / P99 / 最大耗时、状态码分布、耗时区间分布与错误样本；压测请求不写入请求历史也不回写环境变量，可随时停止并按已完成样本出结果。
 - **流程测试**：多个步骤串联接口，步骤级断言可覆盖，并可从响应中按 JSONPath、响应头、状态码或响应体全文提取变量供后续步骤引用。
-- **Mock 服务**：本地 axum HTTP 服务（端口 ≥ 1024），按方法与路径精确匹配或 `/prefix/*` 前缀匹配，可配置状态码、响应头、响应体与延迟，保留最近 200 条命中日志；在设置中修改 Mock 端口时，环境变量与全局变量里指向 `http://127.0.0.1:<旧端口>` 或 `http://localhost:<旧端口>` 的地址会自动改到新端口并保留后续路径与查询串。；接口页的「Mock」模式按当前请求路径筛选与新建规则，并可直接启停服务与复制 Mock 地址；所有响应自动附带 CORS 头（带 `Origin` 时回显来源并允许凭据，否则为 `*`），浏览器跨源预检以 204 短路返回且不写入命中日志。
+- **Mock 服务**：本地 axum HTTP 服务（端口 ≥ 1024），按方法与路径精确匹配或 `/prefix/*` 前缀匹配，可配置状态码、响应头、响应体与延迟，保留最近 200 条命中日志；在设置中修改 Mock 端口时，环境变量与全局变量里指向 `http://127.0.0.1:<旧端口>` 或 `http://localhost:<旧端口>` 的地址会自动改到新端口并保留后续路径与查询串。；接口页的「Mock」模式按当前请求路径筛选与新建规则，并可直接启停服务与复制 Mock 地址；所有响应自动附带 CORS 头：请求不带 `Origin` 时为 `*`，带回环来源（localhost / 127.0.0.1 / [::1]）时回显该来源并允许凭据，带外部网页来源时刻意不给 `ACAO`、由浏览器拦截跨源读取；浏览器跨源预检以 204 短路返回且不写入命中日志。
 
 ### 文档与协作
 
@@ -95,7 +95,7 @@
 
 ### 下载安装
 
-前往 [GitHub Releases](https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio/releases) 下载与系统对应的安装包（Windows 为 NSIS 安装器）后直接安装运行；数据优先落在可执行文件同目录，因此把软件文件夹整体拷走即可携带全部数据。
+前往 [GitHub Releases](https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio/releases) 下载与系统对应的安装包（Windows 为 NSIS 安装器）后直接安装运行；数据优先落在可执行文件同级的 `Data` 目录，只使用默认工作区时把整个 `Data` 目录拷走即可迁移或备份全部数据。
 
 ### 从源码运行
 
@@ -111,9 +111,9 @@ pnpm tauri build        # 打包安装包
 
 Rust 侧检查与单元测试：`cd src-tauri && cargo check && cargo test`。更多说明见 [开发与构建](#开发与构建)。
 
-### 启用 AI Agent
+### 启用小青助理
 
-在「设置 → AI Agent 模型」中填入兼容 OpenAI Chat Completions 协议的 Base URL、API Key 与模型名（OpenAI、DeepSeek、通义千问兼容模式、Ollama、vLLM 等均可），点击「测试连接」确认可用后，展开右侧 AI Agent 面板即可在对话中创建与修改接口、发送请求、运行测试与流程，对话框底部的模型下拉只列在设置里点击「刷新模型」后从服务商获取的真实模型（服务商 `/models` 接口），思考强度（低 / 中 / 高 / 极致，默认中）可直接切换并保存到设置，设置页还可选择 300K / 600K / 900K 的上下文窗口（默认 600K），发送为圆形纸飞机按钮，输入框顶部可拖拽拉伸高度；如果只想让外部 AI 客户端调用，按 [MCP 服务](#mcp-服务) 配置 stdio 入口即可。
+在「设置 → 小青助理模型」中填入兼容 OpenAI Chat Completions 协议的 Base URL、API Key 与模型名（OpenAI、DeepSeek、通义千问兼容模式、Ollama、vLLM 等均可），点击「测试连接」确认可用后，展开右侧小青助理面板即可在对话中创建与修改接口、发送请求、运行测试与流程，对话框底部的模型下拉只列在设置里点击「刷新模型」后从服务商获取的真实模型（服务商 `/models` 接口），思考强度（低 / 中 / 高 / 极致，默认中）可直接切换并保存到设置，设置页还可选择 300K / 600K / 900K 的上下文窗口（默认 600K），发送为圆形纸飞机按钮，输入框顶部可拖拽拉伸高度；如果只想让外部 AI 客户端调用，按 [MCP 服务](#mcp-服务) 配置 stdio 入口即可。
 
 ### 首次启动与内置示例
 
@@ -126,7 +126,7 @@ MCP 提供两种等价入口，任选其一：
 1. 主程序加 `--mcp` 参数：`qingqiuhu-apistudio.exe --mcp`
 2. 独立二进制：`apistudio-mcp.exe`
 
-两者与桌面端读写同一个 SQLite 文件（默认位于软件同目录的 `qingqiuhu-apistudio.db`，程序目录不可写时回退到用户数据目录），也可用环境变量 `APISTUDIO_DB` 指向其它库文件。协议版本协商支持 `2025-11-25`、`2025-06-18`、`2025-03-26` 与 `2024-11-05`，诊断日志只写 stderr，stdout 只输出 JSON-RPC 帧。
+两者与桌面端共用同一数据目录：工作区文件是唯一事实源，`qingqiuhu-apistudio.db` 是可重建的本地索引（默认位于软件同级的 `Data` 目录，程序目录不可写时回退到用户数据目录下的 `Data` 子目录），也可用环境变量 `APISTUDIO_DB` 指向其它索引库。协议版本协商支持 `2025-11-25`、`2025-06-18`、`2025-03-26` 与 `2024-11-05`，诊断日志只写 stderr，stdout 只输出 JSON-RPC 帧。
 
 客户端配置示例（Claude Code / Cursor / Cline / Cherry Studio 等的 `mcpServers` 字段）：
 
@@ -161,15 +161,15 @@ MCP 提供两种等价入口，任选其一：
 
 ## 数据存储
 
-- 数据目录优先落在可执行文件同目录：主库 `qingqiuhu-apistudio.db`（SQLite，WAL 模式）与 `update.json`（在线更新偏好）、`window.json`（关闭行为偏好）放在一起，整个文件夹拷走即可迁移或备份；
-- 程序目录不可写（如安装到 Program Files、macOS `.app` 包内或只读挂载）时自动回退到系统用户数据目录，关于页「数据目录」会显示当前模式；
-- 首次以软件同目录模式启动时，若软件目录尚无数据库而旧用户数据目录已有，会把数据库与两个偏好文件复制过来，原目录保留不删，并在关于页提示；
+- 数据模型：工作区文本文件为唯一事实源（默认工作区位于数据目录的 `workspace/` 下），索引库 `qingqiuhu-apistudio.db`（SQLite，WAL 模式）与 `update.json`（在线更新偏好）、`window.json`（关闭行为偏好）一起放在可执行文件同级的 `Data` 目录，运行日志按天写入 `Data/logs/`（保留 14 天），只使用默认工作区时把整个 `Data` 目录拷走即可迁移或备份，附加或克隆到其他路径的 Git 工作区需单独备份；
+- 程序目录不可写（如安装到 Program Files、macOS `.app` 包内或只读挂载）时自动回退到系统用户数据目录下的 `Data` 子目录，关于页「数据目录」会显示当前模式；
+- 首次以 `Data` 新布局启动时，若 `Data` 目录尚无数据库而旧版可执行文件同目录或旧用户数据目录已有，会把数据库、`workspace/`、`local-secrets/`、`keystore/` 与两个偏好文件复制过来，原目录保留不删，并在关于页提示；
 - 环境变量 `APISTUDIO_DB` 可将数据库指向其它路径（测试与多实例使用），GUI 与 MCP 进程遵循同一规则；
 - 跨语句写操作（删除项目 / 目录 / 接口 / 环境 / 用例、历史写入与裁剪、环境变量合并等）统一包在 `BEGIN IMMEDIATE` 事务中，任一步失败整体回滚；GUI 与 MCP 跨进程并发遇到锁竞争时按 25 ms 起步指数退避重试最多 6 次，`busy_timeout` 为 15 秒。
 
 ### 凭据保护（加密存储口径）
 
-- **加密范围**：接口、目录与项目统一参数里 `AuthConfig` 的五个字段（`bearer_token`、`basic_username`、`basic_password`、`api_key_value`、`oauth2_token`），环境变量中勾选了「密钥」（`secret=true`）的值，以及 AI Agent 模型配置的 API Key（`settings.agent.api_key`，`meta.settings` 里恒为空，密文存 `local-secrets/_global/<作用域 uid>.secret`）；其余内容不在加密范围，按明文保存，包括未勾选密钥的环境变量、Header / Query / Cookie / Body 中的键值（即使键名像令牌）、全局变量、Mock 规则、请求历史 URL 中未被掩码的普通参数、脚本与描述文本。
+- **加密范围**：接口、目录与项目统一参数里 `AuthConfig` 的五个字段（`bearer_token`、`basic_username`、`basic_password`、`api_key_value`、`oauth2_token`），环境变量中勾选了「密钥」（`secret=true`）的值，以及小青助理模型配置的 API Key（`settings.agent.api_key`，`meta.settings` 里恒为空，密文存 `local-secrets/_global/<作用域 uid>.secret`）；其余内容不在加密范围，按明文保存，包括未勾选密钥的环境变量、Header / Query / Cookie / Body 中的键值（即使键名像令牌）、全局变量、Mock 规则、请求历史 URL 中未被掩码的普通参数、脚本与描述文本。
 - **单一密文副本**：凭据密文只保存在数据目录下 `local-secrets/<工作区 id>/<实体 uid>.secret` 与全局设置作用域 `local-secrets/_global/<作用域 uid>.secret`（模型 API Key）；SQLite 索引列（`apis.spec`、`environments.vars`、`projects.shared`、`folders.shared`）与工作区仓库文件只保存剥离后的定义，读取时在 Rust 侧解密水合回内存模型，历史明文索引随 schema v8 重建一并清除，旧版遗留的明文 `local-secrets/*.json` 与旧项目 / 目录文件里的明文统一参数认证会在启动或重建索引时自动迁移为 `.secret` 密文并改写为剥离形态。
 - **密文格式**：`enc:v1:<base64url(nonce||ciphertext||tag)>`，算法 XChaCha20-Poly1305，每次写入随机 24 字节 nonce，AAD 绑定「工作区 uid + 实体 uid + 字段名」，密文被复制到其它实体或行会解密失败而不会串用；解密失败直接报错列出实体与字段，静默不回退为空值或明文。
 - **主密钥**：每个数据目录一把 32 字节随机密钥，保存在 `<数据目录>/keystore/`，Windows 用 DPAPI（当前用户，`master.key.dpapi`）、macOS 用钥匙串（条目名按数据目录路径哈希隔离）、Linux 用 0600 文件（仅隔离其他系统账号，界面明示降级）；主密钥缺失或损坏时拒绝自动生成新主密钥并提示「清除本工作区凭据」后重新录入；换设备、换用户或把数据目录拷到另一台机器时无法解密，需重新录入凭据；模型 API Key 无法解密时应用仍可启动，设置页给出红色告警且保留原密文，不静默回退明文；旧库（schema 7/8）重建时旧明文模型 API Key 自动迁入加密覆盖，无需重填。
@@ -251,10 +251,10 @@ cd src-tauri && cargo check && cargo test   # Rust 侧检查与单元测试
 - 更新清单地址：`https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio/releases/latest/download/latest.json`，可用环境变量 `APISTUDIO_UPDATE_ENDPOINT` 覆盖为内网镜像或灰度地址；
 - 签名校验：`src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey` 内置 minisign 公钥，`requireSignedVersion` 要求清单版本与安装包签名中的受信任版本一致，签名不匹配或下载不完整不会进入可安装状态；
 - 签名私钥与代码签名：更新签名私钥为带口令的 `.keys/updater-v2.key`（口令 `.keys/updater-v2.key.pass`），Windows 代码签名 PFX 为 `.keys/codesign-ci.pfx`（口令 `.keys/codesign-ci.pfx.pass`），两者均已由 `.gitignore` 排除且不得入库，CI 通过 `TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`、`QQHU_CODESIGN_PFX_BASE64`、`QQHU_CODESIGN_PFX_PASSWORD` 四个 Repository Secrets 注入；私钥或口令丢失后已安装用户将无法再收到在线更新，须与密码管理器同步备份；
-- 代码签名：Windows 主程序与 NSIS 安装包使用仓库内 `qqhu-codesign` 与自签根 CA `Qingqiuhu Digital Signature Root CA` 签名，根证书 `assets/QingqiuhuCodeSignRootCA.cer` 随每个 Release 资产分发，域内机器经 GPO 把该根证书部署到「受信任的根证书颁发机构」后 UAC 与资源管理器才显示受信任发布者，未部署前会提示未知发布者；
+- 代码签名：Windows 主程序、NSIS 安装包与 NSIS 卸载器（`uninstall.exe`，打包时通过 Tauri 的 `!uninstfinalize` 钩子在编译期签名）使用仓库内 `qqhu-codesign` 与自签根 CA `Qingqiuhu Digital Signature Root CA` 签名，根证书 `assets/QingqiuhuCodeSignRootCA.cer` 随每个 Release 资产分发，域内机器经 GPO 把该根证书部署到「受信任的根证书颁发机构」后 UAC 与资源管理器才显示受信任发布者，未部署前会提示未知发布者；
 - 安装方式：Windows 由 NSIS 安装器以 `passive` 模式覆盖安装并在进程退出后接管，macOS / Linux 安装后由应用自动重启；
 - 发版步骤：修改代码后只改 `package.json` 的版本号并执行 `pnpm version:sync`（同步 `src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 与 `src-tauri/Cargo.lock`），在 `CHANGELOG.md` 顶部新增 `## [<版本>] - <日期>` 段落，提交并推送 `main` 等 CI 全绿后再执行 `git tag -a v<版本> -m "v<版本>" && git push origin v<版本>`，Release 工作流自动完成四平台构建、签名、清单合并与发布，不再需要本机手工打包或上传；
-- 本地预验证：`node scripts/ci/release.mjs check --tag v<版本>` 可在打标签前核对版本一致性，`scripts/sign-release.ps1` 可在本机按「构建 `--no-bundle` → 写 NSIS bundle 标记 → 签载荷 → 打包 `--no-binary-patching` → 签安装包 → 重算更新 `.sig`」顺序演练完整的 Windows 签名构建。
+- 本地预验证：`node scripts/ci/release.mjs check --tag v<版本>` 可在打标签前核对版本一致性，`scripts/sign-release.ps1` 可在本机按「构建 `--no-bundle` → 写 NSIS bundle 标记 → 签载荷 → 打包 `--no-binary-patching` → 签安装包 → 重算更新 `.sig`」顺序演练完整（追加 `-VerifyUninstaller` 会把安装包静默安装到临时目录并用 `qqhu-codesign verify` 校验生成的 `uninstall.exe` 再静默卸载）的 Windows 签名构建。
 
 ## 贡献与反馈
 

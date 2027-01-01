@@ -306,7 +306,7 @@ function gotoSettings() {
       <button class="ai-expand" type="button" :title="t('ai.expand')" :aria-label="t('ai.expand')" @click="emit('toggle')">
         <span aria-hidden="true">‹</span>
       </button>
-      <div class="ai-collapsed-label">AI Agent</div>
+      <div class="ai-collapsed-label">{{ t("agent.title") }}</div>
     </template>
 
     <template v-else>

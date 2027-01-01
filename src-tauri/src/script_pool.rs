@@ -47,7 +47,14 @@ struct WorkerSession {
 
 impl WorkerSession {
     fn spawn(exe: &Path) -> std::io::Result<Self> {
-        let mut child = Command::new(exe)
+        let mut cmd = Command::new(exe);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = cmd
             .arg(SCRIPT_WORKER_ARG)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

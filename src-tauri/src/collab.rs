@@ -262,6 +262,7 @@ pub fn import_share_project(conn: &Connection, content: &str, workspace_id: i64)
                     parent_id,
                     name: sf.folder.name.clone(),
                     sort_order: sf.folder.sort_order,
+                    color: crate::model::normalize_folder_color(&sf.folder.color),
                     shared: sf.folder.shared.clone(),
                     ..Default::default()
                 },

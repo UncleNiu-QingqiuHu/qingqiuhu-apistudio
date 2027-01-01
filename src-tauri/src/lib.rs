@@ -14,6 +14,7 @@ pub mod headless;
 pub mod http;
 pub mod index;
 pub mod inherit;
+pub mod logging;
 pub mod mcp;
 pub mod mock;
 pub mod perf;
@@ -50,16 +51,49 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            // 数据目录优先落在软件同目录，不可写时回退用户数据目录，并在首次启动时搬运旧数据
+            // 数据目录优先落在软件同目录下的 Data 子目录，不可写时回退用户数据目录，并在首次启动时搬运旧数据
             let data = runtime::init_data_dir();
             std::fs::create_dir_all(&data.root)?;
+            logging::init();
+            logging::install_panic_hook();
             let db_path = runtime::default_db_path();
-            let core = Core::open(&db_path).map_err(std::io::Error::other)?;
+            logging::info(
+                "app",
+                &format!(
+                    "启动 青丘湖 ApiStudio v{}（{} · {}），数据目录 {}（{}），数据库 {}",
+                    env!("CARGO_PKG_VERSION"),
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                    data.root.display(),
+                    data.mode.as_str(),
+                    db_path.display()
+                ),
+            );
+            if !data.migrated.is_empty() {
+                logging::info(
+                    "data",
+                    &format!(
+                        "已从旧数据目录迁移到 Data：{}（来源 {}）",
+                        data.migrated.join("、"),
+                        data.migrated_from.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
+                    ),
+                );
+            }
+            let core = match Core::open(&db_path) {
+                Ok(c) => c,
+                Err(e) => {
+                    logging::error("app", &format!("初始化数据库失败：{e}"));
+                    return Err(std::io::Error::other(e).into());
+                }
+            };
             app.manage(AppState { core });
             app.manage(updater::UpdateState::new());
             updater::spawn(app.handle().clone());
             app.manage(tray::TrayState::new());
-            tray::setup(app.handle())?;
+            if let Err(e) = tray::setup(app.handle()) {
+                logging::error("tray", &format!("初始化系统托盘失败：{e}"));
+                return Err(e.into());
+            }
             // 窗口标题带上版本号：青丘湖 ApiStudio vX.Y.Z（版本来自 Cargo.toml，由 version:sync 同步）
             if let Some(window) = app.get_webview_window("main") {
                 let title = format!("{} v{}", about::APP_NAME, app.package_info().version);
@@ -172,6 +206,7 @@ pub fn run() {
             commands::secret_status,
             commands::clear_workspace_secrets,
             commands::reset_keystore,
+            logging::log_event,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -880,7 +880,7 @@ async fn execute_cases(
 // ---------------------------------------------------------------------------
 
 fn git_args(root: &Path, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new("git").arg("-C").arg(root).args(args).output().ok()?;
+    let out = crate::git::git_command().arg("-C").arg(root).args(args).output().ok()?;
     if !out.status.success() {
         return None;
     }

@@ -55,13 +55,25 @@ pub struct MergeOutcome {
 /// 所有 git 调用统一携带的全局选项。
 const GIT_OPTS: [&str; 4] = ["-c", "core.longpaths=true", "-c", "core.quotepath=false"];
 
+/// 构造 git 子进程：Windows 上附加 CREATE_NO_WINDOW，避免每次调用都在桌面闪出黑色控制台窗口。
+pub fn git_command() -> Command {
+    let mut cmd = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 fn trim_end_newlines(text: &str) -> String {
     text.trim_end_matches(['\r', '\n']).to_string()
 }
 
 /// 执行一次 git 并拿到完整输出（不判断退出码）。stdin 置空，禁止交互式提示。
 fn output_of(dir: &Path, args: &[&str]) -> Result<Output, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = git_command();
     cmd.arg("-C").arg(dir);
     cmd.args(GIT_OPTS);
     cmd.args(args);
@@ -130,7 +142,7 @@ fn status_letter(x: char, y: char) -> String {
 
 /// 探测系统 git，返回 `git --version` 输出；缺失时 Err。
 pub fn probe() -> Result<String, String> {
-    let out = Command::new("git")
+    let out = git_command()
         .arg("--version")
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())

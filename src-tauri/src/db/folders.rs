@@ -10,22 +10,23 @@ use super::util::*;
 // ---------------------------------------------------------------------------
 
 fn row_to_folder(row: &rusqlite::Row<'_>) -> Result<Folder> {
-    let shared_raw: String = row.get(5)?;
+    let shared_raw: String = row.get(6)?;
     Ok(Folder {
         id: row.get(0)?,
         project_id: row.get(1)?,
         parent_id: row.get(2)?,
         name: row.get(3)?,
         sort_order: row.get(4)?,
+        color: row.get(5)?,
         shared: from_json(&shared_raw),
-        created_at: row.get(6)?,
-        updated_at: row.get(7)?,
+        created_at: row.get(7)?,
+        updated_at: row.get(8)?,
     })
 }
 
 pub fn list_folders(conn: &Connection, project_id: i64) -> Result<Vec<Folder>> {
     let mut stmt = conn.prepare(
-        "SELECT id, project_id, parent_id, name, sort_order, shared, created_at, updated_at
+        "SELECT id, project_id, parent_id, name, sort_order, color, shared, created_at, updated_at
          FROM folders WHERE project_id = ?1 ORDER BY sort_order ASC, id ASC",
     )?;
     let rows: Vec<Folder> = stmt.query_map(params![project_id], row_to_folder)?.collect::<Result<Vec<_>>>()?;
@@ -40,7 +41,7 @@ pub fn list_folders(conn: &Connection, project_id: i64) -> Result<Vec<Folder>> {
 pub fn get_folder(conn: &Connection, id: i64) -> Result<Option<Folder>> {
     let f = conn
         .query_row(
-            "SELECT id, project_id, parent_id, name, sort_order, shared, created_at, updated_at FROM folders WHERE id = ?1",
+            "SELECT id, project_id, parent_id, name, sort_order, color, shared, created_at, updated_at FROM folders WHERE id = ?1",
             params![id],
             row_to_folder,
         )
@@ -62,6 +63,7 @@ pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
     let t = now();
     let mut saved = f.clone();
     saved.name = name;
+    saved.color = normalize_folder_color(&f.color);
     saved.updated_at = t.clone();
     let mut overlay: Option<(i64, BTreeMap<String, String>, SharedParams)> = None;
     if f.id == 0 {
@@ -69,9 +71,9 @@ pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
         let scoped = crate::vault::workspace_uid(conn, ws_id).is_some();
         let (stored_shared, own) = if scoped { crate::vault::strip_shared(&f.shared) } else { (f.shared.clone(), BTreeMap::new()) };
         conn.execute(
-            "INSERT INTO folders (project_id, parent_id, name, sort_order, shared, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![f.project_id, f.parent_id, saved.name, f.sort_order, to_json(&stored_shared), t, saved.updated_at],
+            "INSERT INTO folders (project_id, parent_id, name, sort_order, color, shared, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![f.project_id, f.parent_id, saved.name, f.sort_order, saved.color, to_json(&stored_shared), t, saved.updated_at],
         )?;
         saved.id = conn.last_insert_rowid();
         saved.created_at = t;
@@ -82,8 +84,8 @@ pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
     } else {
         // 统一参数只由 set_folder_shared 维护，移动 / 重命名时保留库中原值
         conn.execute(
-            "UPDATE folders SET parent_id = ?1, name = ?2, sort_order = ?3, updated_at = ?4 WHERE id = ?5",
-            params![f.parent_id, saved.name, f.sort_order, saved.updated_at, f.id],
+            "UPDATE folders SET parent_id = ?1, name = ?2, sort_order = ?3, color = ?4, updated_at = ?5 WHERE id = ?6",
+            params![f.parent_id, saved.name, f.sort_order, saved.color, saved.updated_at, f.id],
         )?;
         if let Some(old) = get_folder(conn, f.id)? {
             saved.shared = old.shared;

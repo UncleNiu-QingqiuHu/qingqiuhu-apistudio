@@ -125,7 +125,7 @@ jobs:
           $identityId = $identityDir.Name
           Write-Host "==> 已导入代码签名身份：$identityId"
 
-          pwsh -NoProfile -File scripts\sign-release.ps1 -StoreDir $store -IdentityId $identityId -Build -Bundle
+          pwsh -NoProfile -File scripts\sign-release.ps1 -StoreDir $store -IdentityId $identityId -Build -Bundle -VerifyUninstaller
           if ($LASTEXITCODE -ne 0) { throw "发布构建或签名失败" }
 
           $installer = Get-ChildItem -LiteralPath "src-tauri\target\release\bundle\nsis" -Filter "*-setup.exe" -File | Select-Object -First 1

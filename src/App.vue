@@ -50,7 +50,7 @@ const booted = ref(false);
 // 左侧导航栏（接口调试 / 文档 / 协作…）可收起 / 展开，状态写入 localStorage 持久化
 const RAIL_KEY = "apistudio.railCollapsed";
 const railCollapsed = ref(readRailCollapsed());
-// 右侧 AI Agent 面板默认收起，点右侧竖条或标题栏按钮展开
+// 右侧小青助理面板默认收起，点右侧竖条或标题栏按钮展开
 const aiOpen = ref(false);
 const aiWidth = ref(readAiWidth());
 const aiDragging = ref(false);
@@ -86,8 +86,8 @@ const NAV: { key: ViewKey; labelKey: Parameters<typeof t>[0]; icon: string }[] =
   { key: "tests", labelKey: "nav.tests", icon: "✓" },
   { key: "flows", labelKey: "nav.flows", icon: "⇉" },
   { key: "mock", labelKey: "nav.mock", icon: "◍" },
-  { key: "history", labelKey: "nav.history", icon: "◷" },
   { key: "environments", labelKey: "nav.environments", icon: "{}" },
+  { key: "history", labelKey: "nav.history", icon: "◷" },
 ];
 
 // 回收站 / 设置 / 关于 / 许可放在主区域底部状态栏右侧
@@ -1117,6 +1117,7 @@ function quickStart() {
       </div>
       <div class="side-foot">
         <span class="muted small">{{ t("side.foot", { apis: store.apis.length, folders: store.folders.length }) }}</span>
+        <span class="muted small side-foot-projects">{{ t("side.footProjects", { projects: store.projects.length }) }}</span>
       </div>
     </aside>
     <Teleport to="body">
@@ -2319,10 +2320,20 @@ function quickStart() {
 .side-foot {
   height: 36px;
   display: flex;
+  flex-direction: row;
   align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
   padding: 0 14px;
   border-top: 1px solid var(--sidebar-border);
   flex: none;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.side-foot > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .statusbar {
   height: 36px;

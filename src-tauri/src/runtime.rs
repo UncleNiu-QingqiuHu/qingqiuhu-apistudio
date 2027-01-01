@@ -3,9 +3,9 @@
 //! 数据落点规则（便携优先）：
 //! 1. 设置 `APISTUDIO_DB` 时以该路径为准（测试与多实例用）；
 //! 2. 设置 `APISTUDIO_DATA_ROOT` 时以该目录为数据根（测试与多实例用，影响锁目录等派生路径）；
-//! 3. 否则优先写到可执行文件同级目录，软件文件夹整体拷走即可带走全部数据；
-//! 4. 程序目录不可写（例如安装到 Program Files、macOS `.app` 包内或只读挂载）时回退到系统用户数据目录；
-//! 5. 首次以软件目录模式启动时，若软件目录还没有数据库而旧用户数据目录里有，则把数据库与偏好文件复制过来，旧文件保留不删。
+//! 3. 否则优先写到可执行文件同级的 `Data` 目录，数据库、工作区、凭据、日志与导出都在其中，软件文件夹整体拷走即可带走全部数据；
+//! 4. 程序目录不可写（例如安装到 Program Files、macOS `.app` 包内或只读挂载）时回退到系统用户数据目录下的 `Data` 目录；
+//! 5. 首次以新布局启动时，若 `Data` 目录还没有数据库，而软件目录（旧版便携位置）或旧用户数据目录里有，则把数据库、工作区、凭据与偏好文件复制过来，旧文件保留不删。
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -19,6 +19,8 @@ use crate::model::AppSettings;
 
 pub const APP_IDENTIFIER: &str = "com.qingqiuhu.apistudio";
 pub const DB_FILE_NAME: &str = "qingqiuhu-apistudio.db";
+/// 可执行文件同级（或用户数据目录下）存放全部运行数据的子目录名。
+pub const DATA_DIR_NAME: &str = "Data";
 
 /// 数据目录内由各模块自管、迁移时需要一并搬运的文件。
 const DATA_FILES: [&str; 5] = [
@@ -27,6 +29,17 @@ const DATA_FILES: [&str; 5] = [
     "qingqiuhu-apistudio.db-shm",
     "update.json",
     "window.json",
+];
+
+/// 数据目录内由各模块自管、迁移时需要一并搬运的子目录（默认工作区、凭据覆盖、主密钥、导出、锁、钩子与签名库）。
+const DATA_DIRS: [&str; 7] = [
+    "workspace",
+    "local-secrets",
+    "keystore",
+    "exports",
+    "locks",
+    "empty-hooks",
+    "codesign",
 ];
 
 /// 数据目录落点模式。
@@ -52,8 +65,8 @@ impl DataMode {
     /// 面向界面的说明文案。
     pub fn display(self) -> &'static str {
         match self {
-            DataMode::Portable => "软件同目录（便携模式）",
-            DataMode::UserData => "用户数据目录（软件目录不可写，已回退）",
+            DataMode::Portable => "软件同目录 Data 目录（便携模式）",
+            DataMode::UserData => "用户数据目录 Data 子目录（软件目录不可写，已回退）",
             DataMode::Custom => "自定义路径（APISTUDIO_DB）",
         }
     }
@@ -160,19 +173,45 @@ fn resolve() -> DataInfo {
         return DataInfo { root, mode: DataMode::Custom, migrated: Vec::new(), migrated_from: None };
     }
     let exe = exe_dir();
-    if probe_writable(&exe) {
-        return DataInfo { root: exe, mode: DataMode::Portable, migrated: Vec::new(), migrated_from: None };
+    let portable_root = exe.join(DATA_DIR_NAME);
+    if probe_writable(&portable_root) {
+        return DataInfo { root: portable_root, mode: DataMode::Portable, migrated: Vec::new(), migrated_from: None };
     }
-    let fallback = app_data_root();
+    let fallback = app_data_root().join(DATA_DIR_NAME);
     let _ = std::fs::create_dir_all(&fallback);
     DataInfo { root: fallback, mode: DataMode::UserData, migrated: Vec::new(), migrated_from: None }
 }
 
-/// 把旧用户数据目录里的数据库与偏好文件复制到新目录。
+/// 递归复制目录：只补充目标中不存在的文件，绝不覆盖已有内容，返回是否复制了至少一个文件。
+fn copy_dir_missing(src: &Path, dst: &Path) -> bool {
+    let mut copied = false;
+    let Ok(rd) = std::fs::read_dir(src) else { return false };
+    for entry in rd.flatten() {
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            if std::fs::create_dir_all(&to).is_err() {
+                continue;
+            }
+            copied |= copy_dir_missing(&from, &to);
+        } else if from.is_file() && !to.exists() {
+            match std::fs::copy(&from, &to) {
+                Ok(_) => copied = true,
+                Err(e) => eprintln!("[data] 迁移 {} 失败：{e}", from.display()),
+            }
+        }
+    }
+    copied
+}
+
+/// 把旧数据目录里的数据库、偏好文件与子目录复制到新目录（Data）。
 ///
 /// 只复制、不删除原文件；新目录已有数据库时整步跳过，绝不覆盖已有数据。
 fn migrate_files(old: &Path, new: &Path) -> (Vec<String>, Option<PathBuf>) {
     if new.join(DB_FILE_NAME).exists() {
+        return (Vec::new(), None);
+    }
+    if std::fs::create_dir_all(new).is_err() {
         return (Vec::new(), None);
     }
     let mut migrated = Vec::new();
@@ -187,10 +226,49 @@ fn migrate_files(old: &Path, new: &Path) -> (Vec<String>, Option<PathBuf>) {
             Err(e) => eprintln!("[data] 迁移 {name} 失败：{e}"),
         }
     }
+    for name in DATA_DIRS {
+        let src = old.join(name);
+        let dst = new.join(name);
+        if !src.is_dir() {
+            continue;
+        }
+        if std::fs::create_dir_all(&dst).is_ok() && copy_dir_missing(&src, &dst) {
+            migrated.push(name.to_string());
+        }
+    }
     if migrated.is_empty() {
         (migrated, None)
     } else {
         (migrated, Some(old.to_path_buf()))
+    }
+}
+
+/// 迁移主密钥：Windows / Linux 的密钥文件已随 `keystore` 目录复制完成；macOS 的钥匙串条目按数据目录路径哈希，需要把旧路径下的密钥重新写入新路径。
+fn migrate_keystore(old: &Path, new: &Path) {
+    if !old.is_dir() {
+        return;
+    }
+    let old_ks = qqhu_secret::Keystore::new(old);
+    let new_ks = qqhu_secret::Keystore::new(new);
+    if new_ks.exists() || !old_ks.exists() {
+        return;
+    }
+    match old_ks.load() {
+        Ok(key) => {
+            if let Err(e) = new_ks.save(&key) {
+                eprintln!("[data] 迁移主密钥失败：{e}");
+            }
+        }
+        Err(e) => eprintln!("[data] 读取旧主密钥失败：{e}"),
+    }
+}
+
+/// 新布局升级迁移：旧版便携位置为可执行文件同目录，旧版用户数据位置为 `%APPDATA%/com.qingqiuhu.apistudio`。
+fn legacy_sources(mode: DataMode) -> Vec<PathBuf> {
+    match mode {
+        DataMode::Portable => vec![exe_dir(), app_data_root()],
+        DataMode::UserData => vec![app_data_root()],
+        DataMode::Custom => Vec::new(),
     }
 }
 
@@ -200,12 +278,16 @@ fn migrate_files(old: &Path, new: &Path) -> (Vec<String>, Option<PathBuf>) {
 pub fn init_data_dir() -> &'static DataInfo {
     RESOLVED.get_or_init(|| {
         let mut info = resolve();
-        if info.mode == DataMode::Portable {
-            let old = app_data_root();
-            if old != info.root && old.is_dir() {
-                let (migrated, from) = migrate_files(&old, &info.root);
+        for old in legacy_sources(info.mode) {
+            if old == info.root || !old.is_dir() {
+                continue;
+            }
+            let (migrated, from) = migrate_files(&old, &info.root);
+            if !migrated.is_empty() {
+                migrate_keystore(&old, &info.root);
                 info.migrated = migrated;
                 info.migrated_from = from;
+                break;
             }
         }
         info
@@ -363,6 +445,65 @@ mod tests {
         assert!(DataMode::Portable.display().contains("软件同目录"));
         assert!(DataMode::UserData.display().contains("回退"));
         assert_eq!(DataMode::Custom.as_str(), "custom");
+    }
+
+    #[test]
+    fn portable_and_user_roots_use_data_subdir() {
+        let _ = APP_IDENTIFIER;
+        assert_eq!(DATA_DIR_NAME, "Data");
+        let exe = tempfile::tempdir().unwrap();
+        let portable = exe.path().join(DATA_DIR_NAME);
+        assert!(probe_writable(&portable));
+        assert!(portable.is_dir());
+        assert_eq!(portable.file_name().unwrap(), "Data");
+    }
+
+    #[test]
+    fn migrate_moves_legacy_data_into_data_subdir() {
+        let base = tempfile::tempdir().unwrap();
+        let old = base.path().join("old");
+        let new = base.path().join("Data");
+        std::fs::create_dir_all(old.join("workspace")).unwrap();
+        std::fs::create_dir_all(old.join("local-secrets").join("1")).unwrap();
+        std::fs::create_dir_all(old.join("keystore")).unwrap();
+        std::fs::write(old.join(DB_FILE_NAME), b"db").unwrap();
+        std::fs::write(old.join("workspace").join("README.md"), b"ws").unwrap();
+        std::fs::write(old.join("local-secrets").join("1").join("a.secret"), b"sec").unwrap();
+        std::fs::write(old.join("keystore").join("master.key"), b"key").unwrap();
+        // 旧目录中的无关文件不应被搬运
+        std::fs::write(old.join("random.txt"), b"x").unwrap();
+
+        let (migrated, from) = migrate_files(&old, &new);
+        assert_eq!(from.as_deref(), Some(old.as_path()));
+        assert!(migrated.contains(&DB_FILE_NAME.to_string()));
+        assert!(migrated.contains(&"workspace".to_string()));
+        assert!(migrated.contains(&"local-secrets".to_string()));
+        assert!(migrated.contains(&"keystore".to_string()));
+        assert_eq!(std::fs::read(new.join(DB_FILE_NAME)).unwrap(), b"db");
+        assert_eq!(std::fs::read(new.join("workspace").join("README.md")).unwrap(), b"ws");
+        assert_eq!(std::fs::read(new.join("local-secrets").join("1").join("a.secret")).unwrap(), b"sec");
+        assert!(new.join("keystore").join("master.key").is_file());
+        assert!(!new.join("random.txt").exists());
+        // 原目录保留不删
+        assert!(old.join(DB_FILE_NAME).is_file());
+        assert!(old.join("workspace").join("README.md").is_file());
+    }
+
+    #[test]
+    fn migrate_never_overwrites_existing_data_dir() {
+        let base = tempfile::tempdir().unwrap();
+        let old = base.path().join("old");
+        let new = base.path().join("Data");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(old.join(DB_FILE_NAME), b"old").unwrap();
+        std::fs::write(new.join(DB_FILE_NAME), b"new").unwrap();
+        std::fs::write(old.join("window.json"), b"{\"old\":true}").unwrap();
+        let (migrated, from) = migrate_files(&old, &new);
+        assert!(migrated.is_empty());
+        assert!(from.is_none());
+        assert_eq!(std::fs::read(new.join(DB_FILE_NAME)).unwrap(), b"new");
+        assert!(!new.join("window.json").exists());
     }
 
     #[test]

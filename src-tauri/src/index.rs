@@ -245,19 +245,20 @@ fn upsert_folder(conn: &Connection, ups: &Upserter, root: &Path, project_id: i64
     }
     let shared = serde_json::to_string(&stored_shared).map_err(wrap)?;
     let name = if file.name.trim().is_empty() { "未命名目录".to_string() } else { file.name.trim().to_string() };
+    let color = crate::model::normalize_folder_color(&file.color);
     let id = match existing {
         Some(id) => {
             conn.execute(
-                "UPDATE folders SET project_id = ?1, parent_id = ?2, name = ?3, sort_order = ?4, shared = ?5, updated_at = ?6 WHERE id = ?7",
-                params![project_id, parent_id, name, file.sort_order, shared, t, id],
+                "UPDATE folders SET project_id = ?1, parent_id = ?2, name = ?3, sort_order = ?4, color = ?5, shared = ?6, updated_at = ?7 WHERE id = ?8",
+                params![project_id, parent_id, name, file.sort_order, color, shared, t, id],
             )
             .map_err(wrap)?;
             id
         }
         None => {
             conn.execute(
-                "INSERT INTO folders (project_id, parent_id, name, sort_order, shared, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![project_id, parent_id, name, file.sort_order, shared, t, t],
+                "INSERT INTO folders (project_id, parent_id, name, sort_order, color, shared, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![project_id, parent_id, name, file.sort_order, color, shared, t, t],
             )
             .map_err(wrap)?;
             conn.last_insert_rowid()

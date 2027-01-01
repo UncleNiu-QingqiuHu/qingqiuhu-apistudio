@@ -24,6 +24,14 @@ const resettingKeystore = ref(false);
 const cookieCount = ref(0);
 const clearingCookies = ref(false);
 
+async function openFolder(kind: "data" | "logs") {
+  try {
+    await api.openAppFolder(kind);
+  } catch (e) {
+    store.notify(errText(e), "err");
+  }
+}
+
 async function refreshCookies() {
   try {
     cookieCount.value = (await api.cookieList(store.activeProjectId)).length;
@@ -450,6 +458,16 @@ async function copy(text: string, label: string) {
                   <button class="btn xs" @click="copy(store.appInfo?.data_dir ?? '', t('settings.copyDataDir'))">{{ t("common.copy") }}</button>
                 </div>
                 <div class="mono selectable kv-path">{{ store.appInfo?.data_dir ?? "—" }}</div>
+              </div>
+              <div class="kv-block">
+                <div class="kv-block-head">
+                  <span class="muted">{{ t("settings.logDir") }}</span>
+                  <span class="row">
+                    <button class="btn xs" @click="openFolder('logs')">{{ t("settings.openLogDir") }}</button>
+                    <button class="btn xs" @click="copy(store.appInfo?.log_dir ?? '', t('settings.copyLogDir'))">{{ t("common.copy") }}</button>
+                  </span>
+                </div>
+                <div class="mono selectable kv-path">{{ store.appInfo?.log_dir ?? "—" }}</div>
               </div>
               <p class="hint">{{ t("settings.aboutHint") }}</p>
             </div>

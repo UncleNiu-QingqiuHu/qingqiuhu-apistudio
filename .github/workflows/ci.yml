@@ -42,6 +42,9 @@ jobs:
       - name: 校验版本号四处一致
         run: node scripts/sync-version.mjs --check
 
+      - name: Wiki 文档校验（坏链与过期表述）
+        run: node scripts/check-wiki.mjs
+
       - name: 前端单元测试（vitest）
         run: pnpm test
 

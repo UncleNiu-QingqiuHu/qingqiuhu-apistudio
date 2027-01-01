@@ -10,8 +10,11 @@
        因此这里在签名前写入，并在打包阶段用 --no-binary-patching 禁止再次改写。
     3. 对载荷目录（默认 src-tauri\target\release）下的自有 exe / dll 批量签名（自动跳过第三方已签文件）。
     4. 可选：打包 NSIS 安装包（pnpm tauri bundle --bundles nsis --no-binary-patching）。
+       打包时通过 --config 注入 bundle.windows.signCommand（qqhu-codesign 快捷模式），
+       让 Tauri 生成的 NSIS 脚本带 !uninstfinalize，在 makensis 编译期把卸载器 uninstall.exe 一并签名。
     5. 对生成的当前版本安装包签名。
     6. 安装包内容变化后重新生成 Tauri updater 的 .sig，保证在线更新清单与实际安装包一致。
+    7. 可选 -VerifyUninstaller：静默安装到临时目录，校验卸载器签名后再静默卸载并清理。
 
     签名身份从证书库读取（CI 中为运行器临时证书库，用 -StoreDir 指定）；
     私钥以随机口令加密存储，不落在仓库。
@@ -29,7 +32,8 @@ param(
     [string]$UpdaterKeyPath = ".keys\updater-v2.key",
     [switch]$Build,
     [switch]$Bundle,
-    [switch]$AllowNoTimestamp
+    [switch]$AllowNoTimestamp,
+    [switch]$VerifyUninstaller
 )
 
 $ErrorActionPreference = "Stop"
@@ -120,9 +124,31 @@ if ($LASTEXITCODE -ne 0) { throw "载荷签名失败" }
 
 # 4. 打包（--no-binary-patching：保留已签名载荷，禁止打包阶段重写 bundle 标记）
 if ($Bundle) {
-    Write-Host "==> 打包 NSIS 安装包" -ForegroundColor Cyan
-    pnpm tauri bundle --bundles nsis --no-binary-patching
-    if ($LASTEXITCODE -ne 0) { throw "tauri bundle 失败" }
+    Write-Host "==> 打包 NSIS 安装包（含卸载器签名）" -ForegroundColor Cyan
+    # 通过 signCommand 把签名命令交给 Tauri：模板里的 !uninstfinalize 会在编译期调用它签名卸载器，
+    # 同时 Tauri 也会用同一命令签名安装包与 NSIS 插件；qqhu-codesign 快捷模式从环境变量读取证书库与身份。
+    $signSpec = @{ cmd = $cli; args = @("%1") }
+    $bundleConfig = @{ bundle = @{ windows = @{ signCommand = $signSpec } } } | ConvertTo-Json -Depth 8 -Compress
+    $tsaList = if ($AllowNoTimestamp) { "" } else { (($Tsa -split ",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join "," }
+    $savedEnv = @{
+        Store = $env:QQHU_CODESIGN_STORE
+        Id = $env:QQHU_CODESIGN_ID
+        Tsa = $env:QQHU_CODESIGN_TSA
+        NoTs = $env:QQHU_CODESIGN_NO_TIMESTAMP
+    }
+    $env:QQHU_CODESIGN_STORE = (Resolve-Path -LiteralPath $StoreDir).Path
+    $env:QQHU_CODESIGN_ID = $IdentityId
+    if ($tsaList) { $env:QQHU_CODESIGN_TSA = $tsaList } else { Remove-Item Env:QQHU_CODESIGN_TSA -ErrorAction SilentlyContinue }
+    if ($AllowNoTimestamp) { $env:QQHU_CODESIGN_NO_TIMESTAMP = "1" } else { Remove-Item Env:QQHU_CODESIGN_NO_TIMESTAMP -ErrorAction SilentlyContinue }
+    try {
+        pnpm tauri bundle --bundles nsis --no-binary-patching --config $bundleConfig
+        if ($LASTEXITCODE -ne 0) { throw "tauri bundle 失败" }
+    } finally {
+        if ($savedEnv.Store) { $env:QQHU_CODESIGN_STORE = $savedEnv.Store } else { Remove-Item Env:QQHU_CODESIGN_STORE -ErrorAction SilentlyContinue }
+        if ($savedEnv.Id) { $env:QQHU_CODESIGN_ID = $savedEnv.Id } else { Remove-Item Env:QQHU_CODESIGN_ID -ErrorAction SilentlyContinue }
+        if ($savedEnv.Tsa) { $env:QQHU_CODESIGN_TSA = $savedEnv.Tsa } else { Remove-Item Env:QQHU_CODESIGN_TSA -ErrorAction SilentlyContinue }
+        if ($savedEnv.NoTs) { $env:QQHU_CODESIGN_NO_TIMESTAMP = $savedEnv.NoTs } else { Remove-Item Env:QQHU_CODESIGN_NO_TIMESTAMP -ErrorAction SilentlyContinue }
+    }
 }
 
 # 5. 签安装包（仅当前版本，避免误改历史版本产物）
@@ -164,6 +190,24 @@ if ($installers.Count -gt 0) {
     }
 } elseif ($Bundle) {
     throw "未找到当前版本安装包：$InstallerDir\*_${version}_x64-setup.exe"
+}
+
+# 7. 可选：实装校验卸载器签名（静默安装到临时目录，验签后静默卸载）
+if ($VerifyUninstaller) {
+    if (-not $installers -or $installers.Count -eq 0) { throw "未找到当前版本安装包，无法校验卸载器签名" }
+    $probeDir = Join-Path ([System.IO.Path]::GetTempPath()) "apistudio-uninstaller-check-$PID"
+    if (Test-Path -LiteralPath $probeDir) { Remove-Item -LiteralPath $probeDir -Recurse -Force }
+    Write-Host "==> 校验卸载器签名：静默安装到 $probeDir" -ForegroundColor Cyan
+    $proc = Start-Process -FilePath $installers[0].FullName -ArgumentList @("/S", "/D=$probeDir") -Wait -PassThru
+    if ($proc.ExitCode -ne 0) { throw "静默安装失败，退出码 $($proc.ExitCode)" }
+    $uninstaller = Join-Path $probeDir "uninstall.exe"
+    if (-not (Test-Path -LiteralPath $uninstaller)) { throw "安装后未找到卸载器：$uninstaller" }
+    & $cli verify $uninstaller
+    if ($LASTEXITCODE -ne 0) { throw "卸载器 Authenticode 验签失败：$uninstaller" }
+    $unproc = Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait -PassThru
+    if ($unproc.ExitCode -ne 0) { throw "静默卸载失败，退出码 $($unproc.ExitCode)" }
+    Start-Sleep -Seconds 2
+    Remove-Item -LiteralPath $probeDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host "全部完成。" -ForegroundColor Green

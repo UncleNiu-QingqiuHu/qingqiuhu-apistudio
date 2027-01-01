@@ -52,14 +52,26 @@ function openApiMenuAt(apiDoc: ApiDoc, e: MouseEvent) {
 }
 
 const apiPad = computed(() => `${props.depth * 14 + 16}px`);
+
+/** 把目录颜色（#rgb / #rrggbb）转成低透明度背景，浅色与深色主题下都能看清文字。 */
+const folderTint = computed(() => {
+  const raw = (props.folder.color || "").trim();
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(raw);
+  if (!m) return "";
+  const hex = m[1].length === 3 ? m[1].split("").map((c) => c + c).join("") : m[1];
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, 0.18)`;
+});
 </script>
 
 <template>
   <div class="folder-node">
     <div
       class="tree-row folder-row"
-      :class="{ 'reveal-hit': revealHit }"
-      :style="{ paddingLeft: `${props.depth * 14}px` }"
+      :class="{ 'reveal-hit': revealHit, 'has-color': !!folderTint }"
+      :style="{ paddingLeft: `${props.depth * 14}px`, '--folder-bg': folderTint, '--folder-tint': folder.color || 'inherit' }"
       @click="collapsed = !collapsed"
       @contextmenu.prevent.stop="openFolderMenu"
     >
@@ -144,6 +156,19 @@ const apiPad = computed(() => `${props.depth * 14 + 16}px`);
 .folder-row.reveal-hit {
   background: var(--primary-soft);
   box-shadow: inset 2px 0 0 var(--primary);
+}
+.folder-row.has-color {
+  background: var(--folder-bg);
+}
+.folder-row.has-color:hover {
+  background: var(--folder-bg);
+  box-shadow: inset 2px 0 0 var(--folder-tint);
+}
+.folder-row.has-color .caret {
+  color: var(--folder-tint);
+}
+.folder-row.has-color.reveal-hit {
+  background: var(--primary-soft);
 }
 .caret {
   width: 14px;

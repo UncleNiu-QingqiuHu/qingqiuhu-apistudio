@@ -44,6 +44,8 @@ export interface Folder {
   parent_id: number;
   name: string;
   sort_order: number;
+  /** 目录背景色（#rrggbb），空串或未设置表示默认 */
+  color?: string;
   shared?: SharedParams;
   created_at: string;
   updated_at: string;
@@ -383,6 +385,7 @@ export interface AppInfo {
   version: string;
   db_path: string;
   data_dir: string;
+  log_dir: string;
   transport: string;
   mcp_example: Record<string, unknown>;
   mcp_example_standalone: Record<string, unknown>;
@@ -545,6 +548,7 @@ export interface AboutInfo {
   qq_group: string;
   website: string;
   repository: string;
+  wiki: string;
   community: string;
   copyright: string;
   license: string;

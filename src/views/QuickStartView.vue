@@ -1,12 +1,30 @@
 <script setup lang="ts">
 // 置顶的「快速了解 青丘湖 ApiStudio」文档视图：左侧目录由 Markdown 的二级标题生成，右侧渲染正文。
 import { computed, ref } from "vue";
+import { isTauri } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { locale, t } from "../i18n";
+import { useAppStore } from "../stores/app";
+import { copyText } from "../utils";
 import { renderMarkdown } from "../utils/markdown";
 import zhDoc from "../quickstart/quickstart.zh.md?raw";
 import enDoc from "../quickstart/quickstart.en.md?raw";
 
+const WIKI_URL = "https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio/wiki";
+const store = useAppStore();
 const docRef = ref<HTMLElement | null>(null);
+
+async function openWiki() {
+  if (!isTauri()) {
+    if (await copyText(WIKI_URL)) store.notify(t("quick.wikiCopied"), "ok");
+    return;
+  }
+  try {
+    await openUrl(WIKI_URL);
+  } catch {
+    if (await copyText(WIKI_URL)) store.notify(t("quick.wikiCopied"), "ok");
+  }
+}
 
 const rendered = computed(() => renderMarkdown(locale.value === "en" ? enDoc : zhDoc));
 const toc = computed(() => rendered.value.headings.filter((h) => h.level === 2));
@@ -24,6 +42,11 @@ function jump(id: string) {
     <div class="view-head">
       <h3>{{ t("quick.entry") }}</h3>
       <span class="muted small">{{ t("quick.subtitle") }}</span>
+      <span class="spacer"></span>
+      <button type="button" class="wiki-link" :title="WIKI_URL" @click="openWiki">
+        <span class="wiki-badge">{{ t("quick.wiki") }}</span>
+        <span class="wiki-url">{{ WIKI_URL }}</span>
+      </button>
     </div>
     <div class="qs-body">
       <nav class="pane qs-toc" :aria-label="t('quick.toc')">
@@ -48,6 +71,38 @@ function jump(id: string) {
   min-height: 0;
   display: flex;
   gap: 14px;
+}
+.wiki-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--btn-bg);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.wiki-link:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.wiki-badge {
+  flex: none;
+  font-weight: 650;
+  color: var(--primary);
+}
+.wiki-url {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
 }
 .qs-toc {
   width: 250px;

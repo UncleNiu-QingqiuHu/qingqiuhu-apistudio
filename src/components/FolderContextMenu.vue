@@ -32,6 +32,22 @@ const pasteBusy = ref(false);
 const subOpen = ref(false);
 let subTimer: number | undefined;
 
+// 目录背景色色板：值写入目录 color 字段，空串恢复默认
+const FOLDER_COLORS = [
+  { value: "#ef4444", key: "folderctx.colorRed" },
+  { value: "#f97316", key: "folderctx.colorOrange" },
+  { value: "#eab308", key: "folderctx.colorYellow" },
+  { value: "#22c55e", key: "folderctx.colorGreen" },
+  { value: "#14b8a6", key: "folderctx.colorTeal" },
+  { value: "#3b82f6", key: "folderctx.colorBlue" },
+  { value: "#8b5cf6", key: "folderctx.colorPurple" },
+  { value: "#ec4899", key: "folderctx.colorPink" },
+] as const;
+
+function sameColor(a: string | undefined, b: string): boolean {
+  return (a || "").trim().toLowerCase() === b;
+}
+
 const ICONS: Record<string, string[]> = {
   plus: ["M4 4h16v16H4z", "M12 8v8", "M8 12h8"],
   paste: ["M9 3h6a1 1 0 0 1 1 1v1H8V4a1 1 0 0 1 1-1Z", "M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"],
@@ -49,7 +65,7 @@ const menuRect = computed(() => {
   const m = menu.value;
   if (!m) return { x: 8, y: 8 };
   const w = 212;
-  const h = 420;
+  const h = 476;
   return {
     x: Math.max(8, Math.min(m.x, window.innerWidth - w - 8)),
     y: Math.max(8, Math.min(m.y, window.innerHeight - h - 8)),
@@ -455,6 +471,7 @@ async function copyFolderTree(
     parent_id: targetParentId,
     name: finalName,
     sort_order: 0,
+    color: srcRoot.color || "",
     created_at: "",
     updated_at: "",
   });
@@ -523,6 +540,18 @@ async function editFolder() {
   } catch (e) {
     store.notify(t("folderctx.saveFailed", { err: errText(e) }), "err");
   }
+}
+
+async function setFolderColor(color: string) {
+  const f = menu.value?.folder;
+  if (!f) return;
+  try {
+    await store.setFolderColor(f, color);
+    store.notify(t("folderctx.colorSet"), "ok");
+  } catch (e) {
+    store.notify(t("folderctx.saveFailed", { err: errText(e) }), "err");
+  }
+  closeMenu();
 }
 
 async function removeFolder() {
@@ -693,6 +722,37 @@ async function confirmTarget() {
         </span>
         <span class="ctx-text">{{ t("folderctx.paste") }}</span>
       </button>
+
+      <div class="ctx-sep" role="separator"></div>
+
+      <div class="ctx-color" role="group" :aria-label="t('folderctx.colorTitle')">
+        <div class="ctx-color-head">
+          <span class="ctx-color-label">{{ t("folderctx.colorTitle") }}</span>
+          <button
+            type="button"
+            class="ctx-swatch ctx-swatch-none"
+            :class="{ active: !menu.folder.color }"
+            :title="t('folderctx.colorDefault')"
+            :aria-label="t('folderctx.colorDefault')"
+            :aria-pressed="!menu.folder.color"
+            @click="setFolderColor('')"
+          ></button>
+        </div>
+        <div class="ctx-swatches">
+          <button
+            v-for="c in FOLDER_COLORS"
+            :key="c.value"
+            type="button"
+            class="ctx-swatch"
+            :class="{ active: sameColor(menu.folder.color, c.value) }"
+            :style="{ background: c.value }"
+            :title="t(c.key)"
+            :aria-label="t(c.key)"
+            :aria-pressed="sameColor(menu.folder.color, c.value)"
+            @click="setFolderColor(c.value)"
+          ></button>
+        </div>
+      </div>
 
       <div class="ctx-sep" role="separator"></div>
 
@@ -942,6 +1002,59 @@ async function confirmTarget() {
   height: 1px;
   margin: 4px 6px;
   background: var(--border);
+}
+.ctx-color {
+  padding: 4px 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ctx-color-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ctx-color-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ctx-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ctx-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  cursor: pointer;
+  background: transparent;
+}
+.ctx-swatch:hover {
+  transform: scale(1.12);
+}
+.ctx-swatch.active {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+.ctx-swatch-none {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  background: var(--panel);
+}
+.ctx-swatch-none::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 1.5px;
+  background: var(--danger);
+  transform: translate(-50%, -50%) rotate(-45deg);
 }
 .ctx-badge {
   flex: none;

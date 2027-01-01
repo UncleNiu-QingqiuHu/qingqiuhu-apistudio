@@ -146,7 +146,9 @@ fn xml_escape(s: &str) -> String {
 
 fn testcase_xml(name: &str, classname: &str, duration_ms: i64, error: Option<&str>, failures: &[String]) -> String {
     let time = format!("{:.3}", duration_ms as f64 / 1000.0);
-    let mut out = format!(r#"    <testcase name="{}" classname="{}" time="{}"#, xml_escape(name), xml_escape(classname), time);
+    // 注意：time 的闭合引号必须写进字符串内容；若依赖 r#"..."# 的终止引号，
+    // 该引号会被 Rust 当作字符串边界吞掉，产物变成 time="0.195/> 的非法 XML
+    let mut out = format!(r#"    <testcase name="{}" classname="{}" time="{}""#, xml_escape(name), xml_escape(classname), time);
     if error.is_none() && failures.is_empty() {
         out.push_str("/>\n");
         return out;
@@ -384,6 +386,9 @@ mod tests {
         assert!(xml.contains(r#"tests="2""#) && xml.contains(r#"failures="1""#), "{xml}");
         assert!(!xml.contains('&') || xml.contains("&lt;") || xml.contains("&amp;"), "裸 & 必须转义: {xml}");
         assert!(xml.starts_with("<?xml"), "{xml}");
+        // 回归：time 属性必须带闭合引号（曾因 raw string 终止符吞引号产出非法 XML）
+        assert!(xml.contains(r#"time="0.012"/>"#), "通过用例应产出合法自闭合标签: {xml}");
+        assert!(xml.contains(r#"time="0.034">"#), "失败用例应产出闭合标签: {xml}");
     }
 
     #[test]

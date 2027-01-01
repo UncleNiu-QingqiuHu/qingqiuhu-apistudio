@@ -71,6 +71,9 @@ pub struct FileFolder {
     pub name: String,
     #[serde(default)]
     pub sort_order: i64,
+    /// 目录背景色，空串表示默认无颜色；省略不写以保持旧文件格式兼容。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
     #[serde(default)]
     pub shared: SharedParams,
 }
@@ -301,7 +304,13 @@ fn strip_shared_auth(shared: &SharedParams) -> SharedParams {
 }
 
 pub fn folder_to_file(f: &Folder, uid: &str) -> FileFolder {
-    FileFolder { uid: uid.to_string(), name: f.name.clone(), sort_order: f.sort_order, shared: strip_shared_auth(&f.shared) }
+    FileFolder {
+        uid: uid.to_string(),
+        name: f.name.clone(),
+        sort_order: f.sort_order,
+        color: crate::model::normalize_folder_color(&f.color),
+        shared: strip_shared_auth(&f.shared),
+    }
 }
 
 pub fn project_to_file(p: &Project, uid: &str) -> FileProject {

@@ -5,6 +5,18 @@ use crate::model::*;
 use super::util::*;
 use super::*;
 
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS meta (
@@ -48,6 +60,7 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
             parent_id   INTEGER NOT NULL DEFAULT 0,
             name        TEXT NOT NULL,
             sort_order  INTEGER NOT NULL DEFAULT 0,
+            color       TEXT NOT NULL DEFAULT '',
             shared      TEXT NOT NULL DEFAULT '{}',
             created_at  TEXT NOT NULL,
             updated_at  TEXT NOT NULL
@@ -148,6 +161,10 @@ pub(crate) fn create_schema(conn: &Connection) -> Result<()> {
         );
         CREATE INDEX IF NOT EXISTS idx_trash_project ON trash_items(project_id, deleted_at DESC);",
     )?;
+    // 兼容 v0.6.7 及更早版本创建的 v9 库：不升 schema 版本，原地补列，避免整库重建导致索引与设置丢失
+    if !table_has_column(conn, "folders", "color")? {
+        conn.execute_batch("ALTER TABLE folders ADD COLUMN color TEXT NOT NULL DEFAULT '';")?;
+    }
     Ok(())
 }
 

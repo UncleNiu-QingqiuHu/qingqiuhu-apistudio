@@ -245,7 +245,8 @@ impl WriteLock {
         let handle = std::thread::spawn(move || {
             let mut since_renew = 0u64;
             loop {
-                std::thread::sleep(std::time::Duration::from_millis(500));
+                // 用 park_timeout 代替 sleep：释放锁时 unpark 立即唤醒，不再让每次保存白等最多 500ms
+                std::thread::park_timeout(std::time::Duration::from_millis(500));
                 if hb_stop.load(std::sync::atomic::Ordering::Relaxed) {
                     break;
                 }
@@ -273,6 +274,7 @@ impl Drop for WriteLock {
         }
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(h) = self.handle.take() {
+            h.thread().unpark();
             let _ = h.join();
         }
         remove_if_owned(&self.path);
@@ -1641,11 +1643,49 @@ mod tests {
         let err2 = crate::db::move_folder(&f.conn, folder.id, p2.id, 0).unwrap_err().to_string();
         assert!(err2.contains("跨工作区"), "目录跨工作区移动应被拒绝: {err2}");
     }
+
+    #[test]
+    fn folder_color_roundtrips_through_workspace_file_and_index() {
+        let f = setup();
+        let folder = crate::db::save_folder(&f.conn, &Folder { project_id: f.project_id, name: "带颜色".into(), color: "#3B82F6".into(), ..Default::default() }).unwrap();
+        assert_eq!(folder.color, "#3b82f6", "颜色应规范为小写十六进制");
+        let file = f.ws_path.join("projects/订单中心/apis/带颜色/folder.json");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\"color\": \"#3b82f6\""), "目录文件应保存颜色: {text}");
+
+        // 改色写回文件与索引；非法颜色一律规整为空，避免写进样式
+        let mut changed = folder.clone();
+        changed.color = "#ef4444".into();
+        crate::db::save_folder(&f.conn, &changed).unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("#ef4444"));
+        changed.color = "red;background:url(x)".into();
+        let cleared = crate::db::save_folder(&f.conn, &changed).unwrap();
+        assert_eq!(cleared.color, "");
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("color"), "空颜色不写入文件字段: {}", std::fs::read_to_string(&file).unwrap());
+
+        // 从文件重建索引后颜色仍在（模拟协作拉取或外部编辑）
+        changed.color = "#22c55e".into();
+        crate::db::save_folder(&f.conn, &changed).unwrap();
+        f.conn.execute("UPDATE folders SET color = '' WHERE id = ?1", params![folder.id]).unwrap();
+        crate::index::reindex_workspace(&f.conn, f.ws_id).unwrap();
+        let reloaded = crate::db::get_folder(&f.conn, folder.id).unwrap().unwrap();
+        assert_eq!(reloaded.color, "#22c55e", "重建索引应从 folder.json 恢复颜色");
+    }
 }
 
 #[cfg(test)]
 mod write_lock_tests {
     use super::*;
+
+    #[test]
+    fn dropping_write_lock_wakes_heartbeat_immediately() {
+        let guard = WriteLock::acquire_key("wl-test-fast-drop").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let started = std::time::Instant::now();
+        drop(guard);
+        let elapsed = started.elapsed();
+        assert!(elapsed < std::time::Duration::from_millis(150), "释放写锁不应等待心跳线程睡满 500ms，实际 {:?}", elapsed);
+    }
 
     #[test]
     fn different_workspaces_lock_independently() {

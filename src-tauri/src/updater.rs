@@ -215,12 +215,12 @@ fn load_config() -> UpdateConfig {
     let path = config_path();
     match std::fs::read_to_string(&path) {
         Ok(text) => parse_config(&text).unwrap_or_else(|e| {
-            eprintln!("[updater] 更新偏好解析失败（{}）：{e}，沿用默认值", path.display());
+            crate::logging::warn("updater", &format!("更新偏好解析失败（{}）：{e}，沿用默认值", path.display()));
             UpdateConfig::default()
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => UpdateConfig::default(),
         Err(e) => {
-            eprintln!("[updater] 读取更新偏好失败（{}）：{e}，沿用默认值", path.display());
+            crate::logging::warn("updater", &format!("读取更新偏好失败（{}）：{e}，沿用默认值", path.display()));
             UpdateConfig::default()
         }
     }
@@ -366,7 +366,7 @@ pub async fn run_check<R: Runtime>(app: &AppHandle<R>) -> UpdateStatus {
             }
         }
         Err(e) => {
-            eprintln!("[updater] 检查更新失败：{e}");
+            crate::logging::warn("updater", &format!("检查更新失败：{e}"));
             mutate_status(app, state, |s| {
                 s.phase = UpdatePhase::Error;
                 s.version = None;
@@ -468,7 +468,7 @@ pub async fn run_download<R: Runtime>(app: &AppHandle<R>) -> UpdateStatus {
             })
         }
         Err(e) => {
-            eprintln!("[updater] 下载更新失败：{e}");
+            crate::logging::error("updater", &format!("下载更新失败：{e}"));
             // 保留 Update 以便直接重试下载，不必重新请求更新清单。
             state.set_pending(Some(pending));
             mutate_status(app, state, |s| {
@@ -582,7 +582,7 @@ pub fn update_install(app: AppHandle) -> Result<(), String> {
             }
         }
         Err(e) => {
-            eprintln!("[updater] 安装更新失败：{e}");
+            crate::logging::error("updater", &format!("安装更新失败：{e}"));
             state.installing.store(false, Ordering::SeqCst);
             // 保留已下载字节，停在就绪并带上错误原因，用户可直接重试安装。
             mutate_status(&app, state, |s| {

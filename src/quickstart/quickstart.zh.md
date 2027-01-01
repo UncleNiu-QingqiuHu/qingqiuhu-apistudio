@@ -1,13 +1,13 @@
 # 快速了解 青丘湖 ApiStudio
 
-青丘湖 ApiStudio 是一款本地优先、内置 AI Agent 的 API 调试与协作工作台：请求、脚本、测试与数据存储都在 Rust 侧完成，右侧 AI Agent 可以像对话一样帮你创建接口、发送请求、运行测试与整理文档，所有数据只保存在本机的 SQLite 文件里。
+青丘湖 ApiStudio 是一款本地优先、内置小青助理的 API 调试与协作工作台：请求、脚本、测试与数据存储都在 Rust 侧完成，右侧的小青助理可以像对话一样帮你创建接口、发送请求、运行测试与整理文档，全部数据只保存在本机的 `Data` 目录里（工作区文本文件为唯一事实源，SQLite 只是可重建的本地索引）。
 
 ## 什么是青丘湖 ApiStudio？
 
-青丘湖 ApiStudio 使用 Rust + Tauri 2 与 Vue 3 构建，把接口调试、环境变量、脚本断言、自动化测试、流程测试、本地 Mock、接口文档与团队协作放在同一个桌面应用里；左栏按项目展示接口树，中间是请求编辑与响应查看，右侧是可随时展开的 AI Agent，全部业务数据落在可执行文件同目录的 `qingqiuhu-apistudio.db`（WAL 模式）中，不依赖任何云端服务。
+青丘湖 ApiStudio 使用 Rust + Tauri 2 与 Vue 3 构建，把接口调试、环境变量、脚本断言、自动化测试、流程测试、本地 Mock、接口文档与团队协作放在同一个桌面应用里；左栏按项目展示接口树，中间是请求编辑与响应查看，右侧是可随时展开的小青助理，全部业务数据落在可执行文件同目录的 `Data` 目录中（数据库 `qingqiuhu-apistudio.db` 为 WAL 模式的可重建索引，运行日志按天写入 `Data/logs`），不依赖任何云端服务。
 
 - 请求编辑覆盖 7 种 HTTP 方法，以及 Params、Headers、Cookies、Auth（none / Bearer / Basic / API Key / OAuth2）与 9 种 Body 类型，支持 `{{变量}}` 占位符与预执行 / 后执行脚本。
-- 内置 AI Agent 兼容 OpenAI Chat Completions 协议，默认指向 DeepSeek（`https://api.deepseek.com`），在设置页填入 DeepSeek 的 API Key、点击「刷新模型」并从下拉中选择模型即可使用；OpenAI、通义千问兼容模式、Ollama、vLLM 等改写 Base URL 同样可用，Agent 与仅走 stdio 的 MCP 服务共用同一套 20 个工具。
+- 内置小青助理兼容 OpenAI Chat Completions 协议，默认指向 DeepSeek（`https://api.deepseek.com`），在设置页填入 DeepSeek 的 API Key、点击「刷新模型」并从下拉中选择模型即可使用；OpenAI、通义千问兼容模式、Ollama、vLLM 等改写 Base URL 同样可用，小青助理与仅走 stdio 的 MCP 服务共用同一套 20 个工具；完整使用文档见 GitHub Wiki：https://github.com/UncleNiu-Qingqiuhu/qingqiuhu-apistudio/wiki 。
 - 删除接口不会立即物理删除，而是进入回收站保留 90 天，可在状态栏右侧的「回收站」中恢复或彻底删除。
 
 ## 快速发送一个请求
@@ -73,5 +73,5 @@
 - 用环境变量管理 `baseUrl`、`token` 与租户标识，把不同环境的取值分别放进开发环境与生产环境，不要在请求里写死域名、密钥与账号。
 - 接口按项目与目录分组，命名带上动作与对象，例如「查询用户列表」「创建订单」，这样生成文档和检索接口时都清晰可读。
 - 给关键接口补齐断言并加入测试集，把联调经验沉淀成可重复运行的回归测试，而不是散落在聊天记录里；再把测试集挂进 CI 门禁，用 `apistudio-mcp --run` 在合并前自动拦截回归。
-- 让 AI Agent 承担重复劳动：批量补描述与断言、根据 OpenAPI 导入接口、总结失败的用例；外部工具集成则通过 MCP 服务接入 Claude Code、Cursor 等客户端。
+- 让小青助理承担重复劳动：批量补描述与断言、根据 OpenAPI 导入接口、总结失败的用例；外部工具集成则通过 MCP 服务接入 Claude Code、Cursor 等客户端。
 - 团队协作时优先导出分享包或 OpenAPI 文档再合并，合并前务必看清预览与校验和；误删的接口会进入回收站并保留 90 天，可在状态栏右侧的「回收站」中恢复。

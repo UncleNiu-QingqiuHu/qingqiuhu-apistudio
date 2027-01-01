@@ -110,6 +110,10 @@ async function openDataDir() {
               <span class="about-k">{{ t("about.repository") }}</span>
               <button class="about-link" type="button" :title="t('about.clickOpen')" @click="open(info.repository)">{{ info.repository }}</button>
             </div>
+            <div class="about-row">
+              <span class="about-k">{{ t("about.wiki") }}</span>
+              <button class="about-link" type="button" :title="t('about.clickOpen')" @click="open(info.wiki)">{{ info.wiki }}</button>
+            </div>
           </div>
         </section>
 

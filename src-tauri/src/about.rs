@@ -13,6 +13,7 @@ pub const AUTHOR_QQ: &str = "40061980";
 pub const AUTHOR_QQ_GROUP: &str = "292621190";
 pub const WEBSITE_URL: &str = "https://www.qingqiuhu.com";
 pub const REPO_URL: &str = "https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio";
+pub const WIKI_URL: &str = "https://github.com/UncleNiu-QingqiuHu/qingqiuhu-apistudio/wiki";
 pub const COMMUNITY_URL: &str = "https://www.pheks.com/community/";
 /// 版权起始年份；结束年份取运行时当前年份，跨年后无需发版即可自动顺延。
 const COPYRIGHT_START_YEAR: i32 = 2025;
@@ -53,6 +54,7 @@ pub struct AboutInfo {
     pub qq_group: String,
     pub website: String,
     pub repository: String,
+    pub wiki: String,
     pub community: String,
     pub copyright: String,
     pub license: String,
@@ -83,6 +85,7 @@ pub fn about_info() -> AboutInfo {
         qq_group: AUTHOR_QQ_GROUP.into(),
         website: WEBSITE_URL.into(),
         repository: REPO_URL.into(),
+        wiki: WIKI_URL.into(),
         community: COMMUNITY_URL.into(),
         copyright: copyright_line(Local::now().year()),
         license: LICENSE_NAME.into(),

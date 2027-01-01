@@ -205,6 +205,11 @@ impl Keystore {
         imp::create(&self.root)
     }
 
+    /// 把已有主密钥写入当前数据目录（数据目录迁移用）；目标已存在时返回写入错误，绝不覆盖。
+    pub fn save(&self, key: &MasterKey) -> Result<(), SecretError> {
+        imp::save(&self.root, key)
+    }
+
     /// 已存在则读取（损坏时如实报错、不重建），不存在才生成；
     /// 并发创建撞车（另一进程抢先写入）时读回已有密钥。
     pub fn load_or_create(&self) -> Result<MasterKey, SecretError> {
@@ -369,6 +374,17 @@ mod imp {
         Ok(key)
     }
 
+    pub fn save(root: &Path, key: &MasterKey) -> Result<(), SecretError> {
+        let dir = keystore_dir(root);
+        let path = key_file(root);
+        if path.exists() {
+            return Err(SecretError::Write(ALREADY_EXISTS.to_string()));
+        }
+        let wrapped = dpapi(true, &key.0)
+            .map_err(|e| SecretError::Write(format!("主密钥加密失败：{e}")))?;
+        write_new_atomic(&dir, &path, &wrapped)
+    }
+
     pub fn delete(root: &Path) -> Result<(), SecretError> {
         match fs::remove_file(key_file(root)) {
             Ok(()) => Ok(()),
@@ -521,6 +537,22 @@ mod imp {
         Ok(key)
     }
 
+    pub fn save(root: &Path, key: &MasterKey) -> Result<(), SecretError> {
+        let entry = entry(root)?;
+        match entry.get_password() {
+            Ok(_) => return Err(SecretError::Write(ALREADY_EXISTS.to_string())),
+            Err(keyring::Error::NoEntry) => {}
+            Err(e) => {
+                return Err(SecretError::Read(format!("读取 macOS 钥匙串失败：{e}")));
+            }
+        }
+        let encoded = STANDARD.encode(key.0);
+        entry
+            .set_password(&encoded)
+            .map_err(|e| SecretError::Write(format!("写入 macOS 钥匙串失败：{e}")))?;
+        Ok(())
+    }
+
     pub fn delete(root: &Path) -> Result<(), SecretError> {
         let entry = entry(root)?;
         match entry.delete_credential() {
@@ -607,6 +639,15 @@ mod imp {
         bytes.zeroize();
         write_new_atomic(&dir, &path, &key.0)?;
         Ok(key)
+    }
+
+    pub fn save(root: &Path, key: &MasterKey) -> Result<(), SecretError> {
+        let dir = keystore_dir(root);
+        let path = key_file(root);
+        if path.exists() {
+            return Err(SecretError::Write(ALREADY_EXISTS.to_string()));
+        }
+        write_new_atomic(&dir, &path, &key.0)
     }
 
     pub fn delete(root: &Path) -> Result<(), SecretError> {
