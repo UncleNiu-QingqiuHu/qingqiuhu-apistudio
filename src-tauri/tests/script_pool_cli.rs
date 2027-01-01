@@ -8,8 +8,8 @@ use qingqiuhu_apistudio_lib::model::KeyValue;
 use qingqiuhu_apistudio_lib::script::ScriptJob;
 use qingqiuhu_apistudio_lib::script_pool::{ScriptWorkerPool, run_one_shot};
 
-/// 延迟对照（观测用，不做硬阈值断言避免 CI 环境抖动误报）：
-/// 证明常驻池把脚本开销摊薄到每会话，压测 QPS 不再被进程启动吃掉。
+/// 延迟对照（数值仅打印观测，不做墙钟快慢断言，避免共享 CI 运行器负载抖动误报）：
+/// 硬断言改为确定性的 worker 启动次数，证明常驻池把进程启动开销摊薄到 1 次。
 #[test]
 fn pool_reports_latency_vs_one_shot_baseline() {
     let exe = worker_exe();
@@ -34,7 +34,7 @@ fn pool_reports_latency_vs_one_shot_baseline() {
         "延迟对照（各 {n} 次 job）：池 {pool_per_job:.1}ms/job，一次性 spawn {oneshot_per_job:.1}ms/job，摊薄收益 {:.1}x",
         oneshot_per_job / pool_per_job
     );
-    assert!(oneshot_per_job > pool_per_job, "池路径必须快于一次性 spawn（池 {pool_per_job:.1}ms vs 一次性 {oneshot_per_job:.1}ms）");
+    assert_eq!(pool.spawned_total(), 1, "{n} 次顺序 job 应复用 1 个常驻 worker，而非每次重新 spawn");
 }
 
 fn worker_exe() -> PathBuf {

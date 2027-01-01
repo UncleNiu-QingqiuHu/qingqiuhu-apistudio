@@ -57,14 +57,18 @@ const GIT_OPTS: [&str; 4] = ["-c", "core.longpaths=true", "-c", "core.quotepath=
 
 /// 构造 git 子进程：Windows 上附加 CREATE_NO_WINDOW，避免每次调用都在桌面闪出黑色控制台窗口。
 pub fn git_command() -> Command {
-    let mut cmd = Command::new("git");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut cmd = Command::new("git");
         cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd
     }
-    cmd
+    #[cfg(not(windows))]
+    {
+        Command::new("git")
+    }
 }
 
 fn trim_end_newlines(text: &str) -> String {
