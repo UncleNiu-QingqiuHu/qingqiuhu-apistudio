@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { t, toggleLocale, locale, type MessageKey } from "./i18n";
 import { emptySpec, errText, useAppStore } from "./stores/app";
 import { theme, toggleTheme } from "./theme";
 import { downloadPercent, initUpdater, updateStatus } from "./updater";
-import type { ApiDoc, HistoryItem, RequestSpec, ViewKey } from "./types";
+import type { ApiDoc, HistoryItem, RequestSpec, ViewKey, WorkspaceStatus } from "./types";
 import FolderNode from "./components/FolderNode.vue";
 import RequestTab from "./components/RequestTab.vue";
 import RequestTabs from "./components/RequestTabs.vue";
@@ -19,7 +19,8 @@ import ProjectEditDialog from "./dialogs/ProjectEditDialog.vue";
 import ImportDialog from "./dialogs/ImportDialog.vue";
 import AiPanel from "./components/AiPanel.vue";
 import AboutView from "./views/AboutView.vue";
-import CollabView from "./views/CollabView.vue";
+import ShareView from "./views/ShareView.vue";
+import WorkspaceView from "./views/WorkspaceView.vue";
 import DocsView from "./views/DocsView.vue";
 import EnvironmentsView from "./views/EnvironmentsView.vue";
 import FlowsView from "./views/FlowsView.vue";
@@ -69,7 +70,8 @@ const recentItems = computed(() => store.history.slice(0, 20));
 const NAV: { key: ViewKey; labelKey: Parameters<typeof t>[0]; icon: string }[] = [
   { key: "workbench", labelKey: "nav.workbench", icon: "⚡" },
   { key: "docs", labelKey: "nav.docs", icon: "▤" },
-  { key: "collab", labelKey: "nav.collab", icon: "⇄" },
+  { key: "share", labelKey: "nav.share", icon: "↗" },
+  { key: "workspace", labelKey: "nav.workspace", icon: "⑂" },
   { key: "tests", labelKey: "nav.tests", icon: "✓" },
   { key: "flows", labelKey: "nav.flows", icon: "⇉" },
   { key: "mock", labelKey: "nav.mock", icon: "◍" },
@@ -271,6 +273,46 @@ const currentViewLabel = computed(() => {
   if (store.currentView === "quickstart") return t("quick.title");
   const item = [...NAV, ...FOOT_NAV].find((n) => n.key === store.currentView);
   return item ? t(item.labelKey) : "";
+});
+const workspaceSync = ref<WorkspaceStatus | null>(null);
+let syncTimer: number | undefined;
+async function refreshWorkspaceSync() {
+  if (!store.activeProjectId) {
+    workspaceSync.value = null;
+    return;
+  }
+  try {
+    workspaceSync.value = await api.projectWorkspaceStatus(store.activeProjectId);
+  } catch {
+    workspaceSync.value = null;
+  }
+}
+const syncLabel = computed(() => {
+  const st = workspaceSync.value;
+  if (!st || !st.collab) return "";
+  if (st.merging) return t("sync.merging");
+  if (st.files.length) return t("sync.dirty", { n: st.files.length });
+  if (st.ahead || st.behind) return t("sync.aheadBehind", { ahead: st.ahead, behind: st.behind });
+  return t("sync.clean");
+});
+const syncTone = computed(() => {
+  const st = workspaceSync.value;
+  if (!st || !st.collab) return "";
+  if (st.merging || st.files.length) return "warn";
+  return "ok";
+});
+watch(
+  () => store.activeProjectId,
+  () => {
+    void refreshWorkspaceSync();
+  },
+);
+onMounted(() => {
+  void refreshWorkspaceSync();
+  syncTimer = window.setInterval(() => void refreshWorkspaceSync(), 30000);
+});
+onUnmounted(() => {
+  if (syncTimer) window.clearInterval(syncTimer);
 });
 const version = computed(() => store.appInfo?.version ?? "0.0.0");
 const themeTitle = computed(() =>
@@ -940,7 +982,8 @@ function quickStart() {
           <template v-if="store.currentView !== 'workbench'">
             <QuickStartView v-if="store.currentView === 'quickstart'" />
             <DocsView v-else-if="store.currentView === 'docs'" />
-            <CollabView v-else-if="store.currentView === 'collab'" />
+            <ShareView v-else-if="store.currentView === 'share'" />
+            <WorkspaceView v-else-if="store.currentView === 'workspace'" />
             <TestsView v-else-if="store.currentView === 'tests'" />
             <FlowsView v-else-if="store.currentView === 'flows'" />
             <MockView v-else-if="store.currentView === 'mock'" />
@@ -953,6 +996,7 @@ function quickStart() {
           </template>
           <footer class="statusbar">
             <span class="status-view">{{ currentViewLabel }}</span>
+            <span v-if="syncLabel" class="pill" :class="syncTone" :title="t('sync.title')">{{ syncLabel }}</span>
             <span class="status-sep" aria-hidden="true">·</span>
             <span class="status-project ellipsis" :title="store.activeProject?.name ?? ''">
               {{ store.activeProject?.name ?? t("side.noProject") }}

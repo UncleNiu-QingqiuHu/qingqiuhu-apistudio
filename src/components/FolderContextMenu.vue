@@ -573,11 +573,28 @@ async function openTarget(mode: TargetMode) {
   const f = menu.value?.folder;
   if (!f) return;
   const pid = f.project_id || store.activeProjectId;
-  const list = mode === "copy" ? store.projects.filter((p) => p.id !== pid) : store.projects.slice();
+  let list = mode === "copy" ? store.projects.filter((p) => p.id !== pid) : store.projects.slice();
   if (mode === "copy" && !list.length) {
     store.notify(t("folderctx.noOtherProject"), "err");
     closeMenu();
     return;
+  }
+  try {
+    const rows = await api.projectWorkspaceMap();
+    const map: Record<number, number> = {};
+    for (const row of rows) map[row.project_id] = row.workspace_id;
+    const myWs = map[pid] ?? 0;
+    if (myWs) {
+      const before = list.length;
+      list = list.filter((p) => (map[p.id] ?? 0) === myWs);
+      if (!list.length && before > 0) {
+        store.notify(t("crossWorkspace"), "err");
+        closeMenu();
+        return;
+      }
+    }
+  } catch {
+    /* 映射读取失败时保留原列表 */
   }
   pendingFolder.value = { ...f, project_id: pid };
   sourceFolders.value = await api.listFolders(pid).catch(() => [] as Folder[]);

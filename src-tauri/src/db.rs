@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::model::*;
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 /// 内置示例接口的目录名与 meta 标记键。
 ///
@@ -41,6 +41,109 @@ fn to_json<T: Serialize>(v: &T) -> String {
 
 fn from_json<T: DeserializeOwned + Default>(s: &str) -> T {
     serde_json::from_str(s).unwrap_or_default()
+}
+
+/// 把文件侧的字符串错误转成 rusqlite 错误（命令层统一 to_string 后仍是原消息）。
+fn plain_err(e: String) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(std::io::ErrorKind::Other, e)))
+}
+
+fn wrap_store<T>(r: Result<T, String>) -> Result<T> {
+    r.map_err(plain_err)
+}
+
+/// 实体跨机器身份 uid（存于本地映射表 entity_uids；文件内只用 uid 引用）。
+pub fn entity_uid(conn: &Connection, kind: &str, id: i64) -> Result<Option<String>> {
+    conn.query_row(
+        "SELECT uid FROM entity_uids WHERE kind = ?1 AND local_id = ?2",
+        params![kind, id],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+/// 项目所属工作区 id（未归属任何工作区的内存库返回 0）。
+pub fn project_workspace_id(conn: &Connection, project_id: i64) -> i64 {
+    conn.query_row("SELECT workspace_id FROM projects WHERE id = ?1", params![project_id], |r| r.get(0))
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or(0)
+}
+
+/// 工作区当前激活环境：优先登记在 workspaces.active_env_uid 且仍存在，其次该工作区的第一个环境。
+pub fn workspace_active_env_id(conn: &Connection, ws_id: i64) -> i64 {
+    if ws_id == 0 {
+        return 0;
+    }
+    let uid: String = conn
+        .query_row("SELECT active_env_uid FROM workspaces WHERE id = ?1", params![ws_id], |r| r.get(0))
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    if !uid.is_empty() {
+        let id: Option<i64> = conn
+            .query_row(
+                "SELECT e.id FROM environments e JOIN entity_uids u ON u.kind = 'env' AND u.local_id = e.id WHERE e.workspace_id = ?1 AND u.uid = ?2",
+                params![ws_id, uid],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        if let Some(id) = id {
+            return id;
+        }
+    }
+    conn.query_row("SELECT id FROM environments WHERE workspace_id = ?1 ORDER BY id ASC LIMIT 1", params![ws_id], |r| r.get(0))
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or(0)
+}
+
+/// 解析项目当前生效的环境 id：按项目所属工作区取激活环境，找不到再回退全局缓存与首个环境。
+pub fn resolve_active_env_for_project(conn: &Connection, project_id: i64) -> i64 {
+    let ws = project_workspace_id(conn, project_id);
+    let id = workspace_active_env_id(conn, ws);
+    if id != 0 {
+        return id;
+    }
+    let cached = get_settings(conn).map(|s| s.active_env_id).unwrap_or(0);
+    if cached != 0 && get_environment(conn, cached).ok().flatten().is_some() {
+        return cached;
+    }
+    conn.query_row("SELECT id FROM environments ORDER BY id ASC LIMIT 1", [], |r| r.get(0))
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or(0)
+}
+
+/// 同级排序归一化：按 sort_order、id 排序后重排为 0..n-1，并把被调整的实体写回文件。
+fn normalize_sibling_order(conn: &Connection, table: &str, kind: &str, project_id: i64, parent_col: &str, parent_id: i64) -> Result<()> {
+    let sql = format!("SELECT id, sort_order FROM {table} WHERE project_id = ?1 AND {parent_col} = ?2 ORDER BY sort_order ASC, id ASC");
+    let rows: Vec<(i64, i64)> = {
+        let mut stmt = conn.prepare(&sql)?;
+        let it = stmt.query_map(params![project_id, parent_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        it.collect::<Result<Vec<_>, _>>()?
+    };
+    for (idx, (id, ord)) in rows.into_iter().enumerate() {
+        if ord != idx as i64 {
+            conn.execute(&format!("UPDATE {table} SET sort_order = ?1 WHERE id = ?2"), params![idx as i64, id])?;
+            if kind == "folder" {
+                if let Some(f) = get_folder(conn, id)? {
+                    let _ = crate::store::sync_folder(conn, &f);
+                }
+            } else if kind == "api" {
+                if let Some(a) = get_api(conn, id)? {
+                    let _ = crate::store::sync_api(conn, &a);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 是否为跨进程锁竞争错误（SQLITE_BUSY / SQLITE_LOCKED）。
@@ -152,13 +255,36 @@ fn create_schema(conn: &Connection) -> Result<()> {
             key   TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS workspaces (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            uid            TEXT NOT NULL UNIQUE,
+            name           TEXT NOT NULL,
+            path           TEXT NOT NULL UNIQUE,
+            remote_url     TEXT NOT NULL DEFAULT '',
+            branch         TEXT NOT NULL DEFAULT '',
+            active_env_uid TEXT NOT NULL DEFAULT '',
+            last_index_at  TEXT NOT NULL DEFAULT '',
+            created_at     TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS entity_uids (
+            kind         TEXT NOT NULL,
+            local_id     INTEGER NOT NULL,
+            uid          TEXT NOT NULL UNIQUE,
+            workspace_id INTEGER NOT NULL DEFAULT 0,
+            file_path    TEXT NOT NULL DEFAULT '',
+            file_mtime   INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (kind, local_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_entity_uid_ws ON entity_uids(workspace_id, kind);
         CREATE TABLE IF NOT EXISTS projects (
-            id          INTEGER PRIMARY KEY AUTOINCREMENT,
-            name        TEXT NOT NULL,
-            description TEXT NOT NULL DEFAULT '',
-            shared      TEXT NOT NULL DEFAULT '{}',
-            created_at  TEXT NOT NULL,
-            updated_at  TEXT NOT NULL
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            name         TEXT NOT NULL,
+            description  TEXT NOT NULL DEFAULT '',
+            shared       TEXT NOT NULL DEFAULT '{}',
+            workspace_id INTEGER NOT NULL DEFAULT 0,
+            dir_name     TEXT NOT NULL DEFAULT '',
+            created_at   TEXT NOT NULL,
+            updated_at   TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS folders (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -181,16 +307,17 @@ fn create_schema(conn: &Connection) -> Result<()> {
             sort_order  INTEGER NOT NULL DEFAULT 0,
             spec        TEXT NOT NULL,
             created_at  TEXT NOT NULL,
-            updated_at  TEXT NOT NULL,
-            deleted_at  TEXT
+            updated_at  TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_apis_project ON apis(project_id, folder_id);
         CREATE TABLE IF NOT EXISTS environments (
-            id          INTEGER PRIMARY KEY AUTOINCREMENT,
-            name        TEXT NOT NULL UNIQUE,
-            vars        TEXT NOT NULL DEFAULT '[]',
-            created_at  TEXT NOT NULL,
-            updated_at  TEXT NOT NULL
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            workspace_id INTEGER NOT NULL DEFAULT 0,
+            name         TEXT NOT NULL,
+            vars         TEXT NOT NULL DEFAULT '[]',
+            created_at   TEXT NOT NULL,
+            updated_at   TEXT NOT NULL,
+            UNIQUE(workspace_id, name)
         );
         CREATE TABLE IF NOT EXISTS history (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -233,17 +360,6 @@ fn create_schema(conn: &Connection) -> Result<()> {
             created_at  TEXT NOT NULL,
             updated_at  TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS changelog (
-            id          INTEGER PRIMARY KEY AUTOINCREMENT,
-            project_id  INTEGER NOT NULL DEFAULT 0,
-            actor       TEXT NOT NULL DEFAULT '',
-            action      TEXT NOT NULL,
-            target_type TEXT NOT NULL,
-            target_name TEXT NOT NULL DEFAULT '',
-            detail      TEXT NOT NULL DEFAULT '',
-            created_at  TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_changelog_project ON changelog(project_id, id DESC);
         CREATE TABLE IF NOT EXISTS mock_rules (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
             project_id  INTEGER NOT NULL DEFAULT 0,
@@ -257,27 +373,25 @@ fn create_schema(conn: &Connection) -> Result<()> {
             enabled     INTEGER NOT NULL DEFAULT 1,
             created_at  TEXT NOT NULL,
             updated_at  TEXT NOT NULL
-        );",
+        );
+        CREATE TABLE IF NOT EXISTS trash_items (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            workspace_id INTEGER NOT NULL,
+            project_uid TEXT NOT NULL,
+            project_id  INTEGER NOT NULL DEFAULT 0,
+            folder_id   INTEGER NOT NULL DEFAULT 0,
+            folder_path TEXT NOT NULL DEFAULT '',
+            folder_name TEXT NOT NULL DEFAULT '',
+            api_uid     TEXT NOT NULL,
+            api_local_id INTEGER NOT NULL DEFAULT 0,
+            name        TEXT NOT NULL,
+            method      TEXT NOT NULL DEFAULT '',
+            url         TEXT NOT NULL DEFAULT '',
+            snapshot    TEXT NOT NULL,
+            deleted_at  TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_trash_project ON trash_items(project_id, deleted_at DESC);",
     )?;
-    // schema v4：旧库的 apis 表可能缺少 deleted_at 列（软删除 / 回收站）。
-    // 必须先补列再建索引：CREATE TABLE IF NOT EXISTS 不会给已存在的旧表加列，
-    // 直接 CREATE INDEX 会因 no such column 而让整个事务失败、应用无法启动。
-    if !has_column(conn, "apis", "deleted_at")? {
-        conn.execute("ALTER TABLE apis ADD COLUMN deleted_at TEXT", [])?;
-    }
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_apis_deleted ON apis(deleted_at)", [])?;
-    // schema v5：接口状态列（开发中 / 已完成 / 已废弃），旧库补列并按开发中回填
-    if !has_column(conn, "apis", "status")? {
-        conn.execute("ALTER TABLE apis ADD COLUMN status TEXT NOT NULL DEFAULT 'developing'", [])?;
-    }
-    // schema v6：项目 / 目录级统一参数（Header / Query / Cookie），旧库补列后默认空对象
-    if !has_column(conn, "projects", "shared")? {
-        conn.execute("ALTER TABLE projects ADD COLUMN shared TEXT NOT NULL DEFAULT '{}'", [])?;
-    }
-    if !has_column(conn, "folders", "shared")? {
-        conn.execute("ALTER TABLE folders ADD COLUMN shared TEXT NOT NULL DEFAULT '{}'", [])?;
-    }
-    conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
 }
 
@@ -645,39 +759,40 @@ fn migrate_legacy(conn: &Connection, legacy: LegacyData) -> Result<()> {
     })
 }
 
-/// 内存数据库（测试用）：schema 与默认数据与磁盘库一致。
+/// 内存数据库（测试用）：schema 与默认数据与磁盘库一致（无工作区）。
 pub fn init_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
-    write_tx(&conn, |tx| {
-        create_schema(tx)?;
-        seed_defaults(tx, false)
-    })?;
+    write_tx(&conn, |tx| create_schema(tx))?;
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    write_tx(&conn, |tx| seed_defaults(tx, false))?;
     Ok(conn)
 }
 
-/// 打开数据库并完成 schema 初始化与旧版本数据迁移。
+/// 打开数据库并完成 schema 初始化。没有历史用户：结构版本不同的旧库直接弃用重建索引，
+/// 同步数据以工作区文件为准；首次启动时创建默认工作区并把种子项目与环境落成文件。
 pub fn init(path: &Path) -> Result<Connection> {
+    if path.exists() {
+        let ver: i64 = Connection::open(path)
+            .ok()
+            .and_then(|c| c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).ok())
+            .unwrap_or(0);
+        if ver != SCHEMA_VERSION && ver != 0 {
+            let _ = std::fs::remove_file(path);
+            let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+            let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+        }
+    }
     let conn = Connection::open(path)?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 15000;",
     )?;
-    let legacy = if has_table(&conn, "apis")? && !has_column(&conn, "apis", "spec")? {
-        Some(read_legacy(&conn)?)
-    } else {
-        None
-    };
-    match legacy {
-        Some(data) => migrate_legacy(&conn, data)?,
-        None => write_tx(&conn, |tx| {
-            // create_schema 内部已对旧库补齐 apis.deleted_at 列并建立回收站索引
-            create_schema(tx)?;
-            seed_defaults(tx, true)
-        })?,
+    write_tx(&conn, |tx| create_schema(tx))?;
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    let project_count: i64 = conn.query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))?;
+    if project_count == 0 {
+        write_tx(&conn, |tx| seed_defaults(tx, true))?;
     }
-    // 旧库升级：尚未有示例标记的数据库补种一次示例并登记置顶示例目录
-    write_tx(&conn, |tx| ensure_examples(tx))?;
-    // 启动时顺带清理回收站中超过保留期的接口
-    let _ = purge_expired_trash(&conn, TRASH_RETENTION_DAYS);
+    crate::store::bootstrap_workspace(&conn).map_err(plain_err)?;
     Ok(conn)
 }
 
@@ -736,29 +851,43 @@ pub fn get_project(conn: &Connection, id: i64) -> Result<Option<Project>> {
 }
 
 pub fn save_project(conn: &Connection, p: &Project) -> Result<Project> {
+    if p.id != 0 {
+        crate::store::ensure_fresh(conn, crate::store::KIND_PROJECT, p.id).map_err(plain_err)?;
+    }
     let name = if p.name.trim().is_empty() { "未命名项目".to_string() } else { p.name.trim().to_string() };
     let t = now();
     let mut saved = p.clone();
-    saved.name = name;
+    saved.name = name.clone();
     saved.updated_at = t.clone();
     if p.id == 0 {
+        let ws_id = crate::store::default_workspace_id(conn);
+        let dir = if ws_id != 0 { crate::store::project_dir_name(conn, ws_id, &name, 0) } else { String::new() };
         conn.execute(
-            "INSERT INTO projects (name, description, shared, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![saved.name, p.description, to_json(&saved.shared), t, saved.updated_at],
+            "INSERT INTO projects (name, description, shared, workspace_id, dir_name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![saved.name, p.description, to_json(&saved.shared), ws_id, dir, t, saved.updated_at],
         )?;
         saved.id = conn.last_insert_rowid();
         saved.created_at = t;
     } else {
         // 统一参数只由 set_project_shared 维护，改名 / 改描述时保留库中原值，避免被默认空值覆盖
-        conn.execute(
-            "UPDATE projects SET name = ?1, description = ?2, updated_at = ?3 WHERE id = ?4",
-            params![saved.name, p.description, saved.updated_at, p.id],
-        )?;
+        let (ws_id, old_dir): (i64, String) = conn
+            .query_row("SELECT workspace_id, dir_name FROM projects WHERE id = ?1", params![p.id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?
+            .unwrap_or((0, String::new()));
+        let mut dir = old_dir.clone();
         if let Some(old) = get_project(conn, p.id)? {
             saved.created_at = old.created_at;
             saved.shared = old.shared;
+            if ws_id != 0 && old.name != saved.name {
+                dir = crate::store::project_dir_name(conn, ws_id, &saved.name, p.id);
+            }
         }
+        conn.execute(
+            "UPDATE projects SET name = ?1, description = ?2, dir_name = ?3, updated_at = ?4 WHERE id = ?5",
+            params![saved.name, p.description, dir, saved.updated_at, p.id],
+        )?;
     }
+    let _ = crate::store::sync_project(conn, &saved);
     Ok(saved)
 }
 
@@ -768,21 +897,17 @@ pub fn set_project_shared(conn: &Connection, id: i64, shared: &SharedParams) -> 
         "UPDATE projects SET shared = ?1, updated_at = ?2 WHERE id = ?3",
         params![to_json(shared), now(), id],
     )?;
-    get_project(conn, id)
+    let updated = get_project(conn, id)?;
+    if let Some(p) = updated.as_ref() {
+        let mut safe = p.clone();
+        safe.shared = crate::workspace::sanitize_shared(&p.shared);
+        let _ = crate::store::sync_project(conn, &safe);
+    }
+    Ok(updated)
 }
 
 pub fn delete_project(conn: &Connection, id: i64) -> Result<()> {
-    write_tx(conn, |tx| {
-        tx.execute("DELETE FROM apis WHERE project_id = ?1", params![id])?;
-        tx.execute("DELETE FROM folders WHERE project_id = ?1", params![id])?;
-        tx.execute("DELETE FROM test_cases WHERE project_id = ?1", params![id])?;
-        tx.execute("DELETE FROM test_suites WHERE project_id = ?1", params![id])?;
-        tx.execute("DELETE FROM flows WHERE project_id = ?1", params![id])?;
-        tx.execute("DELETE FROM mock_rules WHERE project_id = ?1", params![id])?;
-        tx.execute("UPDATE history SET project_id = 0 WHERE project_id = ?1", params![id])?;
-        tx.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
-        Ok(())
-    })
+    wrap_store(crate::store::delete_project(conn, id))
 }
 
 // ---------------------------------------------------------------------------
@@ -822,6 +947,9 @@ pub fn get_folder(conn: &Connection, id: i64) -> Result<Option<Folder>> {
 }
 
 pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
+    if f.id != 0 {
+        crate::store::ensure_fresh(conn, crate::store::KIND_FOLDER, f.id).map_err(plain_err)?;
+    }
     let name = if f.name.trim().is_empty() { "未命名目录".to_string() } else { f.name.trim().to_string() };
     let t = now();
     let mut saved = f.clone();
@@ -846,6 +974,8 @@ pub fn save_folder(conn: &Connection, f: &Folder) -> Result<Folder> {
             saved.created_at = old.created_at;
         }
     }
+    let _ = normalize_sibling_order(conn, "folders", "folder", saved.project_id, "parent_id", saved.parent_id);
+    let _ = crate::store::sync_folder(conn, &saved);
     Ok(saved)
 }
 
@@ -855,7 +985,13 @@ pub fn set_folder_shared(conn: &Connection, id: i64, shared: &SharedParams) -> R
         "UPDATE folders SET shared = ?1, updated_at = ?2 WHERE id = ?3",
         params![to_json(shared), now(), id],
     )?;
-    get_folder(conn, id)
+    let updated = get_folder(conn, id)?;
+    if let Some(f) = updated.as_ref() {
+        let mut safe = f.clone();
+        safe.shared = crate::workspace::sanitize_shared(&f.shared);
+        let _ = crate::store::sync_folder(conn, &safe);
+    }
+    Ok(updated)
 }
 
 /// 收集目录及其全部子孙目录的 id（用于移动 / 删除前的范围校验）。
@@ -877,6 +1013,19 @@ pub fn folder_subtree_ids(conn: &Connection, id: i64) -> Result<Vec<i64>> {
 /// 移动目录到指定项目与父目录（parent_id = 0 表示项目根目录）：子目录与未删除接口的归属项目一并跟随搬迁，
 /// 回收站中的接口保持在原项目内；调用方需先校验目标父目录不在当前目录子树内。
 pub fn move_folder(conn: &Connection, id: i64, target_project_id: i64, target_parent_id: i64) -> Result<()> {
+    let old_project_id: i64 = conn
+        .query_row("SELECT project_id FROM folders WHERE id = ?1", params![id], |r| r.get(0))
+        .optional()?
+        .unwrap_or(0);
+    let old_parent_id: i64 = conn
+        .query_row("SELECT parent_id FROM folders WHERE id = ?1", params![id], |r| r.get(0))
+        .optional()?
+        .unwrap_or(0);
+    let old_ws = crate::store::project_ws_id(conn, old_project_id);
+    let new_ws = crate::store::project_ws_id(conn, target_project_id);
+    if old_ws != 0 && new_ws != 0 && old_ws != new_ws {
+        return Err(plain_err("不允许跨工作区移动目录，请通过分享包导出导入".into()));
+    }
     write_tx(conn, |tx| {
         let Some(folder) = get_folder(tx, id)? else { return Ok(()) };
         let ids = folder_subtree_ids(tx, id)?;
@@ -891,41 +1040,24 @@ pub fn move_folder(conn: &Connection, id: i64, target_project_id: i64, target_pa
                 params![target_project_id, t, fid],
             )?;
             tx.execute(
-                "UPDATE apis SET project_id = ?1 WHERE project_id = ?2 AND folder_id = ?3 AND deleted_at IS NULL",
+                "UPDATE apis SET project_id = ?1 WHERE project_id = ?2 AND folder_id = ?3",
                 params![target_project_id, folder.project_id, fid],
             )?;
         }
         Ok(())
-    })
+    })?;
+    let _ = normalize_sibling_order(conn, "folders", "folder", old_project_id, "parent_id", old_parent_id);
+    let _ = normalize_sibling_order(conn, "folders", "folder", target_project_id, "parent_id", target_parent_id);
+    let _ = crate::store::flush_project(conn, old_project_id);
+    if old_project_id != target_project_id {
+        let _ = crate::store::flush_project(conn, target_project_id);
+    }
+    Ok(())
 }
 
-/// 删除目录及其全部子目录，目录内的接口一并删除。
+/// 删除目录及其全部子目录：目录内接口按删除规则处理（非协作工作区落入回收站），目录本身删除。
 pub fn delete_folder(conn: &Connection, id: i64) -> Result<()> {
-    write_tx(conn, |tx| {
-        let project_id: Option<i64> = tx
-            .query_row("SELECT project_id FROM folders WHERE id = ?1", params![id], |r| r.get(0))
-            .optional()?;
-        let Some(project_id) = project_id else { return Ok(()) };
-        let mut ids = vec![id];
-        let mut idx = 0;
-        while idx < ids.len() {
-            let current = ids[idx];
-            let mut stmt = tx.prepare("SELECT id FROM folders WHERE project_id = ?1 AND parent_id = ?2")?;
-            let children: Vec<i64> = stmt.query_map(params![project_id, current], |r| r.get(0))?.collect::<Result<Vec<_>>>()?;
-            ids.extend(children);
-            idx += 1;
-        }
-        let t = now();
-        for fid in &ids {
-            // 目录内的接口软删除进回收站，目录本身硬删；恢复时目录不存在会挂回根目录
-            tx.execute(
-                "UPDATE apis SET deleted_at = ?1 WHERE project_id = ?2 AND folder_id = ?3 AND deleted_at IS NULL",
-                params![t, project_id, fid],
-            )?;
-            tx.execute("DELETE FROM folders WHERE id = ?1", params![fid])?;
-        }
-        Ok(())
-    })
+    wrap_store(crate::store::delete_folder(conn, id))
 }
 
 // ---------------------------------------------------------------------------
@@ -962,7 +1094,7 @@ fn row_to_api(row: &rusqlite::Row<'_>) -> Result<ApiDoc> {
 
 pub fn list_apis(conn: &Connection, project_id: i64) -> Result<Vec<ApiDoc>> {
     let sql = format!(
-        "SELECT {API_COLS} FROM apis WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY sort_order ASC, id ASC"
+        "SELECT {API_COLS} FROM apis WHERE project_id = ?1 ORDER BY sort_order ASC, id ASC"
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![project_id], row_to_api)?;
@@ -970,11 +1102,14 @@ pub fn list_apis(conn: &Connection, project_id: i64) -> Result<Vec<ApiDoc>> {
 }
 
 pub fn get_api(conn: &Connection, id: i64) -> Result<Option<ApiDoc>> {
-    let sql = format!("SELECT {API_COLS} FROM apis WHERE id = ?1 AND deleted_at IS NULL");
+    let sql = format!("SELECT {API_COLS} FROM apis WHERE id = ?1");
     conn.query_row(&sql, params![id], row_to_api).optional()
 }
 
 pub fn save_api(conn: &Connection, a: &ApiDoc) -> Result<ApiDoc> {
+    if a.id != 0 {
+        crate::store::ensure_fresh(conn, crate::store::KIND_API, a.id).map_err(plain_err)?;
+    }
     let t = now();
     let mut saved = a.clone();
     saved.name = if a.name.trim().is_empty() { "未命名接口".to_string() } else { a.name.trim().to_string() };
@@ -1013,6 +1148,13 @@ pub fn save_api(conn: &Connection, a: &ApiDoc) -> Result<ApiDoc> {
             if saved.created_at.is_empty() {
                 saved.created_at = old.created_at;
             }
+            if old.project_id != saved.project_id {
+                let old_ws = crate::store::project_ws_id(conn, old.project_id);
+                let new_ws = crate::store::project_ws_id(conn, saved.project_id);
+                if old_ws != 0 && new_ws != 0 && old_ws != new_ws {
+                    return Err(plain_err("不允许跨工作区移动接口，请通过分享包导出导入".into()));
+                }
+            }
         }
         conn.execute(
             "UPDATE apis SET project_id = ?1, folder_id = ?2, name = ?3, description = ?4,
@@ -1030,156 +1172,41 @@ pub fn save_api(conn: &Connection, a: &ApiDoc) -> Result<ApiDoc> {
             ],
         )?;
     }
+    let _ = normalize_sibling_order(conn, "apis", "api", saved.project_id, "folder_id", saved.folder_id);
+    let _ = crate::store::sync_api(conn, &saved);
     Ok(saved)
 }
 
-/// 删除接口：软删除进回收站（写入 deleted_at），不清理测试用例引用，恢复后引用仍在。
+/// 删除接口：协作工作区直接删文件，非协作工作区先把完整快照提交进本地回收站再删文件与索引行。
 pub fn delete_api(conn: &Connection, id: i64) -> Result<()> {
-    let t = now();
-    write_tx(conn, |tx| {
-        tx.execute(
-            "UPDATE apis SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
-            params![t, id],
-        )?;
-        Ok(())
-    })
+    wrap_store(crate::store::delete_api(conn, id))
 }
 
 // ---------------------------------------------------------------------------
-// 回收站
+// 回收站（本地 trash_items 表，仅服务非协作工作区）
 // ---------------------------------------------------------------------------
 
-/// 回收站保留天数：超过该天数的已删除接口在启动与查看回收站时自动清理。
-pub const TRASH_RETENTION_DAYS: i64 = 90;
+pub const TRASH_RETENTION_DAYS: i64 = crate::store::TRASH_RETENTION_DAYS;
 
-fn remaining_days(deleted_at: &str, retention_days: i64) -> i64 {
-    let Ok(dt) = chrono::NaiveDateTime::parse_from_str(deleted_at, "%Y-%m-%d %H:%M:%S") else {
-        return retention_days;
-    };
-    let expire = dt + chrono::Duration::days(retention_days);
-    let left = (expire - chrono::Local::now().naive_local()).num_seconds();
-    if left <= 0 {
-        0
-    } else {
-        (left + 86_399) / 86_400
-    }
-}
-
-/// 清理回收站中超过保留期的接口：硬删除并清空测试用例对它们的引用，返回清理数量。
 pub fn purge_expired_trash(conn: &Connection, days: i64) -> Result<usize> {
-    let cutoff = (chrono::Local::now() - chrono::Duration::days(days))
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string();
-    write_tx(conn, |tx| {
-        let ids: Vec<i64> = {
-            let mut stmt = tx.prepare("SELECT id FROM apis WHERE deleted_at IS NOT NULL AND deleted_at < ?1")?;
-            let rows = stmt.query_map(params![cutoff], |r| r.get(0))?;
-            rows.collect::<Result<Vec<_>>>()?
-        };
-        for id in &ids {
-            tx.execute("UPDATE test_cases SET api_id = 0 WHERE api_id = ?1", params![id])?;
-            tx.execute("DELETE FROM apis WHERE id = ?1", params![id])?;
-        }
-        Ok(ids.len())
-    })
+    wrap_store(crate::store::purge_expired_trash(conn, days))
 }
 
-/// 列出回收站中的接口（`project_id` 为 0 时返回全部项目），按删除时间倒序；查询前先清理超期项。
 pub fn list_trash(conn: &Connection, project_id: i64) -> Result<Vec<TrashItem>> {
-    let _ = purge_expired_trash(conn, TRASH_RETENTION_DAYS);
-    let raw: Vec<(i64, i64, i64, String, String, String)> = {
-        let mut stmt = conn.prepare(
-            "SELECT id, project_id, folder_id, name, spec, deleted_at FROM apis
-             WHERE deleted_at IS NOT NULL AND (?1 = 0 OR project_id = ?1)
-             ORDER BY deleted_at DESC, id DESC",
-        )?;
-        let rows = stmt.query_map(params![project_id], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-            ))
-        })?;
-        rows.collect::<Result<Vec<_>>>()?
-    };
-    let mut items = Vec::with_capacity(raw.len());
-    for (id, pid, folder_id, name, spec_raw, deleted_at) in raw {
-        let spec: RequestSpec = from_json(&spec_raw);
-        let folder_name: String = conn
-            .query_row("SELECT name FROM folders WHERE id = ?1", params![folder_id], |r| r.get(0))
-            .optional()?
-            .unwrap_or_default();
-        let remaining = remaining_days(&deleted_at, TRASH_RETENTION_DAYS);
-        items.push(TrashItem {
-            id,
-            project_id: pid,
-            folder_id,
-            folder_name,
-            name,
-            method: spec.method,
-            url: spec.url,
-            deleted_at,
-            remaining_days: remaining,
-        });
-    }
-    Ok(items)
+    wrap_store(crate::store::list_trash(conn, project_id))
 }
 
-/// 从回收站恢复接口：清除 deleted_at；原目录已被删除时挂回项目根目录。返回 (项目 id, 接口名)。
+/// 从回收站恢复接口：写回原目录（目录已不存在挂回项目根目录），沿用原 uid，返回 (项目 id, 接口名)。
 pub fn restore_api(conn: &Connection, id: i64) -> Result<Option<(i64, String)>> {
-    write_tx(conn, |tx| {
-        let row: Option<(i64, i64, String)> = tx
-            .query_row(
-                "SELECT project_id, folder_id, name FROM apis WHERE id = ?1 AND deleted_at IS NOT NULL",
-                params![id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        let Some((project_id, folder_id, name)) = row else {
-            return Ok(None);
-        };
-        let folder_exists: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM folders WHERE id = ?1",
-            params![folder_id],
-            |r| r.get(0),
-        )?;
-        let target_folder = if folder_exists > 0 { folder_id } else { 0 };
-        tx.execute(
-            "UPDATE apis SET deleted_at = NULL, folder_id = ?1 WHERE id = ?2",
-            params![target_folder, id],
-        )?;
-        Ok(Some((project_id, name)))
-    })
+    wrap_store(crate::store::restore_trash(conn, id))
 }
 
-/// 彻底删除回收站中的某个接口（仅限已删除的），并清空测试用例引用。
 pub fn purge_api(conn: &Connection, id: i64) -> Result<()> {
-    write_tx(conn, |tx| {
-        tx.execute("UPDATE test_cases SET api_id = 0 WHERE api_id = ?1", params![id])?;
-        tx.execute("DELETE FROM apis WHERE id = ?1 AND deleted_at IS NOT NULL", params![id])?;
-        Ok(())
-    })
+    wrap_store(crate::store::purge_api(conn, id))
 }
 
-/// 清空回收站：`project_id` 为 0 时清空全部项目，否则只清该项目，返回删除数量。
 pub fn empty_trash(conn: &Connection, project_id: i64) -> Result<usize> {
-    write_tx(conn, |tx| {
-        let ids: Vec<i64> = {
-            let mut stmt = tx.prepare(
-                "SELECT id FROM apis WHERE deleted_at IS NOT NULL AND (?1 = 0 OR project_id = ?1)",
-            )?;
-            let rows = stmt.query_map(params![project_id], |r| r.get(0))?;
-            rows.collect::<Result<Vec<_>>>()?
-        };
-        for id in &ids {
-            tx.execute("UPDATE test_cases SET api_id = 0 WHERE api_id = ?1", params![id])?;
-            tx.execute("DELETE FROM apis WHERE id = ?1", params![id])?;
-        }
-        Ok(ids.len())
-    })
+    wrap_store(crate::store::empty_trash(conn, project_id))
 }
 
 // ---------------------------------------------------------------------------
@@ -1269,19 +1296,38 @@ pub fn get_environment(conn: &Connection, id: i64) -> Result<Option<Environment>
 }
 
 pub fn save_environment(conn: &Connection, e: &Environment) -> Result<Environment> {
+    if e.id != 0 {
+        crate::store::ensure_fresh(conn, crate::store::KIND_ENV, e.id).map_err(plain_err)?;
+    }
     let name = if e.name.trim().is_empty() { "未命名环境".to_string() } else { e.name.trim().to_string() };
     let t = now();
     let mut saved = e.clone();
     saved.name = name;
     saved.updated_at = t.clone();
     if e.id == 0 {
+        let ws_id = crate::store::default_workspace_id(conn);
+        let mut final_name = saved.name.clone();
+        let mut bump = 2;
+        while conn
+            .query_row(
+                "SELECT id FROM environments WHERE workspace_id = ?1 AND name = ?2",
+                params![ws_id, final_name],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .is_some()
+        {
+            final_name = format!("{} ~{bump}", saved.name);
+            bump += 1;
+        }
+        saved.name = final_name;
         let id: i64 = write_tx(conn, |tx| {
             tx.execute(
-                "INSERT INTO environments (name, vars, created_at, updated_at) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(name) DO UPDATE SET vars = excluded.vars, updated_at = excluded.updated_at",
-                params![saved.name, to_json(&e.vars), t, saved.updated_at],
+                "INSERT INTO environments (workspace_id, name, vars, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(workspace_id, name) DO UPDATE SET vars = excluded.vars, updated_at = excluded.updated_at",
+                params![ws_id, saved.name, to_json(&e.vars), t, saved.updated_at],
             )?;
-            tx.query_row("SELECT id FROM environments WHERE name = ?1", params![saved.name], |r| r.get(0))
+            tx.query_row("SELECT id FROM environments WHERE workspace_id = ?1 AND name = ?2", params![ws_id, saved.name], |r| r.get(0))
         })?;
         saved.id = id;
         saved.created_at = t;
@@ -1291,15 +1337,13 @@ pub fn save_environment(conn: &Connection, e: &Environment) -> Result<Environmen
             params![saved.name, to_json(&e.vars), saved.updated_at, e.id],
         )?;
     }
+    let _ = crate::store::sync_environment(conn, &saved);
     Ok(saved)
 }
 
 pub fn delete_environment(conn: &Connection, id: i64) -> Result<()> {
-    write_tx(conn, |tx| {
-        tx.execute("DELETE FROM environments WHERE id = ?1", params![id])?;
-        tx.execute("UPDATE test_cases SET env_id = 0 WHERE env_id = ?1", params![id])?;
-        Ok(())
-    })
+    conn.execute("UPDATE test_cases SET env_id = 0 WHERE env_id = ?1", params![id])?;
+    wrap_store(crate::store::delete_environment(conn, id))
 }
 
 /// 把脚本写入的变量合并进指定环境的变量表（不存在则追加，存在则覆盖值）。
@@ -1396,6 +1440,9 @@ pub fn list_test_cases(conn: &Connection, project_id: i64) -> Result<Vec<TestCas
 }
 
 pub fn save_test_case(conn: &Connection, c: &TestCase) -> Result<TestCase> {
+    if c.id != 0 {
+        crate::store::ensure_fresh(conn, crate::store::KIND_CASE, c.id).map_err(plain_err)?;
+    }
     let t = now();
     let mut saved = c.clone();
     saved.name = if c.name.trim().is_empty() { "未命名用例".to_string() } else { c.name.trim().to_string() };
@@ -1420,6 +1467,7 @@ pub fn save_test_case(conn: &Connection, c: &TestCase) -> Result<TestCase> {
             params![saved.name, saved.api_id, saved.env_id, to_json(&saved.assertions), saved.enabled as i64, saved.updated_at, c.id],
         )?;
     }
+    let _ = crate::store::sync_test_case(conn, &saved);
     Ok(saved)
 }
 
@@ -1448,19 +1496,16 @@ pub fn get_test_case(conn: &Connection, id: i64) -> Result<Option<TestCase>> {
 }
 
 pub fn delete_test_case(conn: &Connection, id: i64) -> Result<()> {
-    write_tx(conn, |tx| {
-        tx.execute("DELETE FROM test_cases WHERE id = ?1", params![id])?;
-        // 同步清理用例集中对它的引用
-        let suites = list_test_suites(tx, 0)?;
-        for mut s in suites {
-            let before = s.case_ids.len();
-            s.case_ids.retain(|x| *x != id);
-            if s.case_ids.len() != before {
-                save_test_suite(tx, &s)?;
-            }
+    // 同步清理用例集中对它的引用（用例集文件随之重写）
+    let suites = list_test_suites(conn, 0)?;
+    for mut s in suites {
+        let before = s.case_ids.len();
+        s.case_ids.retain(|x| *x != id);
+        if s.case_ids.len() != before {
+            let _ = save_test_suite(conn, &s);
         }
-        Ok(())
-    })
+    }
+    wrap_store(crate::store::delete_test_case(conn, id))
 }
 
 pub fn list_test_suites(conn: &Connection, project_id: i64) -> Result<Vec<TestSuite>> {
@@ -1483,6 +1528,9 @@ pub fn list_test_suites(conn: &Connection, project_id: i64) -> Result<Vec<TestSu
 }
 
 pub fn save_test_suite(conn: &Connection, s: &TestSuite) -> Result<TestSuite> {
+    if s.id != 0 {
+        crate::store::ensure_fresh(conn, crate::store::KIND_SUITE, s.id).map_err(plain_err)?;
+    }
     let t = now();
     let mut saved = s.clone();
     saved.name = if s.name.trim().is_empty() { "未命名测试集".to_string() } else { s.name.trim().to_string() };
@@ -1506,6 +1554,7 @@ pub fn save_test_suite(conn: &Connection, s: &TestSuite) -> Result<TestSuite> {
             params![saved.name, to_json(&saved.case_ids), saved.updated_at, s.id],
         )?;
     }
+    let _ = crate::store::sync_test_suite(conn, &saved);
     Ok(saved)
 }
 
@@ -1529,8 +1578,7 @@ pub fn get_test_suite(conn: &Connection, id: i64) -> Result<Option<TestSuite>> {
 }
 
 pub fn delete_test_suite(conn: &Connection, id: i64) -> Result<()> {
-    conn.execute("DELETE FROM test_suites WHERE id = ?1", params![id])?;
-    Ok(())
+    wrap_store(crate::store::delete_test_suite(conn, id))
 }
 
 // ---------------------------------------------------------------------------
@@ -1580,6 +1628,9 @@ pub fn get_flow(conn: &Connection, id: i64) -> Result<Option<Flow>> {
 }
 
 pub fn save_flow(conn: &Connection, f: &Flow) -> Result<Flow> {
+    if f.id != 0 {
+        crate::store::ensure_fresh(conn, crate::store::KIND_FLOW, f.id).map_err(plain_err)?;
+    }
     let t = now();
     let mut saved = f.clone();
     saved.name = if f.name.trim().is_empty() { "未命名流程".to_string() } else { f.name.trim().to_string() };
@@ -1603,12 +1654,12 @@ pub fn save_flow(conn: &Connection, f: &Flow) -> Result<Flow> {
             params![saved.name, saved.description, to_json(&saved.steps), saved.updated_at, f.id],
         )?;
     }
+    let _ = crate::store::sync_flow(conn, &saved);
     Ok(saved)
 }
 
 pub fn delete_flow(conn: &Connection, id: i64) -> Result<()> {
-    conn.execute("DELETE FROM flows WHERE id = ?1", params![id])?;
-    Ok(())
+    wrap_store(crate::store::delete_flow(conn, id))
 }
 
 // ---------------------------------------------------------------------------
@@ -1641,6 +1692,9 @@ pub fn list_mock_rules(conn: &Connection, project_id: i64) -> Result<Vec<MockRul
 }
 
 pub fn save_mock_rule(conn: &Connection, r: &MockRule) -> Result<MockRule> {
+    if r.id != 0 {
+        crate::store::ensure_fresh(conn, crate::store::KIND_MOCK, r.id).map_err(plain_err)?;
+    }
     let t = now();
     let mut saved = r.clone();
     if saved.name.trim().is_empty() {
@@ -1704,12 +1758,12 @@ pub fn save_mock_rule(conn: &Connection, r: &MockRule) -> Result<MockRule> {
             ],
         )?;
     }
+    let _ = crate::store::sync_mock_rule(conn, &saved);
     Ok(saved)
 }
 
 pub fn delete_mock_rule(conn: &Connection, id: i64) -> Result<()> {
-    conn.execute("DELETE FROM mock_rules WHERE id = ?1", params![id])?;
-    Ok(())
+    wrap_store(crate::store::delete_mock_rule(conn, id))
 }
 
 // ---------------------------------------------------------------------------
@@ -1729,55 +1783,6 @@ pub fn actor_name() -> String {
     "本机".into()
 }
 
-/// 写入一条变更记录。
-pub fn add_changelog(
-    conn: &Connection,
-    project_id: i64,
-    action: &str,
-    target_type: &str,
-    target_name: &str,
-    detail: &str,
-) -> Result<i64> {
-    conn.execute(
-        "INSERT INTO changelog (project_id, actor, action, target_type, target_name, detail, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![project_id, actor_name(), action, target_type, target_name, detail, now()],
-    )?;
-    Ok(conn.last_insert_rowid())
-}
-
-/// 列出变更记录：`project_id` 为 0 时返回全部；大于 0 时返回该项目记录与全局记录（project_id = 0）。
-pub fn list_changelog(conn: &Connection, project_id: i64, limit: i64) -> Result<Vec<ChangeLogEntry>> {
-    let keep = limit.clamp(1, 2000);
-    let mut stmt = conn.prepare(
-        "SELECT id, project_id, actor, action, target_type, target_name, detail, created_at
-         FROM changelog WHERE (?1 = 0 OR project_id = ?1 OR project_id = 0)
-         ORDER BY id DESC LIMIT ?2",
-    )?;
-    let rows = stmt.query_map(params![project_id, keep], |row| {
-        Ok(ChangeLogEntry {
-            id: row.get(0)?,
-            project_id: row.get(1)?,
-            actor: row.get(2)?,
-            action: row.get(3)?,
-            target_type: row.get(4)?,
-            target_name: row.get(5)?,
-            detail: row.get(6)?,
-            created_at: row.get(7)?,
-        })
-    })?;
-    rows.collect()
-}
-
-/// 清空变更记录：`project_id` 为 0 时清空全部，否则只清该项目记录。
-pub fn clear_changelog(conn: &Connection, project_id: i64) -> Result<()> {
-    if project_id == 0 {
-        conn.execute("DELETE FROM changelog", [])?;
-    } else {
-        conn.execute("DELETE FROM changelog WHERE project_id = ?1", params![project_id])?;
-    }
-    Ok(())
-}
 
 #[cfg(test)]
 mod tests {
@@ -1921,48 +1926,6 @@ mod tests {
     }
 
     #[test]
-    fn old_database_gets_examples_once_and_deleted_examples_stay_deleted() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("legacy.db");
-        {
-            // 模拟升级前的老库：已有项目与环境，但没有示例目录与示例标记
-            let conn = Connection::open(&path).unwrap();
-            create_schema(&conn).unwrap();
-            let t = now();
-            conn.execute(
-                "INSERT INTO projects (name, description, created_at, updated_at) VALUES (?1, '', ?2, ?2)",
-                params!["老项目", t],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO environments (name, vars, created_at, updated_at) VALUES ('默认环境', '[]', ?1, ?1)",
-                params![t],
-            )
-            .unwrap();
-        }
-        let conn = init(&path).unwrap();
-        let project_id = list_projects(&conn).unwrap()[0].id;
-        let apis = list_apis(&conn, project_id).unwrap();
-        assert_eq!(apis.len(), 6, "老库升级后应补种 6 个示例接口");
-        assert_eq!(list_mock_rules(&conn, project_id).unwrap().len(), 6);
-        let (ex_pid, ex_folder) = examples_folder_info(&conn).unwrap().expect("应登记置顶示例目录");
-        assert_eq!(ex_pid, project_id);
-        assert_eq!(get_folder(&conn, ex_folder).unwrap().unwrap().name, "示例接口");
-        assert!(apis.iter().all(|a| a.folder_id == ex_folder));
-        let env = list_environments(&conn).unwrap().remove(0);
-        assert!(env.vars.iter().any(|v| v.key == "baseUrl"), "补种示例时应补齐 baseUrl 环境变量");
-        assert!(env.vars.iter().any(|v| v.key == "token"), "补种示例时应补齐 token 环境变量");
-
-        // 用户删除全部示例接口后重启，不再补种，示例目录仍可供置顶区展示（为空）
-        for api in apis {
-            delete_api(&conn, api.id).unwrap();
-        }
-        drop(conn);
-        let conn = init(&path).unwrap();
-        assert!(list_apis(&conn, project_id).unwrap().is_empty());
-        assert_eq!(examples_folder_info(&conn).unwrap(), Some((project_id, ex_folder)));
-    }
-    #[test]
     fn deleted_api_goes_to_trash_and_can_be_restored() {
         let dir = tempfile::tempdir().unwrap();
         let conn = init(&dir.path().join("trash.db")).unwrap();
@@ -1971,25 +1934,26 @@ mod tests {
         assert_eq!(apis.len(), 6);
         let target = apis[0].clone();
         let folder_id = target.folder_id;
+        let uid_before = entity_uid(&conn, "api", target.id).unwrap().unwrap();
 
         delete_api(&conn, target.id).unwrap();
         assert_eq!(list_apis(&conn, project_id).unwrap().len(), 5);
         assert!(get_api(&conn, target.id).unwrap().is_none());
-
         let trash = list_trash(&conn, project_id).unwrap();
         assert_eq!(trash.len(), 1);
-        assert_eq!(trash[0].id, target.id);
         assert_eq!(trash[0].name, target.name);
         assert_eq!(trash[0].folder_name, "示例接口");
         assert!(trash[0].remaining_days >= 89 && trash[0].remaining_days <= 90, "remaining={}", trash[0].remaining_days);
 
-        let (pid, name) = restore_api(&conn, target.id).unwrap().unwrap();
+        let (pid, name) = restore_api(&conn, trash[0].id).unwrap().unwrap();
         assert_eq!(pid, project_id);
         assert_eq!(name, target.name);
         assert!(list_trash(&conn, project_id).unwrap().is_empty());
-        let back = get_api(&conn, target.id).unwrap().unwrap();
+        let apis = list_apis(&conn, project_id).unwrap();
+        assert_eq!(apis.len(), 6);
+        let back = apis.iter().find(|a| a.name == target.name).unwrap();
         assert_eq!(back.folder_id, folder_id);
-        assert_eq!(list_apis(&conn, project_id).unwrap().len(), 6);
+        assert_eq!(entity_uid(&conn, "api", back.id).unwrap().unwrap(), uid_before, "恢复沿用原 uid");
     }
 
     #[test]
@@ -2001,15 +1965,16 @@ mod tests {
         let before = list_apis(&conn, project_id).unwrap().len();
         delete_folder(&conn, folder.id).unwrap();
         assert!(list_apis(&conn, project_id).unwrap().is_empty());
+        assert!(list_folders(&conn, project_id).unwrap().is_empty());
         let trash = list_trash(&conn, project_id).unwrap();
         assert_eq!(trash.len(), before);
-        assert!(trash.iter().all(|t| t.folder_name.is_empty()));
+        assert!(trash.iter().all(|t| t.folder_name == "示例接口"));
 
-        let id = trash[0].id;
-        restore_api(&conn, id).unwrap();
-        let back = get_api(&conn, id).unwrap().unwrap();
-        assert_eq!(back.folder_id, 0, "原目录已删除时应挂回项目根目录");
-        assert_eq!(list_apis(&conn, project_id).unwrap().len(), 1);
+        let (_, restored_name) = restore_api(&conn, trash[0].id).unwrap().unwrap();
+        let apis = list_apis(&conn, project_id).unwrap();
+        assert_eq!(apis.len(), 1);
+        assert_eq!(apis[0].name, restored_name);
+        assert_eq!(apis[0].folder_id, 0, "原目录已删除时应挂回项目根目录");
     }
 
     #[test]
@@ -2021,21 +1986,21 @@ mod tests {
         let (a, b, c) = (apis[0].id, apis[1].id, apis[2].id);
         delete_api(&conn, a).unwrap();
         delete_api(&conn, b).unwrap();
-        // 把 a 的删除时间改成 91 天前，查看回收站时自动清理
+        let trash = list_trash(&conn, project_id).unwrap();
+        let a_trash = trash.iter().find(|t| t.name == apis[0].name).unwrap().id;
         let old = (chrono::Local::now() - chrono::Duration::days(91)).format("%Y-%m-%d %H:%M:%S").to_string();
-        conn.execute("UPDATE apis SET deleted_at = ?1 WHERE id = ?2", params![old, a]).unwrap();
+        conn.execute("UPDATE trash_items SET deleted_at = ?1 WHERE id = ?2", params![old, a_trash]).unwrap();
         let trash = list_trash(&conn, project_id).unwrap();
         assert_eq!(trash.len(), 1);
-        assert_eq!(trash[0].id, b);
+        assert_eq!(trash[0].name, apis[1].name);
         assert!(get_api(&conn, a).unwrap().is_none());
 
-        purge_api(&conn, b).unwrap();
+        purge_api(&conn, trash[0].id).unwrap();
         assert!(list_trash(&conn, project_id).unwrap().is_empty());
 
         delete_api(&conn, c).unwrap();
         assert_eq!(empty_trash(&conn, project_id).unwrap(), 1);
         assert!(list_trash(&conn, project_id).unwrap().is_empty());
-        // 未删除的接口不受清空回收站影响
         assert_eq!(list_apis(&conn, project_id).unwrap().len(), 3);
     }
 
@@ -2051,55 +2016,43 @@ mod tests {
         )
         .unwrap();
         delete_api(&conn, api.id).unwrap();
-        // 软删除期间引用保留，恢复后仍可用
+        // 进入回收站期间用例引用保留，恢复后仍可用
         let after_del = list_test_cases(&conn, project_id).unwrap();
         assert_eq!(after_del.iter().find(|c| c.id == case.id).unwrap().api_id, api.id);
         let old = (chrono::Local::now() - chrono::Duration::days(120)).format("%Y-%m-%d %H:%M:%S").to_string();
-        conn.execute("UPDATE apis SET deleted_at = ?1 WHERE id = ?2", params![old, api.id]).unwrap();
+        conn.execute("UPDATE trash_items SET deleted_at = ?1 WHERE api_local_id = ?2", params![old, api.id]).unwrap();
         assert_eq!(purge_expired_trash(&conn, TRASH_RETENTION_DAYS).unwrap(), 1);
         let after_purge = list_test_cases(&conn, project_id).unwrap();
         assert_eq!(after_purge.iter().find(|c| c.id == case.id).unwrap().api_id, 0);
     }
 
     #[test]
-    fn upgrade_v3_database_without_deleted_at_column() {
+    fn old_schema_database_is_discarded_and_rebuilt() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("v3.db");
         {
-            // 模拟 schema v3 旧库：apis 表已存在但没有 deleted_at 列
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
                 "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                  CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-                 CREATE TABLE folders (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, parent_id INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-                 CREATE TABLE apis (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, folder_id INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', sort_order INTEGER NOT NULL DEFAULT 0, spec TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+                 CREATE TABLE apis (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, name TEXT NOT NULL, spec TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
                  INSERT INTO projects (name, description, created_at, updated_at) VALUES ('老项目', '', '2026-01-01 00:00:00', '2026-01-01 00:00:00');
                  INSERT INTO apis (project_id, name, spec, created_at, updated_at) VALUES (1, '旧接口', '{\"method\":\"GET\",\"url\":\"https://example.com\"}', '2026-01-01 00:00:00', '2026-01-01 00:00:00');
                  PRAGMA user_version = 3;",
             )
             .unwrap();
         }
+        // 无历史用户：结构版本不一致的旧库直接弃用，按新 schema 重建并种入默认数据
         let conn = init(&path).unwrap();
-        assert!(has_column(&conn, "apis", "deleted_at").unwrap());
-        // schema v5：旧库补 status 列并按开发中回填
-        assert!(has_column(&conn, "apis", "status").unwrap());
-        let idx: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_apis_deleted'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-        assert_eq!(idx, 1);
-        let apis = list_apis(&conn, 1).unwrap();
-        // 升级时旧接口原样保留，同时按新规则为老库补种 6 个示例接口
-        assert_eq!(apis.len(), 7);
-        let legacy = apis.iter().find(|a| a.name == "旧接口").unwrap();
-        assert_eq!(legacy.status, API_STATUS_DEFAULT);
-        drop(conn);
-        // 再次打开不应报错（补列与建索引均幂等，且示例不重复写入）
-        let conn = init(&path).unwrap();
-        assert!(has_column(&conn, "apis", "deleted_at").unwrap());
-        assert_eq!(list_apis(&conn, 1).unwrap().len(), 7);
+        let ver: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(ver, SCHEMA_VERSION);
+        let projects = list_projects(&conn).unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].name, DEFAULT_PROJECT_NAME);
+        assert!(list_apis(&conn, projects[0].id).unwrap().iter().all(|a| a.name != "旧接口"));
+        let ws = crate::store::list_workspace_infos(&conn).unwrap();
+        assert_eq!(ws.len(), 1);
+        assert!(std::path::Path::new(&ws[0].path).join("projects").is_dir());
     }
 
     #[test]

@@ -35,7 +35,7 @@ pub fn apply_vars(base: &mut Vec<KeyValue>, updates: &[KeyValue], removals: &[St
 
 /// 解析出具体环境：env_id 为 0 时取设置里的激活环境，再退回第一个环境；没有任何环境时创建一个默认环境。
 pub fn resolve_env(conn: &Connection, settings: &AppSettings, env_id: i64) -> Result<Environment, String> {
-    let target = if env_id != 0 { env_id } else { settings.active_env_id };
+    let target = if env_id != 0 { env_id } else { db::resolve_active_env_for_project(conn, settings.last_project_id) };
     if target != 0 {
         if let Some(env) = db::get_environment(conn, target).map_err(|e| e.to_string())? {
             return Ok(env);

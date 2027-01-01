@@ -636,6 +636,15 @@ code {
 .kv-row.with-desc.with-type {
   grid-template-columns: 26px 1fr 92px 1.1fr 0.8fr 30px;
 }
+.kv-row.with-secret {
+  grid-template-columns: 26px 1fr 58px 1.4fr 30px;
+}
+.kv-row.with-desc.with-secret {
+  grid-template-columns: 26px 1fr 58px 1.2fr 0.8fr 30px;
+}
+.kv-row.with-type.with-secret {
+  grid-template-columns: 26px 1fr 92px 58px 1.4fr 30px;
+}
 .kv-row input[type="text"],
 .kv-row input:not([type]) {
   height: 32px;

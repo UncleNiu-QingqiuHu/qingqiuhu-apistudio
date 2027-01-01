@@ -58,14 +58,13 @@ The Docs view generates three formats per project on the fly: Markdown, OpenAPI 
 - HTML is a single file with inline styles, readable by colleagues in any browser.
 - "Copy all" and "Export file" are both available; exported files land under `exports/` in the data folder and can be revealed in the file manager or opened from the export folder.
 
-## How to invite collaborators
+## How to share and collaborate?
 
-Collaboration needs no server at all and travels through local share-package files:
+There are two ways to hand a project to teammates or external partners.
 
-1. In the "Export share package" card of the Collab view, click "Generate share package" to pack the current project's folders, requests, mock rules, test cases, suites, flows and referenced environments into a JSON file with an FNV-1a checksum, then copy it or save it and send it to a colleague.
-2. The recipient pastes the package or picks the file in the "Import & merge" card, clicks "Preview merge" to review new, conflicting and identical items together with the checksum, picks a conflict strategy (keep local, overwrite local, or keep both with an "(imported)" suffix on package items) and clicks "Apply merge".
-3. Merging remaps request, environment and test-case references automatically and writes a merge entry; the change log tracks local creates, updates, deletes and merges on requests, folders, environments, mock rules, test cases and flows, with the actor taken from the system user name or the `APISTUDIO_ACTOR` environment variable.
-4. To exchange with external teams, export a Postman Collection v2.1 from the import/export dialog in the top bar, or share the OpenAPI and Markdown output from the Docs view.
+Sharing covers one-off hand-offs to people without repository access: in the Share view click "Generate share package" to pack the project's folders, requests, mock rules, test cases and suites, flows and workspace environments into a JSON file with an FNV-1a checksum, where auth fields and environment variables marked secret stay empty; the recipient picks a target workspace in the Share view and clicks "Import as new project", which generates fresh uids for every entity and remaps test-case and flow references without touching any existing project or creating a Git commit.
+
+Collaborating covers continuous sync inside a team: in the Collaborate view create, attach or clone a workspace directory, which is itself a Git repository, and the JSON files laid out in a mirror tree are the single source of truth while SQLite only serves as a local index; a workspace without Git is non-collaborative so deleted requests go to the trash, while enabling collaboration via `git init` makes deletion remove files directly and rely on Git history for rollback; once enabled you can inspect changes and conflicts, commit with a message, pull with fast-forward only and merge explicitly when diverged, push, resolve conflicts file by file and restore files from history, while credentials never enter repository files and stay in a local overlay under the application data directory, and commits scan the staging area for credentials and verify dangling references first.
 
 ## Best practices
 

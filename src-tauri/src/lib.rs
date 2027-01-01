@@ -8,7 +8,9 @@ pub mod commands;
 pub mod convert;
 pub mod db;
 pub mod docs;
+pub mod git;
 pub mod http;
+pub mod index;
 pub mod inherit;
 pub mod mcp;
 pub mod mock;
@@ -16,7 +18,10 @@ pub mod model;
 pub mod runner;
 pub mod runtime;
 pub mod script;
+pub mod store;
 pub mod tools;
+pub mod workspace;
+pub mod ws_commands;
 pub mod tray;
 pub mod updater;
 pub mod variables;
@@ -121,14 +126,35 @@ pub fn run() {
             commands::export_share,
             commands::export_share_file,
             commands::open_app_folder,
-            commands::preview_merge,
-            commands::apply_merge,
-            commands::list_changelog,
-            commands::clear_changelog,
             commands::generate_code,
             commands::parse_curl,
             commands::agent_chat,
             commands::list_agent_models,
+            commands::import_share_project,
+            ws_commands::workspace_list,
+            ws_commands::workspace_init,
+            ws_commands::workspace_add,
+            ws_commands::workspace_clone,
+            ws_commands::workspace_remove,
+            ws_commands::workspace_enable_collab,
+            ws_commands::workspace_status,
+            ws_commands::workspace_diff,
+            ws_commands::workspace_commit,
+            ws_commands::workspace_pull,
+            ws_commands::workspace_merge,
+            ws_commands::workspace_abort_merge,
+            ws_commands::workspace_push,
+            ws_commands::workspace_resolve,
+            ws_commands::workspace_conflicts,
+            ws_commands::workspace_log,
+            ws_commands::workspace_restore_file,
+            ws_commands::workspace_reindex,
+            ws_commands::workspace_poll,
+            ws_commands::workspace_verify,
+            ws_commands::project_workspace_status,
+            ws_commands::project_workspace_map,
+            commands::active_env_id,
+            commands::set_active_env,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -95,6 +95,7 @@ pub fn substitute_rows(rows: &[KeyValue], vars: &[KeyValue]) -> Vec<KeyValue> {
             enabled: kv.enabled,
             description: kv.description.clone(),
             value_type: kv.value_type.clone(),
+            secret: kv.secret,
         })
         .collect()
 }

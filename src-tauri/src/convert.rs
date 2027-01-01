@@ -836,10 +836,21 @@ pub fn parse_curl(command: &str) -> Result<RequestSpec, String> {
 // ---------------------------------------------------------------------------
 
 fn export_own(conn: &Connection, project_id: i64) -> Result<String, String> {
-    let project = db::get_project(conn, project_id).map_err(|e| e.to_string())?.ok_or_else(|| "项目不存在".to_string())?;
+    let mut project = db::get_project(conn, project_id).map_err(|e| e.to_string())?.ok_or_else(|| "项目不存在".to_string())?;
+    project.shared = crate::workspace::sanitize_shared(&project.shared);
     let folders = db::list_folders(conn, project_id).map_err(|e| e.to_string())?;
-    let apis = db::list_apis(conn, project_id).map_err(|e| e.to_string())?;
-    let envs = db::list_environments(conn).map_err(|e| e.to_string())?;
+    let mut apis = db::list_apis(conn, project_id).map_err(|e| e.to_string())?;
+    for a in &mut apis {
+        a.spec = crate::workspace::sanitize_spec_for_export(&a.spec);
+    }
+    let mut envs = db::list_environments(conn).map_err(|e| e.to_string())?;
+    for e in &mut envs {
+        for kv in &mut e.vars {
+            if kv.secret {
+                kv.value.clear();
+            }
+        }
+    }
     let value = json!({
         "format": "qingqiuhu-apistudio",
         "version": 1,
@@ -857,6 +868,7 @@ fn postman_request(api: &ApiDoc) -> Value {
     let headers: Vec<Value> = spec
         .headers
         .iter()
+        .filter(|h| !crate::workspace::is_sensitive_key(&h.key))
         .map(|h| json!({ "key": h.key, "value": h.value, "type": "text", "disabled": !h.enabled }))
         .collect();
 
@@ -901,14 +913,14 @@ fn postman_request(api: &ApiDoc) -> Value {
     }
 
     let auth = match spec.auth.auth_type.as_str() {
-        "bearer" => json!({ "type": "bearer", "bearer": [{ "key": "token", "value": spec.auth.bearer_token, "type": "string" }] }),
+        "bearer" => json!({ "type": "bearer", "bearer": [{ "key": "token", "value": "", "type": "string" }] }),
         "basic" => json!({ "type": "basic", "basic": [
-            { "key": "username", "value": spec.auth.basic_username, "type": "string" },
-            { "key": "password", "value": spec.auth.basic_password, "type": "string" }
+            { "key": "username", "value": "", "type": "string" },
+            { "key": "password", "value": "", "type": "string" }
         ] }),
         "apikey" => json!({ "type": "apikey", "apikey": [
             { "key": "key", "value": spec.auth.api_key_name, "type": "string" },
-            { "key": "value", "value": spec.auth.api_key_value, "type": "string" },
+            { "key": "value", "value": "", "type": "string" },
             { "key": "in", "value": spec.auth.api_key_in, "type": "string" }
         ] }),
         _ => Value::Null,

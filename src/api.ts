@@ -4,13 +4,13 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AboutInfo,
   AgentConfig,
-  ChangeLogEntry,
   AgentMessage,
   AgentReply,
   ApiDoc,
   CloseAction,
   AppInfo,
   AppSettings,
+  CommitEntry,
   DownloadSaved,
   Environment,
   ExamplesInfo,
@@ -21,20 +21,24 @@ import type {
   Folder,
   HistoryItem,
   ImportSummary,
-  MergePlan,
-  MergeResult,
+  IndexSummary,
   MockRule,
   MockStatus,
   Project,
   RequestSpec,
   SharedParams,
   SuiteReport,
+  SyncOutcome,
   TestCase,
   TestCaseResult,
   TestSuite,
   TrashItem,
   UpdateConfig,
   UpdateStatus,
+  VerifyReport,
+  ProjectWorkspace,
+  Workspace,
+  WorkspaceStatus,
   KV,
 } from "./types";
 
@@ -118,16 +122,39 @@ export const api = {
   exportDocsFile: (project_id: number, format: string) =>
     invoke<ExportFile>("export_docs_file", { project_id, format }),
 
-  // 协作（本地文件级）
+  // 分享（导出分享包 / 导入为新项目）
   exportShare: (project_id: number) => invoke<string>("export_share", { project_id }),
   exportShareFile: (project_id: number) => invoke<ExportFile>("export_share_file", { project_id }),
-  previewMerge: (project_id: number, content: string) =>
-    invoke<MergePlan>("preview_merge", { project_id, content }),
-  applyMerge: (project_id: number, content: string, strategy: string) =>
-    invoke<MergeResult>("apply_merge", { project_id, content, strategy }),
-  listChangelog: (project_id: number, limit?: number) =>
-    invoke<ChangeLogEntry[]>("list_changelog", { project_id, limit }),
-  clearChangelog: (project_id: number) => invoke<void>("clear_changelog", { project_id }),
+  importShareProject: (content: string, workspace_id: number) =>
+    invoke<Project>("import_share_project", { content, workspace_id }),
+
+  // 协作（Git 工作区）
+  workspaceList: () => invoke<Workspace[]>("workspace_list"),
+  workspaceInit: (path: string, name: string) => invoke<Workspace>("workspace_init", { path, name }),
+  workspaceAdd: (path: string) => invoke<Workspace>("workspace_add", { path }),
+  workspaceClone: (url: string, path: string) => invoke<Workspace>("workspace_clone", { url, path }),
+  workspaceRemove: (id: number) => invoke<void>("workspace_remove", { id }),
+  workspaceEnableCollab: (id: number) => invoke<Workspace>("workspace_enable_collab", { id }),
+  workspaceStatus: (id: number) => invoke<WorkspaceStatus>("workspace_status", { id }),
+  workspaceDiff: (id: number, path: string) => invoke<string>("workspace_diff", { id, path }),
+  workspaceCommit: (id: number, message: string) => invoke<string>("workspace_commit", { id, message }),
+  workspacePull: (id: number) => invoke<SyncOutcome>("workspace_pull", { id }),
+  workspaceMerge: (id: number) => invoke<SyncOutcome>("workspace_merge", { id }),
+  workspaceAbortMerge: (id: number) => invoke<void>("workspace_abort_merge", { id }),
+  workspacePush: (id: number) => invoke<string>("workspace_push", { id }),
+  workspaceResolve: (id: number, path: string, side: string) =>
+    invoke<void>("workspace_resolve", { id, path, side }),
+  workspaceConflicts: (id: number) => invoke<string[]>("workspace_conflicts", { id }),
+  workspaceLog: (id: number, limit?: number) => invoke<CommitEntry[]>("workspace_log", { id, limit: limit ?? null }),
+  workspaceRestoreFile: (id: number, path: string) => invoke<void>("workspace_restore_file", { id, path }),
+  workspaceReindex: (id: number) => invoke<IndexSummary>("workspace_reindex", { id }),
+  workspacePoll: (id: number) => invoke<boolean>("workspace_poll", { id }),
+  workspaceVerify: (id: number) => invoke<VerifyReport>("workspace_verify", { id }),
+  projectWorkspaceStatus: (project_id: number) => invoke<WorkspaceStatus | null>("project_workspace_status", { project_id }),
+  projectWorkspaceMap: () => invoke<ProjectWorkspace[]>("project_workspace_map"),
+  activeEnvId: (project_id?: number) => invoke<number>("active_env_id", { project_id: project_id ?? null }),
+  setActiveEnv: (project_id: number, env_id: number) => invoke<number>("set_active_env", { project_id, env_id }),
+
   generateCode: (spec: RequestSpec, vars: KV[], language: string) =>
     invoke<string>("generate_code", { spec, vars, language }),
   parseCurl: (command: string) => invoke<RequestSpec>("parse_curl", { command }),

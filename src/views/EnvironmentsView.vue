@@ -193,7 +193,8 @@ function exportVars() {
             </div>
             <div class="field">
               <label>{{ t("env.varsLabel") }}</label>
-              <KvEditor v-model:rows="current.vars" :key-placeholder="t('kv.varName')" :value-placeholder="t('kv.varValue')" show-description />
+              <KvEditor v-model:rows="current.vars" :key-placeholder="t('kv.varName')" :value-placeholder="t('kv.varValue')" show-description show-secret />
+              <p v-if="current.vars.some((v) => v.secret && v.enabled && !v.value.trim())" class="hint">{{ t("env.secretMissing") }}</p>
             </div>
           </template>
         </div>

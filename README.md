@@ -79,7 +79,7 @@
 ### 文档与协作
 
 - **接口文档**：按项目生成 Markdown、OpenAPI 3.0 JSON 与自包含静态 HTML 三种格式，并支持实时预览；Markdown 在界面内以渲染后的文档视图展示（标题、列表、表格、代码块等），OpenAPI 含 `paths` / `parameters` / `requestBody` / `securitySchemes` / `responses` 与 `x-assertions` 等扩展，HTML 为单文件内联样式可直接分发；支持复制全文与导出到数据目录下的 `exports/`，认证头等敏感值自动脱敏而模板变量原样保留。
-- **团队协作（本地文件级）**：不依赖服务端的分享包导出与导入合并，分享包携带导出人、时间、应用版本与 FNV-1a 校验和，覆盖项目、目录、接口、Mock 规则、测试用例 / 用例集、流程以及被引用的环境；导入前先预览新增 / 冲突 / 相同项并校验校验和，冲突策略可选跳过保留本地、覆盖本地或两者都保留（分享包项加「(导入)」后缀），合并自动重映射接口、环境与用例引用并写入一条合并记录；变更记录自动追踪本机对上述对象的增删改与合并，操作人取系统用户名并可用 `APISTUDIO_ACTOR` 指定。
+- **分享与 Git 工作区协作**：项目数据以工作区目录下的文本 JSON 文件为唯一事实源、SQLite 作为可重建的本地索引；「分享」视图保留带 FNV-1a 校验和的分享包导出与导入为新项目（分享包中凭据字段恒为空、导入总是生成新项目并重映射用例与流程引用），合并能力已整体移除；「协作」视图以 Git 仓库为通道，支持工作区的创建、附加与克隆，启用协作后提供状态与差异、提交、默认只快进拉取与分叉时显式拉取并合并、推送、逐文件冲突解决、历史查看与从历史恢复文件以及校验工作区，凭据剥离到应用数据目录的本地覆盖文件并不写入仓库文件，提交前扫描暂存区凭据并校验悬空引用；未启用 Git 的工作区删除接口时进入回收站，协作工作区删除直接删文件并由 Git 历史回滚；变更记录已下线，操作历史以 Git 提交为准。
 - **导入导出**：导入自动识别 apistudio、Postman v2.1、OpenAPI 3 与 Swagger 2（含 `$ref`、`allOf` 与示例 Body 生成）并新建项目、给出警告汇总；导出支持自有 `apistudio` JSON 与 Postman Collection v2.1。
 - **cURL 与代码生成**：可把 `curl` 命令解析为请求，也可把当前请求以右侧抽屉形式生成 16 种语言与格式的示例代码（cURL、HTTP、PowerShell、JavaScript fetch / axios、Python requests、Java HttpClient / OkHttp、Kotlin OkHttp、C# HttpClient、PHP cURL、Ruby Net::HTTP、Go net/http、Rust reqwest、Swift URLSession、Dart http），语言按生态分组、记住上次选择并按当前环境变量替换占位符。
 

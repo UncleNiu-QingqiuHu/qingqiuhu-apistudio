@@ -286,11 +286,28 @@ async function loadTargetFolders(apiDoc: ApiDoc, mode: TargetMode) {
 async function openTarget(mode: TargetMode) {
   const apiDoc = menu.value?.api;
   if (!apiDoc) return;
-  const list = mode === "copy" ? store.projects.filter((p) => p.id !== apiDoc.project_id) : store.projects.slice();
+  let list = mode === "copy" ? store.projects.filter((p) => p.id !== apiDoc.project_id) : store.projects.slice();
   if (mode === "copy" && !list.length) {
     store.notify(t("apictx.noOtherProject"), "err");
     closeMenu();
     return;
+  }
+  try {
+    const rows = await api.projectWorkspaceMap();
+    const map: Record<number, number> = {};
+    for (const row of rows) map[row.project_id] = row.workspace_id;
+    const myWs = map[apiDoc.project_id] ?? 0;
+    if (myWs) {
+      const before = list.length;
+      list = list.filter((p) => (map[p.id] ?? 0) === myWs);
+      if (!list.length && before > 0) {
+        store.notify(t("crossWorkspace"), "err");
+        closeMenu();
+        return;
+      }
+    }
+  } catch {
+    /* 映射读取失败时保留原列表 */
   }
   pendingApi.value = freshApi(apiDoc);
   targetProjects.value = list.map((p) => ({ id: p.id, name: p.name }));

@@ -13,6 +13,8 @@ export interface KV {
   description?: string;
   /** 参数数据类型；旧数据缺省时按 string 展示与保存 */
   type?: KvType;
+  /** 环境变量是否标记为密钥：值为空时仅在本地覆盖文件保存，不写入仓库文件 */
+  secret?: boolean;
 }
 
 /** 项目 / 目录级统一参数：接口未覆盖的同名 Key 按 接口 > 目录（就近优先）> 项目 继承。 */
@@ -26,6 +28,8 @@ export interface SharedParams {
 
 export interface Project {
   id: number;
+  /** 跨机器稳定身份（UUIDv7），由后端在创建时生成 */
+  uid?: string;
   name: string;
   description: string;
   shared?: SharedParams;
@@ -35,6 +39,7 @@ export interface Project {
 
 export interface Folder {
   id: number;
+  uid?: string;
   project_id: number;
   parent_id: number;
   name: string;
@@ -87,6 +92,7 @@ export interface RequestSpec {
 
 export interface ApiDoc extends RequestSpec {
   id: number;
+  uid?: string;
   project_id: number;
   folder_id: number;
   name: string;
@@ -100,6 +106,7 @@ export interface ApiDoc extends RequestSpec {
 
 export interface Environment {
   id: number;
+  uid?: string;
   name: string;
   vars: KV[];
   created_at: string;
@@ -129,6 +136,7 @@ export interface TestResult {
 
 export interface TestCase {
   id: number;
+  uid?: string;
   project_id: number;
   name: string;
   api_id: number;
@@ -141,6 +149,7 @@ export interface TestCase {
 
 export interface TestSuite {
   id: number;
+  uid?: string;
   project_id: number;
   name: string;
   case_ids: number[];
@@ -194,6 +203,7 @@ export interface FlowStep {
 
 export interface Flow {
   id: number;
+  uid?: string;
   project_id: number;
   name: string;
   description: string;
@@ -233,6 +243,7 @@ export interface FlowReport {
 
 export interface MockRule {
   id: number;
+  uid?: string;
   project_id: number;
   name: string;
   method: string;
@@ -404,7 +415,8 @@ export interface RequestTabState {
 export type ViewKey =
   | "workbench"
   | "docs"
-  | "collab"
+  | "share"
+  | "workspace"
   | "tests"
   | "flows"
   | "mock"
@@ -422,50 +434,88 @@ export interface ExamplesInfo {
   folder_id: number;
 }
 
-// ------------------------- 文档导出 / 协作 -------------------------
+// ------------------------- 分享 / Git 工作区协作 -------------------------
 
+/** 单文件导出的落盘结果 */
 export interface ExportFile {
   path: string;
   dir: string;
   file_name: string;
 }
 
-export interface ChangeLogEntry {
+/** 工作区登记信息（一个 Git 仓库或普通目录对应一个工作区） */
+export interface Workspace {
   id: number;
-  project_id: number;
-  actor: string;
-  action: string;
-  target_type: string;
-  target_name: string;
-  detail: string;
+  uid: string;
+  name: string;
+  path: string;
+  remote_url: string;
+  branch: string;
+  active_env_uid: string;
+  collab: boolean;
+  last_index_at: string;
   created_at: string;
 }
 
-export interface MergeItem {
-  kind: string;
-  name: string;
-  detail: string;
+/** 工作区内的单个变更文件 */
+export interface ChangedFile {
+  path: string;
+  /** Git 状态短标识，如 M / A / D / ?? / UU */
   status: string;
+  conflicted: boolean;
 }
 
-export interface MergePlan {
-  format: string;
-  project_name: string;
-  exported_at: string;
-  exported_by: string;
-  checksum_ok: boolean;
-  items: MergeItem[];
-  new_count: number;
-  conflict_count: number;
-  same_count: number;
+/** 工作区实时状态（分支、领先落后、合并中、变更文件清单） */
+export interface WorkspaceStatus {
+  workspace_id: number;
+  collab: boolean;
+  branch: string;
+  ahead: number;
+  behind: number;
+  merging: boolean;
+  files: ChangedFile[];
 }
 
-export interface MergeResult {
-  added: number;
-  updated: number;
-  skipped: number;
-  renamed: number;
-  items: MergeItem[];
+/** 拉取 / 合并的结果；outcome: up_to_date | fast_forward | merge_required | merged | conflict */
+export interface SyncOutcome {
+  outcome: string;
+  message: string;
+  conflicts: string[];
+}
+
+/** Git 提交历史条目 */
+export interface CommitEntry {
+  hash: string;
+  author: string;
+  date: string;
+  message: string;
+}
+
+/** 工作区校验发现的悬空引用 */
+export interface DanglingRef {
+  file: string;
+  kind: string;
+  detail: string;
+}
+
+/** 工作区校验报告 */
+export interface VerifyReport {
+  dangling: DanglingRef[];
+  invalid_files: string[];
+  format_ok: boolean;
+}
+
+/** 索引重建统计 */
+export interface IndexSummary {
+  projects: number;
+  folders: number;
+  apis: number;
+  environments: number;
+  mock_rules: number;
+  test_cases: number;
+  test_suites: number;
+  flows: number;
+  skipped_files: string[];
 }
 
 // ------------------------- 关于 / 许可 / 在线更新 -------------------------
@@ -531,4 +581,9 @@ export interface TrashItem {
   url: string;
   deleted_at: string;
   remaining_days: number;
+}
+
+export interface ProjectWorkspace {
+  project_id: number;
+  workspace_id: number;
 }

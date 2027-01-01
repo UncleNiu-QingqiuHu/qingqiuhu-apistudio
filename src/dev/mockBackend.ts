@@ -7,7 +7,6 @@
 import type {
   AboutInfo,
   AgentMessage,
-  ChangeLogEntry,
   AgentReply,
   AgentToolTrace,
   ApiDoc,
@@ -39,6 +38,7 @@ import type {
   TrashItem,
   UpdateConfig,
   UpdateStatus,
+  Workspace,
 } from "../types";
 
 type Args = Record<string, any>;
@@ -713,11 +713,22 @@ const MOCK_TRASH_SEED: TrashItem[] = [
   },
 ];
 let mockTrash: TrashItem[] = MOCK_TRASH_SEED.map((x) => ({ ...x }));
-let mockChangelog: ChangeLogEntry[] = [
-  { id: 3, project_id: 1, actor: "mock-user", action: "create", target_type: "api", target_name: "创建用户", detail: "POST {{baseUrl}}/api/users", created_at: "2026-12-30 23:05:12" },
-  { id: 2, project_id: 1, actor: "mock-user", action: "update", target_type: "api", target_name: "获取用户信息", detail: "GET {{baseUrl}}/api/users/1", created_at: "2026-12-30 22:58:40" },
-  { id: 1, project_id: 1, actor: "mock-user", action: "create", target_type: "folder", target_name: "用户中心", detail: "目录", created_at: "2026-12-30 22:50:03" },
+const MOCK_WORKSPACE_SEED: Workspace[] = [
+  {
+    id: 1,
+    uid: "ws-mock-0001",
+    name: "示例工作区",
+    path: "C:\\Apps\\qingqiuhu-apistudio\\workspace",
+    remote_url: "https://example.com/apistudio-workspace.git",
+    branch: "main",
+    active_env_uid: "env-mock-0001",
+    collab: true,
+    last_index_at: "2026-12-30 23:00:00",
+    created_at: "2026-12-01 09:00:00",
+  },
 ];
+let mockWorkspaces: Workspace[] = MOCK_WORKSPACE_SEED.map((w) => ({ ...w }));
+let mockWorkspaceSeq = 1;
 const mockUpdateStatus = (): UpdateStatus => ({
   phase: "up_to_date",
   current_version: "0.5.0-dev",
@@ -734,6 +745,8 @@ const mockUpdateStatus = (): UpdateStatus => ({
 function resetState() {
   state = { ...seed() };
   mockTrash = MOCK_TRASH_SEED.map((x) => ({ ...x }));
+  mockWorkspaces = MOCK_WORKSPACE_SEED.map((w) => ({ ...w }));
+  mockWorkspaceSeq = 1;
   handlers = new Map();
 }
 
@@ -1362,51 +1375,110 @@ async function handle(cmd: string, args: Args): Promise<unknown> {
         test_cases: state.cases,
         test_suites: state.suites,
         flows: state.flows,
-        changelog: mockChangelog,
       };
       return JSON.stringify({ ...body, checksum: "fnv1a:mock" }, null, 2);
     }
-    case "preview_merge":
-      return {
-        format: "qingqiuhu-apistudio-share",
-        project_name: "示例项目",
-        exported_at: "2026-12-30 23:10:00",
-        exported_by: "mock-user",
-        checksum_ok: true,
-        items: [
-          { kind: "folder", name: "用户中心", detail: "目录", status: "same" },
-          { kind: "api", name: "获取用户信息", detail: "GET {{baseUrl}}/api/users/1", status: "conflict" },
-          { kind: "api", name: "创建用户", detail: "POST {{baseUrl}}/api/users", status: "new" },
-          { kind: "environment", name: "开发环境", detail: "2 个变量", status: "new" },
-          { kind: "mock_rule", name: "用户列表", detail: "GET /api/users", status: "new" },
-        ],
-        new_count: 3,
-        conflict_count: 1,
-        same_count: 1,
+    case "import_share_project": {
+      const content = String(args.content ?? "").trim();
+      if (!content) throw "分享包内容为空";
+      if (!mockWorkspaces.some((w) => w.id === Number(args.workspace_id))) throw "目标工作区不存在";
+      const p: Project = {
+        id: nextId(),
+        name: "导入的项目",
+        description: "由分享包导入的新项目",
+        shared: emptyShared(),
+        created_at: nowIso().replace("T", " "),
+        updated_at: nowIso().replace("T", " "),
       };
-    case "apply_merge": {
-      const strategy = String(args.strategy ?? "skip");
+      state.projects.push(p);
+      return { ...p };
+    }
+
+    // ---- 协作（Git 工作区）
+    case "workspace_list":
+      return mockWorkspaces.map((w) => ({ ...w }));
+    case "workspace_init":
+    case "workspace_add":
+    case "workspace_clone": {
+      const path = String(args.path ?? "").trim();
+      if (!path) throw "请填写目录路径";
+      if (mockWorkspaces.some((w) => w.path === path)) throw "该目录已登记为工作区";
+      const fallback = path.split(/[\\/]/).filter(Boolean).pop() ?? "工作区";
+      mockWorkspaceSeq += 1;
+      const w: Workspace = {
+        id: mockWorkspaceSeq,
+        uid: `ws-mock-${mockWorkspaceSeq}`,
+        name: cmd === "workspace_init" ? String(args.name ?? "").trim() || fallback : fallback,
+        path,
+        remote_url: cmd === "workspace_clone" ? String(args.url ?? "") : "",
+        branch: cmd === "workspace_clone" ? "main" : "",
+        active_env_uid: "",
+        collab: cmd === "workspace_clone",
+        last_index_at: "",
+        created_at: nowIso().replace("T", " "),
+      };
+      mockWorkspaces.push(w);
+      return { ...w };
+    }
+    case "workspace_remove": {
+      const id = Number(args.id);
+      mockWorkspaces = mockWorkspaces.filter((w) => w.id !== id);
+      return null;
+    }
+    case "workspace_enable_collab": {
+      const w = mockWorkspaces.find((x) => x.id === Number(args.id));
+      if (!w) throw "工作区不存在";
+      w.collab = true;
+      w.branch = w.branch || "main";
+      w.last_index_at = nowIso().replace("T", " ");
+      return { ...w };
+    }
+    case "workspace_status": {
+      const w = mockWorkspaces.find((x) => x.id === Number(args.id));
+      if (!w) throw "工作区不存在";
       return {
-        added: 3,
-        updated: strategy === "overwrite" ? 1 : 0,
-        skipped: strategy === "skip" ? 1 : 0,
-        renamed: strategy === "rename" ? 1 : 0,
-        items: [
-          { kind: "api", name: "创建用户", detail: "POST {{baseUrl}}/api/users", status: "added" },
-          {
-            kind: "api",
-            name: strategy === "rename" ? "获取用户信息 (导入)" : "获取用户信息",
-            detail: "GET {{baseUrl}}/api/users/1",
-            status: strategy === "overwrite" ? "updated" : strategy === "rename" ? "renamed" : "skipped",
-          },
-        ],
+        workspace_id: w.id,
+        collab: w.collab,
+        branch: w.branch,
+        ahead: 0,
+        behind: 0,
+        merging: false,
+        files: [],
       };
     }
-    case "list_changelog":
-      return [...mockChangelog];
-    case "clear_changelog":
-      mockChangelog = [];
+    case "workspace_diff":
+      return "";
+    case "workspace_commit":
+      return "";
+    case "workspace_pull":
+    case "workspace_merge":
+      return { outcome: "up_to_date", message: "", conflicts: [] };
+    case "workspace_abort_merge":
+    case "workspace_resolve":
+    case "workspace_restore_file":
       return null;
+    case "workspace_push":
+      return "";
+    case "workspace_conflicts":
+      return [];
+    case "workspace_log":
+      return [];
+    case "workspace_reindex":
+      return {
+        projects: state.projects.length,
+        folders: state.folders.length,
+        apis: state.apis.length,
+        environments: state.environments.length,
+        mock_rules: state.mockRules.length,
+        test_cases: state.cases.length,
+        test_suites: state.suites.length,
+        flows: state.flows.length,
+        skipped_files: [],
+      };
+    case "workspace_poll":
+      return false;
+    case "workspace_verify":
+      return { dangling: [], invalid_files: [], format_ok: true };
 
     default:
       throw `未实现的 mock 命令：${cmd}`;

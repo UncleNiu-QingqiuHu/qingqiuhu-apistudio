@@ -39,9 +39,11 @@ fn load(conn: &Connection, project_id: i64) -> Result<DocData, String> {
     let envs = db::list_environments(conn).map_err(|e| e.to_string())?;
     let mut base_url = String::new();
     let mut base_env = String::new();
+    let active_id = db::resolve_active_env_for_project(conn, project_id);
+    let _ = settings;
     let active = envs
         .iter()
-        .find(|e| e.id == settings.active_env_id)
+        .find(|e| e.id == active_id)
         .or_else(|| envs.first());
     if let Some(env) = active {
         if let Some(kv) = env

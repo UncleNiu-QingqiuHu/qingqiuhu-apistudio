@@ -2,6 +2,26 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
+## [0.6.3] - 2027-01-01
+
+### 变更
+
+- 协作重构为 Git 工作区：新增「协作」视图与「分享」视图，项目数据改为工作区目录下的镜像目录树文本 JSON（每个项目 `projects/<目录>/project.json` 与 `apis/`、`mock/`、`tests/cases/`、`tests/suites/`、`flows/`，环境位于 `environments/`）作为唯一事实源、SQLite 降级为可整库重建的本地索引；schema 升至 v7，新增 `workspaces`、`entity_uids`、`trash_items` 表，`environments` 按工作区唯一，移除 `apis.deleted_at`、`changelog` 表与旧版迁移路径（结构版本不同的旧库直接弃用重建），首次启动在数据目录自动脚手架默认工作区并把默认项目、示例接口、Mock 规则与示例环境写成文件；新增 `workspace.rs`（UUIDv7 uid、Windows 保留名与大小写折叠的文件名清洗、文件 DTO、原子写盘与本地凭据覆盖）、`store.rs`（统一写入口、`write.lock` 跨进程锁、改名与移动重命名落盘、写入前 mtime 校验拒绝覆盖外部改动、非协作工作区回收站快照与恢复）、`index.rs`（全量重建按 uid upsert、文件签名轮询 `poll`、合并中跳过删除判定、损坏文件保护、`verify` 悬空引用与非法文件报告）、`git.rs`（系统 git CLI 封装，不保存凭据、写入仓库级 `core.hooksPath` 与 `longpaths`）、`ws_commands.rs`（工作区增删与克隆、启用协作、状态、差异、仅快进拉取与分叉时显式合并、推送、冲突解决、历史与从历史恢复、索引重建、提交前引用一致性与暂存区凭据扫描）。
+- 凭据与导出安全：接口认证字段与环境变量中新增 `secret` 标记的值写入仓库文件时恒为空、真实值存应用数据目录 `local-secrets/<工作区 id>/<uid>.json`，环境编辑界面新增「密钥」勾选与未配置提示，发送请求、测试与流程前缺凭据直接报错列出缺失键名；分享包、自有格式与 Postman 导出统一剥离认证字段与敏感请求头，接口文档沿用脱敏规则，仅 `generate_code` 保留按环境解析的代码示例并提示勿外传。
+- 工作区级激活环境与状态栏同步指示：新增 `active_env_id`、`set_active_env` 命令按项目所属工作区解析并记录 `workspaces.active_env_uid`，后端 `runner`、`docs`、`agent` 统一按工作区解析，克隆或首次打开工作区无激活记录时自动选中该工作区首个环境、无环境时提示；状态栏新增同步徽标（合并中、有未提交改动、领先落后、已同步），新增 `project_workspace_map` 让「复制到其他项目 / 移动至」只列同工作区项目，接口与目录跨工作区移动在数据层直接拒绝。
+- 排序与写入一致性：目录与接口保存后对同级按 `sort_order` 与 id 归一化为连续序号并回写受影响文件；写入前比对外部修改的 mtime 避免覆盖同事刚拉下的改动。
+- 复用 `apistudio-mcp` 二进制新增 `--check-workspace <目录>` 只读校验入口，输出悬空引用与非法文件清单并以非零退出码供 CI 使用；更新中英文 README 与快速了解文档，新增设计文档 `docs/collab-git-workspace.md`。
+
+### 移除
+
+- 分享线移除合并能力：删除 `preview_merge`、`apply_merge` 命令与跳过 / 覆盖 / 另存三种冲突策略、`MergePlan` / `MergeItem` / `MergeResult` 模型与界面，导入分享包改为「导入为新项目」，为实体生成新 uid 并重映射用例、用例集与流程引用，不改动已有项目也不产生提交；`export_share` / `export_share_file` 保留校验和仅作完整性校验。
+- 变更记录整体下线：删除 `changelog` 表、`add_changelog` 埋点、`list_changelog` / `clear_changelog` 命令、`ChangeLogEntry` 模型与视图卡片，操作历史以 Git 提交为准。
+- 回收站由软删除改为本地快照表：非协作工作区删除接口先提交快照再删文件与索引行，恢复沿用原 uid 并支持原目录消失回落根目录与同名加后缀，协作工作区删除直接删文件不进回收站、未提交文件在确认框提示不可恢复。
+
+### 测试与验证
+
+- `cargo test` 全量通过（lib 96 项、workspace crates 6 项），新增工作区文件往返与改名不残留、凭据覆盖与脱敏、非协作与协作删除差异、合并中只增不删、悬空引用与损坏文件识别、按工作区环境隔离、mtime 过期拒绝保存、跨工作区移动拒绝与 `sort_order` 归一化等单元测试，`git.rs` 自带 7 项真实 Git 场景测试；`pnpm build` 通过（`vue-tsc --noEmit` 与 vite 构建）。
+
 ## [0.6.2] - 2026-12-31
 
 ### 新增

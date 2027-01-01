@@ -392,11 +392,13 @@ export const useAppStore = defineStore("app", () => {
         /* 忽略持久化失败，不阻塞界面 */
       }
     }
+    await syncActiveEnv();
   }
 
   async function selectEnv(id: number) {
     activeEnvId.value = id;
     try {
+      await api.setActiveEnv(activeProjectId.value, id);
       await saveSettings({ ...settings.value, active_env_id: id });
     } catch {
       /* 忽略持久化失败 */
@@ -803,6 +805,17 @@ export const useAppStore = defineStore("app", () => {
     void selectEnv(id);
   }
 
+  /** 同步项目所属工作区的激活环境：克隆或首次打开工作区时由后端补选第一个环境并持久化。 */
+  async function syncActiveEnv() {
+    if (!activeProjectId.value) return;
+    try {
+      const id = await api.activeEnvId(activeProjectId.value);
+      if (id && id !== activeEnvId.value) activeEnvId.value = id;
+    } catch {
+      /* 后端解析失败时保持当前激活环境 */
+    }
+  }
+
   function goto(view: ViewKey) {
     currentView.value = view;
   }
@@ -869,6 +882,7 @@ export const useAppStore = defineStore("app", () => {
     selectProject,
     selectEnv,
     setActiveEnv,
+    syncActiveEnv,
     reloadProjects,
     reloadTree,
     reloadTreeFor,

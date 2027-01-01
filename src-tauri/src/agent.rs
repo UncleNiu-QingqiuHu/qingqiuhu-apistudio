@@ -28,9 +28,10 @@ fn build_context(core: &Arc<Core>) -> String {
     };
     let projects = db::list_projects(&conn).unwrap_or_default();
     let envs = db::list_environments(&conn).unwrap_or_default();
+    let active_id = db::resolve_active_env_for_project(&conn, settings.last_project_id);
     let active_env = envs
         .iter()
-        .find(|e| e.id == settings.active_env_id)
+        .find(|e| e.id == active_id)
         .or_else(|| envs.first())
         .map(|e| format!("{}（id={}）", e.name, e.id))
         .unwrap_or_else(|| "无".into());

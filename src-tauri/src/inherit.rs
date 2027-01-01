@@ -34,6 +34,7 @@ fn apply_layer(out: &mut Vec<KeyValue>, layer: &[KeyValue], case_insensitive: bo
                     enabled: true,
                     description: item.description.clone(),
                     value_type: item.value_type.clone(),
+                    secret: item.secret,
                 };
             }
             (Some(i), false) => {
@@ -45,6 +46,7 @@ fn apply_layer(out: &mut Vec<KeyValue>, layer: &[KeyValue], case_insensitive: bo
                 enabled: true,
                 description: item.description.clone(),
                 value_type: item.value_type.clone(),
+                secret: item.secret,
             }),
             (None, false) => {}
         }
@@ -168,6 +170,7 @@ mod tests {
             enabled: true,
             description: String::new(),
             value_type: "integer".into(),
+            secret: false,
         }];
         apply_layer(
             &mut out,
@@ -177,6 +180,7 @@ mod tests {
                 enabled: true,
                 description: String::new(),
                 value_type: "number".into(),
+                secret: false,
             }],
             true,
         );
