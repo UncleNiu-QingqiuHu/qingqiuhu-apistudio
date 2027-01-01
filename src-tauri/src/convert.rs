@@ -528,7 +528,9 @@ fn code_dart(f: &FlatRequest) -> String {
 }
 
 /// 语言名 → 生成函数查表：加语言只需新增生成器并在表里登记，分发与报错文案自动跟随。
-const GENERATORS: &[(&str, fn(&FlatRequest) -> String)] = &[
+type Generator = (&'static str, fn(&FlatRequest) -> String);
+
+const GENERATORS: &[Generator] = &[
     ("curl", code_curl),
     ("http", code_http),
     ("fetch", code_fetch),

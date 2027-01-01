@@ -138,6 +138,7 @@ mod win {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn trust_code_is_untrusted(code: i32) -> bool {
     // TRUST_E_NOSIGNATURE / CERT_E_UNTRUSTEDROOT / CERT_E_CHAINING / CERT_E_UNTRUSTEDTESTROOT /
     // TRUST_E_EXPLICIT_DISTRUST / CERT_E_WRONG_USAGE
@@ -147,6 +148,7 @@ fn trust_code_is_untrusted(code: i32) -> bool {
     )
 }
 
+#[cfg(target_os = "windows")]
 fn trust_code_text(code: i32) -> String {
     match code as u32 {
         0 => "Windows 信任校验通过".into(),
@@ -432,6 +434,7 @@ mod tests {
         assert!(!r2.signature_ok);
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn trust_code_mapping() {
         assert!(trust_code_is_untrusted(0x800B0109u32 as i32));

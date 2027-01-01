@@ -1084,10 +1084,12 @@ fn entity_uids_insert(conn: &Connection, kind: &str, id: i64, uid: &str, ws_id: 
 // 启动脚手架：为首次启动创建默认工作区，并把索引里尚未归属工作区的项目与环境迁入
 // ---------------------------------------------------------------------------
 
-pub fn bootstrap_workspace(conn: &Connection) -> Result<(), String> {
+/// `data_root` 取数据库文件所在目录，生产环境即 `runtime::data_info().root`，
+/// 测试中传入 `tempdir` 可让每个临时库拥有独立工作区，避免并发写同一批脚手架文件。
+pub fn bootstrap_workspace(conn: &Connection, data_root: &Path) -> Result<(), String> {
     let ws_count: i64 = conn.query_row("SELECT COUNT(*) FROM workspaces", [], |r| r.get(0)).map_err(wrap_err)?;
     if ws_count == 0 {
-        let root = crate::runtime::data_info().root.join("workspace");
+        let root = data_root.join("workspace");
         let _ = std::fs::create_dir_all(&root);
         workspace::scaffold_workspace(&root, "默认工作区")?;
         let uid = workspace::new_uid();

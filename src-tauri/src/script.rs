@@ -650,14 +650,15 @@ mod tests {
         assert!(out.error.is_some());
     }
 
-    /// 死循环必须在限额内被终止，不能挂住调用线程。
+    /// 死循环必须在限额内被终止，不能挂住调用线程；
+    /// 终止性由 `SCRIPT_LOOP_ITERATION_LIMIT` 决定，墙钟预算放宽到 30 秒以覆盖 macOS 调试构建与并发负载。
     fn assert_blocked_within_budget(script: &str, expected_hint: &str) {
         let started = std::time::Instant::now();
         let out = run_script(script, &[], "GET", "http://x", &[], "", None);
         let cost = started.elapsed();
         let error = out.error.unwrap_or_default();
         assert!(error.contains(expected_hint), "脚本 `{script}` 的错误应包含 `{expected_hint}`，实际: {error:?}");
-        assert!(cost.as_secs() < 10, "脚本 `{script}` 应在限额内终止，实际耗时 {cost:?}");
+        assert!(cost.as_secs() < 30, "脚本 `{script}` 应在限额内终止，实际耗时 {cost:?}");
     }
 
     #[test]

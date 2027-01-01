@@ -56,7 +56,12 @@ pub fn init(path: &Path) -> Result<Connection> {
     if project_count == 0 {
         write_tx(&conn, |tx| seed_defaults(tx, true))?;
     }
-    crate::store::bootstrap_workspace(&conn).map_err(plain_err)?;
+    let data_root = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| crate::runtime::data_info().root.clone());
+    crate::store::bootstrap_workspace(&conn, &data_root).map_err(plain_err)?;
     if !legacy_ai_key.trim().is_empty() {
         let mut migrated = get_settings(&conn)?;
         migrated.agent.api_key = legacy_ai_key;

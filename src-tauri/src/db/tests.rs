@@ -1,12 +1,12 @@
 //! db 层集成测试。
 
-use rusqlite::{params, Connection, Result};
+use rusqlite::{params, Connection};
 use crate::model::*;
 use super::util::*;
 use super::*;
 
 #[cfg(test)]
-mod tests {
+mod cases {
     use super::*;
 
     #[test]
