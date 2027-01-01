@@ -202,6 +202,12 @@ const examplesApis = computed(() => {
   return apis.filter((a) => a.folder_id === ex.folder_id);
 });
 
+/** 置顶示例分组右键：与普通目录共用同一套 FolderContextMenu。 */
+function openExamplesMenu(e: MouseEvent) {
+  if (!examplesFolder.value) return;
+  store.openFolderMenu(examplesFolder.value, e.clientX, e.clientY);
+}
+
 /** 当前项目的目录清单：示例目录已置顶展示，从项目树里剔除以免重复。 */
 const currentFolders = computed(() => {
   const ex = store.examples;
@@ -1003,7 +1009,7 @@ function quickStart() {
         <template v-if="!globalSearching">
 
           <div v-if="examplesFolder && (!searching || visibleExamples.length)" class="examples-block">
-            <div class="tree-row examples-head" @click="examplesOpen = !examplesOpen">
+            <div class="tree-row examples-head" @click="examplesOpen = !examplesOpen" @contextmenu.prevent.stop="openExamplesMenu">
               <span class="caret">{{ examplesOpen ? "▾" : "▸" }}</span>
               <span class="tree-name ellipsis" :title="t('side.examplesTitle')">{{ t("side.examplesTitle") }}</span>
             </div>

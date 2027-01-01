@@ -270,8 +270,14 @@ export const useAppStore = defineStore("app", () => {
     }, kind === "err" ? 6000 : 3000);
   }
 
+  /** 覆盖前把仍挂着的旧对话框 resolver 以 null 回调：并发叠加时前一个 Promise 以「取消」落地，不再永久挂起。 */
+  function settlePendingDialog() {
+    dialog.value.resolver?.(null);
+  }
+
   function askConfirm(message: string, title = t("store.confirmTitle")): Promise<boolean> {
     return new Promise((resolve) => {
+      settlePendingDialog();
       dialog.value = {
         open: true,
         kind: "confirm",
@@ -285,6 +291,7 @@ export const useAppStore = defineStore("app", () => {
 
   function askText(title: string, message: string, defaultValue = ""): Promise<string | null> {
     return new Promise((resolve) => {
+      settlePendingDialog();
       dialog.value = { open: true, kind: "prompt", title, message, value: defaultValue, resolver: resolve };
     });
   }

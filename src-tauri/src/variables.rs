@@ -61,21 +61,36 @@ pub fn dynamic_value(name: &str) -> Option<String> {
     }
 }
 
+/// 一次构建、多次复用的变量映射：请求入口构建一次后传给各 `substitute_map` 调用，
+/// 避免热路径（一次请求要对 URL/每个 query/每个 header/body/断言各替换一次）每字段重建 HashMap。
+pub struct VarMap<'a>(HashMap<&'a str, &'a str>);
+
+impl<'a> VarMap<'a> {
+    pub fn build(vars: &'a [KeyValue]) -> Self {
+        let mut map = HashMap::with_capacity(vars.len());
+        for kv in vars {
+            if kv.enabled && !kv.key.trim().is_empty() {
+                map.insert(kv.key.trim(), kv.value.as_str());
+            }
+        }
+        Self(map)
+    }
+}
+
 /// 把 `{{key}}` 占位符替换成变量值；未知占位符原样保留。支持 `{{$timestamp}}` 等动态变量。
 pub fn substitute(input: &str, vars: &[KeyValue]) -> String {
+    substitute_map(input, &VarMap::build(vars))
+}
+
+/// 基于 [`VarMap`] 的替换，行为与 [`substitute`] 完全一致，但映射由调用方一次构建复用。
+pub fn substitute_map(input: &str, map: &VarMap<'_>) -> String {
     if !input.contains("{{") {
         return input.to_string();
-    }
-    let mut map: HashMap<&str, &str> = HashMap::new();
-    for kv in vars {
-        if kv.enabled && !kv.key.trim().is_empty() {
-            map.insert(kv.key.trim(), kv.value.as_str());
-        }
     }
     VAR_PATTERN
         .replace_all(input, |caps: &regex::Captures<'_>| {
             let name = caps[1].trim();
-            if let Some(v) = map.get(name) {
+            if let Some(v) = map.0.get(name) {
                 return (*v).to_string();
             }
             if let Some(v) = dynamic_value(name) {
@@ -130,5 +145,15 @@ mod tests {
         assert_eq!(get("a"), "e");
         assert_eq!(get("b"), "r");
         assert_eq!(get("only_g"), "1");
+    }
+
+    #[test]
+    fn var_map_matches_substitute_behavior() {
+        let vars = vec![KeyValue::new("host", "example.com"), KeyValue::new("off", "nope")];
+        let map = VarMap::build(&vars);
+        let cases = ["https://{{host}}/x", "{{ off }}/{{missing}}", "no-placeholder", "t={{$timestamp}}"];
+        for c in cases {
+            assert_eq!(substitute_map(c, &map), substitute(c, &vars), "用例 {c} 行为不一致");
+        }
     }
 }

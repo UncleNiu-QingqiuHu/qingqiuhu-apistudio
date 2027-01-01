@@ -388,13 +388,40 @@ fn rel_of(root: &Path, path: &Path) -> String {
 /// 全量重建某工作区的索引。
 pub fn reindex_workspace(conn: &Connection, ws_id: i64) -> Result<IndexSummary, String> {
     let root = ws_root(conn, ws_id)?;
+    reindex_at(conn, ws_id, &root, true)
+}
+
+/// 无界面执行器专用：把工作区文件解析进内存数据库，不落盘、不获取 write.lock、不做凭据迁移回写。
+/// 工作区行 uid 置空使 vault 的读写路径全部短路，保证运行期间不创建或写入
+/// local-secrets、SQLite 数据库文件与 write.lock 三者中的任何一个。
+/// 返回（内存连接、工作区行 id、索引摘要），调用方随后用 `verify_workspace` 做引用一致性校验。
+pub fn build_in_memory(root: &Path) -> Result<(Connection, i64, IndexSummary), String> {
     if !root.is_dir() {
         return Err(format!("工作区目录不存在: {}", root.display()));
     }
-    if !meta_format_ok(&root) {
+    if !meta_format_ok(root) {
+        return Err("工作区格式版本高于当前程序支持的版本，请升级程序后再操作".into());
+    }
+    let conn = db::init_memory().map_err(wrap)?;
+    conn.execute(
+        "INSERT INTO workspaces (uid, name, path, remote_url, branch, active_env_uid, last_index_at, created_at) VALUES ('', 'headless', ?1, '', '', '', '', ?2)",
+        params![root.to_string_lossy(), now()],
+    )
+    .map_err(wrap)?;
+    let ws_id = conn.last_insert_rowid();
+    let summary = reindex_at(&conn, ws_id, root, false)?;
+    Ok((conn, ws_id, summary))
+}
+
+fn reindex_at(conn: &Connection, ws_id: i64, root: &Path, with_lock: bool) -> Result<IndexSummary, String> {
+    if !root.is_dir() {
+        return Err(format!("工作区目录不存在: {}", root.display()));
+    }
+    if !meta_format_ok(root) {
         return Err("工作区格式版本高于当前程序支持的版本，请升级程序后再操作，本次未改动索引".into());
     }
-    let _lock = WriteLock::acquire()?;
+    let _lock = if with_lock { Some(WriteLock::acquire(conn, ws_id)?) } else { None };
+    let root = root.to_path_buf();
     let merging = root.join(".git").join("MERGE_HEAD").exists();
     let ups = Upserter { conn, ws_id };
     let mut summary = IndexSummary::default();

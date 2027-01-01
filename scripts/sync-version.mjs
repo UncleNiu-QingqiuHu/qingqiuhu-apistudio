@@ -61,6 +61,16 @@ if (existsSync(tauriConf)) {
   }
 }
 
+// README 版本徽章（中英文两份），防止发版后徽章与实际版本漂移
+for (const readme of ["README.md", "README.zh-CN.md"]) {
+  replaceOnce(
+    join(root, readme),
+    /(img\.shields\.io\/badge\/version-)\d+\.\d+\.\d+(-blue)/,
+    `$1${version}$2`,
+    `${readme} 版本徽章`,
+  );
+}
+
 // Cargo.lock 中本包条目（若已生成）
 const cargoLock = join(root, "src-tauri", "Cargo.lock");
 if (existsSync(cargoLock)) {

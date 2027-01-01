@@ -1,8 +1,9 @@
 //! 独立的 MCP stdio 服务二进制：`apistudio-mcp`。
 //! 其它 Agent 可通过 stdio 直接拉起，不监听任何网络端口。
-//! 另提供只读的 `--check-workspace <目录>` 入口，供 CI 对工作区做引用一致性与文件格式校验。
+//! 另提供只读的 `--check-workspace <目录>` 校验入口与 `--run` / `--list` 无界面执行器入口，
+//! 供 CI 对工作区做引用一致性校验、目标发现与接口回归（退出码契约见 docs/headless-runner.md）。
 
-use qingqiuhu_apistudio_lib::{db, index, store, workspace};
+use qingqiuhu_apistudio_lib::{db, headless, index, script, store, workspace};
 
 fn check_workspace(dir: &str) -> i32 {
     let conn = match db::init_memory() {
@@ -58,6 +59,12 @@ fn check_workspace(dir: &str) -> i32 {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // 脚本沙箱子进程入口：预/后脚本以 current_exe --eval-script 拉起本二进制，
+    // 必须在进入其它模式之前分流，否则 MCP 与无界面执行器下的脚本无法执行。
+    if args.iter().any(|a| a == script::SCRIPT_WORKER_ARG) {
+        script::run_script_worker();
+        return;
+    }
     if let Some(pos) = args.iter().position(|a| a == "--check-workspace") {
         let Some(dir) = args.get(pos + 1) else {
             eprintln!("用法: apistudio-mcp --check-workspace <工作区目录>");
@@ -65,5 +72,15 @@ fn main() {
         };
         std::process::exit(check_workspace(dir));
     }
-    qingqiuhu_apistudio_lib::mcp::run_stdio_from_env();
+    match headless::parse_args(&args) {
+        Ok(headless::Command::McpService) => qingqiuhu_apistudio_lib::mcp::run_stdio_from_env(),
+        Ok(headless::Command::List { workspace, json }) => {
+            std::process::exit(headless::run_list(workspace.to_string_lossy().as_ref(), json));
+        }
+        Ok(headless::Command::Run(opts)) => std::process::exit(headless::run_cli(*opts)),
+        Err(e) => {
+            eprintln!("参数错误: {e}");
+            std::process::exit(3);
+        }
+    }
 }

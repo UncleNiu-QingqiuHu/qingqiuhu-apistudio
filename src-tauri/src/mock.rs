@@ -1,7 +1,7 @@
 //! 本地 Mock 服务：基于 axum 在 127.0.0.1 上按规则返回模拟响应。
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use axum::Router;
 use axum::extract::{Request, State};
@@ -16,9 +16,22 @@ use crate::model::{MockHit, MockRule, MockStatus};
 
 const MAX_LOGS: usize = 200;
 
+/// 规则缓存：请求路径只读 Arc 快照（clone 即走），完全不触碰 SQLite；
+/// 刷新时机为启动时、GUI 增删规则后与 status() 轮询兜底（协作导入等旁路写入最迟随下一次轮询生效）。
+type RulesSlot = Arc<RwLock<Arc<Vec<MockRule>>>>;
+
+fn load_rules_from_db(db: &Arc<Mutex<Connection>>) -> Arc<Vec<MockRule>> {
+    Arc::new(
+        db.lock()
+            .ok()
+            .and_then(|c| db::list_mock_rules(&c, 0).ok())
+            .unwrap_or_default(),
+    )
+}
+
 #[derive(Clone)]
 struct MockCtx {
-    db: Arc<Mutex<Connection>>,
+    rules: RulesSlot,
     logs: Arc<Mutex<VecDeque<MockHit>>>,
 }
 
@@ -30,6 +43,7 @@ struct MockInner {
 
 pub struct MockManager {
     db: Arc<Mutex<Connection>>,
+    rules: RulesSlot,
     logs: Arc<Mutex<VecDeque<MockHit>>>,
     inner: Mutex<MockInner>,
 }
@@ -58,16 +72,42 @@ fn default_content_type(body: &str) -> &'static str {
     }
 }
 
-/// 统一写入 CORS 头：带 Origin 时回显来源并允许携带凭据（便于前端带 Cookie 调 Mock），否则给 `*`。
-fn apply_cors(hm: &mut HeaderMap, origin: Option<&str>) {
-    if let Some(o) = origin {
-        if let Ok(v) = HeaderValue::from_str(o) {
-            hm.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, v);
+/// 回环来源判断：仅 localhost / 127.0.0.1 / [::1] 且 scheme 为 http/https 的 Origin 视为本机前端。
+/// 外部网页（如 https://evil.com）不算回环来源，即使解析后 IP 指向本机也不放行。
+fn is_loopback_origin(origin: &str) -> bool {
+    let Ok(u) = url::Url::parse(origin) else { return false };
+    if u.scheme() != "http" && u.scheme() != "https" {
+        return false;
+    }
+    match u.host_str() {
+        Some("localhost") => true,
+        // url crate 对 IPv6 的 host_str 带方括号（如 "[::1]"），剥壳后再解析
+        Some(h) => {
+            let bare = h.trim_start_matches('[').trim_end_matches(']');
+            bare.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false)
         }
-        hm.insert(header::ACCESS_CONTROL_ALLOW_CREDENTIALS, HeaderValue::from_static("true"));
-        hm.insert(header::VARY, HeaderValue::from_static("Origin"));
-    } else {
-        hm.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+        None => false,
+    }
+}
+
+/// 统一写入 CORS 头：仅对回环来源（本机前端页面）回显 Origin 并允许携带凭据，便于本地开发联调；
+/// 外部网页的 Origin 一律不给 ACAO，浏览器将阻断其跨源读取响应（简单请求仍会到达服务端，
+/// 与首次审查基线一致——污染日志/触发延迟的风险保留，但响应内容不可读）；无 Origin（curl/本机同源）给 `*`。
+fn apply_cors(hm: &mut HeaderMap, origin: Option<&str>) {
+    match origin {
+        Some(o) if is_loopback_origin(o) => {
+            if let Ok(v) = HeaderValue::from_str(o) {
+                hm.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, v);
+            }
+            hm.insert(header::ACCESS_CONTROL_ALLOW_CREDENTIALS, HeaderValue::from_static("true"));
+            hm.insert(header::VARY, HeaderValue::from_static("Origin"));
+        }
+        Some(_) => {
+            // 非回环来源：刻意不加 ACAO，跨源读取被浏览器拦截
+        }
+        None => {
+            hm.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+        }
     }
 }
 
@@ -99,13 +139,8 @@ async fn handle_mock(State(ctx): State<MockCtx>, req: Request) -> Response {
         Some(q) => format!("{path}?{q}"),
         None => path.clone(),
     };
-    let rules = ctx
-        .db
-        .lock()
-        .ok()
-        .and_then(|c| db::list_mock_rules(&c, 0).ok())
-        .unwrap_or_default();
-    let matched = rules.into_iter().filter(|r| r.enabled).find(|r| rule_matches(r, &method, &path));
+    let rules = ctx.rules.read().map(|r| r.clone()).unwrap_or_default();
+    let matched = rules.iter().filter(|r| r.enabled).find(|r| rule_matches(r, &method, &path));
 
     let (status, mut headers, body, rule_name) = match matched {
         Some(rule) => {
@@ -168,10 +203,20 @@ async fn handle_mock(State(ctx): State<MockCtx>, req: Request) -> Response {
 
 impl MockManager {
     pub fn new(db: Arc<Mutex<Connection>>) -> Self {
+        let rules: RulesSlot = Arc::new(RwLock::new(load_rules_from_db(&db)));
         Self {
             db,
+            rules,
             logs: Arc::new(Mutex::new(VecDeque::new())),
             inner: Mutex::new(MockInner { running: false, port: 0, shutdown: None }),
+        }
+    }
+
+    /// 刷新规则缓存：GUI 增删规则后与 status() 轮询兜底时调用，锁竞争窗口极短。
+    pub fn reload_rules(&self) {
+        let fresh = load_rules_from_db(&self.db);
+        if let Ok(mut slot) = self.rules.write() {
+            *slot = fresh;
         }
     }
 
@@ -195,7 +240,7 @@ impl MockManager {
         std_listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let listener = tokio::net::TcpListener::from_std(std_listener).map_err(|e| format!("Mock 监听器初始化失败: {e}"))?;
 
-        let ctx = MockCtx { db: self.db.clone(), logs: self.logs.clone() };
+        let ctx = MockCtx { rules: self.rules.clone(), logs: self.logs.clone() };
         let app = Router::new().fallback(any(handle_mock)).with_state(ctx);
         let (tx, rx) = oneshot::channel::<()>();
         tokio::spawn(async move {
@@ -223,18 +268,14 @@ impl MockManager {
     }
 
     pub fn status(&self) -> MockStatus {
+        // 轮询兜底刷新：前端每 2.5s 拉一次 status，协作导入等旁路写入的规则最迟随下一次轮询进入缓存
+        self.reload_rules();
         let (running, port) = self
             .inner
             .lock()
             .map(|i| (i.running, i.port))
             .unwrap_or((false, 0));
-        let rule_count = self
-            .db
-            .lock()
-            .ok()
-            .and_then(|c| db::list_mock_rules(&c, 0).ok())
-            .map(|r| r.len())
-            .unwrap_or(0);
+        let rule_count = self.rules.read().map(|r| r.len()).unwrap_or(0);
         let logs: Vec<MockHit> = self.logs.lock().map(|l| l.iter().cloned().collect()).unwrap_or_default();
         MockStatus {
             running,
@@ -306,6 +347,12 @@ mod tests {
             Some("http://localhost:5173")
         );
 
+        // 外部网页来源：不给 ACAO，浏览器侧跨源读取被拦截（S3 收紧）
+        let resp = client.get(format!("{base}/api/users")).header("Origin", "https://evil.com").send().await.unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(resp.headers().get("access-control-allow-origin"), None);
+        assert_eq!(resp.headers().get("access-control-allow-credentials"), None);
+
         // 预检请求：短路返回 204，回显允许方法与请求头，且不计入命中日志
         let resp = client
             .request(reqwest::Method::OPTIONS, format!("{base}/api/users"))
@@ -321,7 +368,7 @@ mod tests {
             resp.headers().get("access-control-allow-headers").and_then(|v| v.to_str().ok()),
             Some("content-type, authorization")
         );
-        assert_eq!(manager.status().logs.len(), 3, "OPTIONS 预检不应写入命中日志");
+        assert_eq!(manager.status().logs.len(), 4, "OPTIONS 预检不应写入命中日志（4 = 3 个命中请求 + 1 个 evil.com 请求，后者虽不可读但仍到达服务端）");
 
         manager.stop().unwrap();
     }
@@ -336,5 +383,21 @@ mod tests {
         let exact = MockRule { method: "ANY".into(), path: "/health".into(), ..Default::default() };
         assert!(rule_matches(&exact, "POST", "/health"));
         assert!(!rule_matches(&exact, "POST", "/health/extra"));
+    }
+
+    #[test]
+    fn loopback_origin_detection() {
+        assert!(is_loopback_origin("http://localhost:5173"));
+        assert!(is_loopback_origin("http://127.0.0.1:8080"));
+        assert!(is_loopback_origin("https://localhost"));
+        assert!(is_loopback_origin("http://[::1]:3000"));
+        assert!(is_loopback_origin("http://127.1")); // 解析为 127.0.0.1，属回环
+        // 外部来源一律不放行
+        assert!(!is_loopback_origin("https://evil.com"));
+        assert!(!is_loopback_origin("http://10.0.0.5:5173"));
+        // 内网域名即使解析到本机也不放行（不做 DNS 解析，按字面 host 判断）
+        assert!(!is_loopback_origin("https://localhost.evil.com"));
+        assert!(!is_loopback_origin("ftp://localhost"));
+        assert!(!is_loopback_origin("not-a-url"));
     }
 }

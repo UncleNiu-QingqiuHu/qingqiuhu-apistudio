@@ -36,16 +36,8 @@ export function initUpdater() {
   }).catch(() => undefined);
 }
 
-/** 字节数转可读文本，保留两级单位。 */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1)} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb.toFixed(1)} MB`;
-  return `${(mb / 1024).toFixed(2)} GB`;
-}
+/** 字节数转可读文本：实现统一收敛在 utils.ts，此处仅透传引用。 */
+export { formatBytes } from "./utils";
 
 /** 下载百分比；总长度未知时返回 null，由界面改用不确定进度展示。 */
 export function downloadPercent(status: UpdateStatus): number | null {

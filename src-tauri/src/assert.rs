@@ -5,6 +5,10 @@ use serde_json::Value;
 
 use crate::model::{Assertion, HttpResponsePayload, TestResult};
 
+/// 数值相等判定的绝对容差：两侧均来自 JSON 解析后的字面量，1e-9 足以吸收 0.1+0.2 类浮点抖动，
+/// 又不像 f64::EPSILON（相对机器精度）那样在大数值（1e9 量级）上等效于严格相等而误判。
+const NUMERIC_EQ_TOLERANCE: f64 = 1e-9;
+
 #[derive(Debug, Clone, PartialEq)]
 enum Segment {
     Key(String),
@@ -208,7 +212,7 @@ fn evaluate_one(a: &Assertion, resp: &HttpResponsePayload) -> TestResult {
     let passed = match a.operator.as_str() {
         "eq" | "neq" => {
             let equal = if let (Some(x), Some(y)) = (parse_num(&actual), parse_num(&a.value)) {
-                (x - y).abs() < f64::EPSILON
+                (x - y).abs() < NUMERIC_EQ_TOLERANCE
             } else {
                 actual.trim() == a.value.trim()
             };
@@ -329,5 +333,27 @@ mod tests {
         assert_eq!(extract_value("jsonpath", "$.data.items[0].name", &resp).unwrap(), "a");
         assert_eq!(extract_value("status", "", &resp).unwrap(), "200");
         assert_eq!(extract_value("header", "Content-Type", &resp).unwrap(), "application/json");
+    }
+
+    #[test]
+    fn numeric_eq_uses_absolute_tolerance_not_machine_epsilon() {
+        // Q3：0.1+0.2 类浮点抖动（差值约 5.5e-17）在绝对容差 1e-9 下应判相等，
+        // 而 f64::EPSILON 只在小数值上偶然成立，大数值上等效严格相等
+        let body = r#"{"small":0.30000000000000004,"big":1000000000.0000001}"#;
+        let resp = HttpResponsePayload { body: body.into(), ..sample_response() };
+        let list = vec![
+            Assertion { name: "小数抖动判等".into(), source: "jsonpath".into(), target: "$.small".into(), operator: "eq".into(), value: "0.3".into(), enabled: true },
+            Assertion { name: "大数微差应判不等".into(), source: "jsonpath".into(), target: "$.big".into(), operator: "eq".into(), value: "1000000000.001".into(), enabled: true },
+        ];
+        let results = evaluate_assertions(&list, &resp);
+        assert!(results[0].passed, "0.30000000000000004 与 0.3 应在绝对容差内判等");
+        assert!(!results[1].passed, "1e9 与 1e9+0.001 差值 0.001 超出容差，应判不等");
+    }
+
+    #[test]
+    fn extract_accepts_status_alias() {
+        // status 与 status_code 是同一取值源的别名
+        let resp = sample_response();
+        assert_eq!(extract_value("status", "", &resp).unwrap(), extract_value("status_code", "", &resp).unwrap());
     }
 }

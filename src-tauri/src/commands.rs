@@ -510,21 +510,22 @@ pub fn list_mock_rules(state: State<'_, AppState>, project_id: i64) -> Result<Ve
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn save_mock_rule(state: State<'_, AppState>, rule: MockRule) -> Result<MockRule, String> {
-    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    let _action = if rule.id == 0 { "create" } else { "update" };
-    let saved = db::save_mock_rule(&conn, &rule).map_err(|e| e.to_string())?;
-    let _detail = format!("{} {}", saved.method, saved.path);
+    let saved = {
+        let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+        db::save_mock_rule(&conn, &rule).map_err(|e| e.to_string())?
+    };
+    // 先释放 db 锁再刷新 Mock 规则缓存，保证运行中的服务立即生效
+    state.core.mock.reload_rules();
     Ok(saved)
 }
 
 #[tauri::command(rename_all = "snake_case")]
 pub fn delete_mock_rule(state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    let before = db::list_mock_rules(&conn, 0).ok().and_then(|list| list.into_iter().find(|r| r.id == id));
-    db::delete_mock_rule(&conn, id).map_err(|e| e.to_string())?;
-    if let Some(r) = before {
-        let _detail = format!("{} {}", r.method, r.path);
+    {
+        let conn = state.core.db.lock().map_err(|e| e.to_string())?;
+        db::delete_mock_rule(&conn, id).map_err(|e| e.to_string())?;
     }
+    state.core.mock.reload_rules();
     Ok(())
 }
 

@@ -11,8 +11,6 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use boa_engine::{Context, Source};
@@ -420,35 +418,83 @@ pub struct ScriptJob {
 }
 
 /// 子进程超时上限：超过后由父进程 kill 并回收，内存与 CPU 随进程一起释放。
-const SCRIPT_EXEC_TIMEOUT: Duration = Duration::from_secs(5);
+pub const SCRIPT_EXEC_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 帧头长度：4 字节小端 u32 表示后续 JSON 负载的字节数。
+const FRAME_HEADER_LEN: usize = 4;
+
+/// 单帧负载上限：防止长度字段损坏时读入超大缓冲（响应体计入 job，64MB 已远超业务需要）。
+const MAX_FRAME_BYTES: u32 = 64 * 1024 * 1024;
+
+/// 从流中读一帧（4 字节小端长度前缀 + 负载）。
+/// 返回 `Ok(None)` 表示对端干净关闭（EOF），父进程据此识别 worker 退出；返回 `Err` 表示截断或 IO 错误。
+pub(crate) fn read_frame<R: Read>(r: &mut R) -> std::io::Result<Option<Vec<u8>>> {
+    let mut header = [0u8; FRAME_HEADER_LEN];
+    let mut got = 0usize;
+    while got < FRAME_HEADER_LEN {
+        let n = r.read(&mut header[got..])?;
+        if n == 0 {
+            if got == 0 {
+                return Ok(None);
+            }
+            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "帧头截断"));
+        }
+        got += n;
+    }
+    let len = u32::from_le_bytes(header);
+    if len > MAX_FRAME_BYTES {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "帧长度超限"));
+    }
+    let mut body = vec![0u8; len as usize];
+    r.read_exact(&mut body)?;
+    Ok(Some(body))
+}
+
+/// 向流中写一帧（4 字节小端长度前缀 + 负载）。
+pub(crate) fn write_frame<W: Write>(w: &mut W, data: &[u8]) -> std::io::Result<()> {
+    w.write_all(&(data.len() as u32).to_le_bytes())?;
+    w.write_all(data)?;
+    w.flush()
+}
 
 /// 子进程入口标记参数，由 `main.rs` 在进入 Tauri 之前分流。
 pub const SCRIPT_WORKER_ARG: &str = "--eval-script";
 
-/// 子进程入口：从 stdin 读入 [`ScriptJob`]，在独立进程内执行脚本，把 [`ScriptOutcome`] 以 JSON 写到 stdout。
-/// 不初始化 Tauri、不接触数据库与网络；脚本只能经管道回传结果，内存与死循环都被限制在该进程内。
+/// 执行单个 [`ScriptJob`]，参数解析或执行失败都归一为带 error 的 [`ScriptOutcome`]。
+fn eval_job(raw: &[u8]) -> ScriptOutcome {
+    match serde_json::from_slice::<ScriptJob>(raw) {
+        Ok(job) => run_script(
+            &job.script,
+            &job.vars,
+            &job.method,
+            &job.url,
+            &job.headers,
+            &job.body,
+            job.response.as_ref(),
+        ),
+        Err(e) => ScriptOutcome { error: Some(format!("脚本子进程参数解析失败: {e}")), ..Default::default() },
+    }
+}
+
+/// 子进程入口：会话模式循环读帧执行，收到 EOF 或 IO 错误即退出。
+/// 每个 job 在独立的 Boa `Context` 中执行（`run_script` 内部每次新建），上下文级隔离；
+/// 进程常驻省去重复的进程启动与引擎加载，死循环仍由父进程超时 kill 兜底。
+/// 不初始化 Tauri、不接触数据库与网络；脚本只能经管道回传结果。
 pub fn run_script_worker() {
-    let mut raw = String::new();
-    let outcome = match std::io::stdin().read_to_string(&mut raw) {
-        Ok(_) => match serde_json::from_str::<ScriptJob>(&raw) {
-            Ok(job) => run_script(
-                &job.script,
-                &job.vars,
-                &job.method,
-                &job.url,
-                &job.headers,
-                &job.body,
-                job.response.as_ref(),
-            ),
-            Err(e) => ScriptOutcome { error: Some(format!("脚本子进程参数解析失败: {e}")), ..Default::default() },
-        },
-        Err(e) => ScriptOutcome { error: Some(format!("脚本子进程读取参数失败: {e}")), ..Default::default() },
-    };
-    let text = serde_json::to_string(&outcome)
-        .unwrap_or_else(|e| format!("{{\"error\":\"脚本结果序列化失败: {e}\"}}"));
+    let mut stdin = std::io::stdin().lock();
     let mut stdout = std::io::stdout().lock();
-    let _ = stdout.write_all(text.as_bytes());
-    let _ = stdout.flush();
+    loop {
+        let raw = match read_frame(&mut stdin) {
+            Ok(Some(raw)) => raw,
+            _ => return,
+        };
+        let outcome = eval_job(&raw);
+        let text = serde_json::to_string(&outcome)
+            .unwrap_or_else(|e| format!("{{\"error\":\"脚本结果序列化失败: {e}\"}}"));
+        if write_frame(&mut stdout, text.as_bytes()).is_err() {
+            return;
+        }
+    }
 }
 
 /// 在独立子进程中执行脚本：父进程以 `current_exe --eval-script` 拉起子进程，经 stdin/stdout 管道传参取结果，
@@ -466,13 +512,46 @@ pub fn run_script_isolated(
     if cfg!(test) {
         return run_script(script, vars, method, url, headers, body, response);
     }
-    match std::env::current_exe() {
-        Ok(exe) => run_script_with_worker(&exe, script, vars, method, url, headers, body, response),
-        Err(e) => ScriptOutcome { error: Some(format!("定位脚本子进程失败: {e}")), ..Default::default() },
+    let (payload, exe) = match build_isolated_payload(script, vars, method, url, headers, body, response)
+        .and_then(|p| std::env::current_exe().map(|e| (p, e)).map_err(|e| e.to_string()))
+    {
+        Ok(v) => v,
+        Err(e) => return ScriptOutcome { error: Some(format!("定位脚本子进程失败: {e}")), ..Default::default() },
+    };
+    // 常驻池优先；池路径失败（spawn 失败或 worker 崩溃）降级一次性 spawn 重试
+    match crate::script_pool::global_pool().run_job(&exe, &payload) {
+        Ok(outcome) => outcome,
+        Err(crate::script_pool::PoolError::SpawnFailed) => match crate::script_pool::run_one_shot(&exe, &payload) {
+            Ok(outcome) => outcome,
+            Err(e) => ScriptOutcome { error: Some(e), ..Default::default() },
+        },
     }
 }
 
-/// 指定子进程可执行文件的隔离执行实现（`run_script_isolated` 传主程序自身，集成测试传主程序二进制路径）。
+/// 组装脚本 job 负载（池路径与一次性路径共用）。
+#[allow(clippy::too_many_arguments)]
+fn build_isolated_payload(
+    script: &str,
+    vars: &[KeyValue],
+    method: &str,
+    url: &str,
+    headers: &[KeyValue],
+    body: &str,
+    response: Option<&HttpResponsePayload>,
+) -> Result<Vec<u8>, String> {
+    serde_json::to_vec(&ScriptJob {
+        script: script.to_string(),
+        vars: vars.to_vec(),
+        method: method.to_string(),
+        url: url.to_string(),
+        headers: headers.to_vec(),
+        body: body.to_string(),
+        response: response.cloned(),
+    })
+    .map_err(|e| format!("构造脚本参数失败: {e}"))
+}
+
+/// 指定子进程可执行文件的隔离执行实现（一次性 spawn，池的降级路径；集成测试用主程序二进制走本入口）。
 #[allow(clippy::too_many_arguments)]
 pub fn run_script_with_worker(
     exe: &std::path::Path,
@@ -484,84 +563,13 @@ pub fn run_script_with_worker(
     body: &str,
     response: Option<&HttpResponsePayload>,
 ) -> ScriptOutcome {
-    let payload = match serde_json::to_vec(&ScriptJob {
-        script: script.to_string(),
-        vars: vars.to_vec(),
-        method: method.to_string(),
-        url: url.to_string(),
-        headers: headers.to_vec(),
-        body: body.to_string(),
-        response: response.cloned(),
-    }) {
+    let payload = match build_isolated_payload(script, vars, method, url, headers, body, response) {
         Ok(p) => p,
-        Err(e) => return ScriptOutcome { error: Some(format!("构造脚本参数失败: {e}")), ..Default::default() },
+        Err(e) => return ScriptOutcome { error: Some(e), ..Default::default() },
     };
-    let spawned = Command::new(exe)
-        .arg(SCRIPT_WORKER_ARG)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match spawned {
-        Ok(c) => c,
-        Err(e) => return ScriptOutcome { error: Some(format!("启动脚本子进程失败: {e}")), ..Default::default() },
-    };
-    let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return ScriptOutcome { error: Some("脚本子进程管道创建失败".into()), ..Default::default() };
-    };
-    let child = Arc::new(Mutex::new(child));
-
-    // 读写分两条线程，避免大输入写满管道时与子进程输出互相阻塞
-    let writer = std::thread::spawn(move || {
-        let _ = stdin.write_all(&payload);
-        let _ = stdin.flush();
-    });
-    let (tx, rx) = mpsc::channel();
-    let child_reader = Arc::clone(&child);
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let _ = stdout.read_to_end(&mut out);
-        let _ = stderr.read_to_end(&mut err);
-        let _ = child_reader.lock().map(|mut c| c.wait());
-        let _ = tx.send((out, err));
-    });
-
-    let result = rx.recv_timeout(SCRIPT_EXEC_TIMEOUT);
-    match result {
-        Ok((out, err)) => {
-            let _ = writer.join();
-            let _ = reader.join();
-            let stderr_text = String::from_utf8_lossy(&err).trim().to_string();
-            match serde_json::from_slice::<ScriptOutcome>(&out) {
-                Ok(outcome) => outcome,
-                Err(e) if out.is_empty() => ScriptOutcome {
-                    error: Some(if stderr_text.is_empty() {
-                        format!("脚本子进程异常退出: {e}")
-                    } else {
-                        format!("脚本子进程异常退出: {e}（{stderr_text}）")
-                    }),
-                    ..Default::default()
-                },
-                Err(e) => ScriptOutcome { error: Some(format!("脚本子进程返回结果解析失败: {e}")), ..Default::default() },
-            }
-        }
-        Err(_) => {
-            if let Ok(mut c) = child.lock() {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
-            let _ = writer.join();
-            let _ = reader.join();
-            ScriptOutcome {
-                error: Some(format!("脚本执行超时（{} 秒），已终止脚本子进程", SCRIPT_EXEC_TIMEOUT.as_secs())),
-                ..Default::default()
-            }
-        }
+    match crate::script_pool::run_one_shot(exe, &payload) {
+        Ok(outcome) => outcome,
+        Err(e) => ScriptOutcome { error: Some(e), ..Default::default() },
     }
 }
 

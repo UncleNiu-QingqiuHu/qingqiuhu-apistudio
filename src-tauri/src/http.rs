@@ -9,8 +9,9 @@ use futures_util::StreamExt;
 use reqwest::header::{HeaderName, HeaderValue};
 use reqwest::multipart::{Form, Part};
 use reqwest::redirect::Policy;
-use reqwest::{Client, Method, Url};
-use tokio::io::AsyncWriteExt;
+use reqwest::{Body, Client, Method, Url};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio_util::io::ReaderStream;
 
 use crate::assert;
 use crate::cookies::CookieJar;
@@ -243,9 +244,11 @@ async fn execute_impl(
     }
 
     let vars_for_sub: Vec<KeyValue> = map_to_vars(&vars_map);
+    // 一次构建映射供全请求复用（P6）：URL/参数/头/body/断言的替换不再各自重建 HashMap
+    let var_map = variables::VarMap::build(&vars_for_sub);
 
     // 2. URL 与查询参数
-    let url_sub = variables::substitute(&url_template, &vars_for_sub);
+    let url_sub = variables::substitute_map(&url_template, &var_map);
     if !(url_sub.starts_with("http://") || url_sub.starts_with("https://")) {
         return Err(format!("URL 必须以 http:// 或 https:// 开头，当前为: {url_sub}"));
     }
@@ -256,11 +259,11 @@ async fn execute_impl(
             if !kv.enabled {
                 continue;
             }
-            let k = variables::substitute(kv.key.trim(), &vars_for_sub);
+            let k = variables::substitute_map(kv.key.trim(), &var_map);
             if k.is_empty() {
                 continue;
             }
-            let v = variables::substitute(&kv.value, &vars_for_sub);
+            let v = variables::substitute_map(&kv.value, &var_map);
             qp.append_pair(&k, &v);
         }
     }
@@ -271,11 +274,11 @@ async fn execute_impl(
         if !kv.enabled {
             continue;
         }
-        let k = variables::substitute(kv.key.trim(), &vars_for_sub);
+        let k = variables::substitute_map(kv.key.trim(), &var_map);
         if k.is_empty() {
             continue;
         }
-        let v = variables::substitute(&kv.value, &vars_for_sub);
+        let v = variables::substitute_map(&kv.value, &var_map);
         final_headers.push((k, v));
     }
 
@@ -283,20 +286,23 @@ async fn execute_impl(
     let auth = &spec.auth;
     match auth.auth_type.as_str() {
         "bearer" => {
-            let token = variables::substitute(&auth.bearer_token, &vars_for_sub);
+            let token = variables::substitute_map(&auth.bearer_token, &var_map);
             if !token.trim().is_empty() {
                 final_headers.push(("Authorization".into(), format!("Bearer {}", token.trim())));
             }
         }
         "basic" => {
-            let user = variables::substitute(&auth.basic_username, &vars_for_sub);
-            let pass = variables::substitute(&auth.basic_password, &vars_for_sub);
-            let encoded = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"));
-            final_headers.push(("Authorization".into(), format!("Basic {encoded}")));
+            let user = variables::substitute_map(&auth.basic_username, &var_map);
+            let pass = variables::substitute_map(&auth.basic_password, &var_map);
+            // 与 bearer 行为对齐：用户名与密码均为空时不发送 Authorization 头，避免 `Basic Og==` 被网关拒绝
+            if !user.trim().is_empty() || !pass.trim().is_empty() {
+                let encoded = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"));
+                final_headers.push(("Authorization".into(), format!("Basic {encoded}")));
+            }
         }
         "apikey" => {
-            let name = variables::substitute(&auth.api_key_name, &vars_for_sub);
-            let value = variables::substitute(&auth.api_key_value, &vars_for_sub);
+            let name = variables::substitute_map(&auth.api_key_name, &var_map);
+            let value = variables::substitute_map(&auth.api_key_value, &var_map);
             if !name.trim().is_empty() {
                 if auth.api_key_in == "query" {
                     url.query_pairs_mut().append_pair(name.trim(), &value);
@@ -306,7 +312,7 @@ async fn execute_impl(
             }
         }
         "oauth2" => {
-            let token = variables::substitute(&auth.oauth2_token, &vars_for_sub);
+            let token = variables::substitute_map(&auth.oauth2_token, &var_map);
             if !token.trim().is_empty() {
                 if auth.oauth2_add_to == "query" {
                     let name = if auth.oauth2_query_name.trim().is_empty() {
@@ -336,8 +342,8 @@ async fn execute_impl(
         .map(|c| {
             format!(
                 "{}={}",
-                variables::substitute(c.key.trim(), &vars_for_sub),
-                variables::substitute(&c.value, &vars_for_sub)
+                variables::substitute_map(c.key.trim(), &var_map),
+                variables::substitute_map(&c.value, &var_map)
             )
         })
         .collect();
@@ -370,7 +376,7 @@ async fn execute_impl(
             if !has_header(&final_headers, "content-type") {
                 final_headers.push(("Content-Type".into(), "application/json; charset=utf-8".into()));
             }
-            let body = variables::substitute(&spec.body, &vars_for_sub);
+            let body = variables::substitute_map(&spec.body, &var_map);
             body_preview_bytes = body.as_bytes().to_vec();
             builder = builder.body(body);
         }
@@ -378,7 +384,7 @@ async fn execute_impl(
             if !has_header(&final_headers, "content-type") {
                 final_headers.push(("Content-Type".into(), "application/xml; charset=utf-8".into()));
             }
-            let body = variables::substitute(&spec.body, &vars_for_sub);
+            let body = variables::substitute_map(&spec.body, &var_map);
             body_preview_bytes = body.as_bytes().to_vec();
             builder = builder.body(body);
         }
@@ -386,7 +392,7 @@ async fn execute_impl(
             if !has_header(&final_headers, "content-type") {
                 final_headers.push(("Content-Type".into(), "text/html; charset=utf-8".into()));
             }
-            let body = variables::substitute(&spec.body, &vars_for_sub);
+            let body = variables::substitute_map(&spec.body, &var_map);
             body_preview_bytes = body.as_bytes().to_vec();
             builder = builder.body(body);
         }
@@ -394,7 +400,7 @@ async fn execute_impl(
             if !has_header(&final_headers, "content-type") {
                 final_headers.push(("Content-Type".into(), "text/plain; charset=utf-8".into()));
             }
-            let body = variables::substitute(&spec.body, &vars_for_sub);
+            let body = variables::substitute_map(&spec.body, &var_map);
             body_preview_bytes = body.as_bytes().to_vec();
             builder = builder.body(body);
         }
@@ -407,11 +413,11 @@ async fn execute_impl(
                 if !kv.enabled {
                     continue;
                 }
-                let k = variables::substitute(kv.key.trim(), &vars_for_sub);
+                let k = variables::substitute_map(kv.key.trim(), &var_map);
                 if k.is_empty() {
                     continue;
                 }
-                let v = variables::substitute(&kv.value, &vars_for_sub);
+                let v = variables::substitute_map(&kv.value, &var_map);
                 parts.push(format!("{}={}", urlencoding::encode(&k), urlencoding::encode(&v)));
             }
             let body = parts.join("&");
@@ -426,14 +432,14 @@ async fn execute_impl(
                 if !kv.enabled {
                     continue;
                 }
-                let k = variables::substitute(kv.key.trim(), &vars_for_sub);
+                let k = variables::substitute_map(kv.key.trim(), &var_map);
                 if k.is_empty() {
                     continue;
                 }
-                let v = variables::substitute(&kv.value, &vars_for_sub);
+                let v = variables::substitute_map(&kv.value, &var_map);
                 if let Some(path) = v.strip_prefix('@') {
                     let path = path.trim();
-                    let bytes = tokio::fs::read(path).await.map_err(|e| format!("读取上传文件失败 {path}: {e}"))?;
+                    let file = tokio::fs::File::open(path).await.map_err(|e| format!("读取上传文件失败 {path}: {e}"))?;
                     let file_name = std::path::Path::new(path)
                         .file_name()
                         .map(|s| s.to_string_lossy().to_string())
@@ -441,7 +447,9 @@ async fn execute_impl(
                     if body_preview_bytes.len() < 16 * 1024 {
                         body_preview_bytes.extend_from_slice(format!("{k}=@{path}; ").as_bytes());
                     }
-                    form = form.part(k, Part::bytes(bytes).file_name(file_name));
+                    // 流式上传（P4）：文件按 64KB 块直接进请求流，不再整文件读入堆内存
+                    let stream = ReaderStream::with_capacity(file, 64 * 1024);
+                    form = form.part(k, Part::stream(Body::wrap_stream(stream)).file_name(file_name));
                 } else {
                     if body_preview_bytes.len() < 16 * 1024 {
                         body_preview_bytes.extend_from_slice(format!("{k}={v}; ").as_bytes());
@@ -455,15 +463,20 @@ async fn execute_impl(
             if !has_header(&final_headers, "content-type") {
                 final_headers.push(("Content-Type".into(), "application/octet-stream".into()));
             }
-            let raw = variables::substitute(&spec.body, &vars_for_sub);
+            let raw = variables::substitute_map(&spec.body, &var_map);
             let path = raw.trim();
-            let bytes = if !path.is_empty() && std::path::Path::new(path).is_file() {
-                tokio::fs::read(path).await.map_err(|e| format!("读取二进制文件失败 {path}: {e}"))?
+            if !path.is_empty() && std::path::Path::new(path).is_file() {
+                // 流式上传（P4）：预览只采样前 16KB，主体从文件头按 64KB 块进请求流
+                let mut file = tokio::fs::File::open(path).await.map_err(|e| format!("读取二进制文件失败 {path}: {e}"))?;
+                let mut buf = vec![0u8; 16 * 1024];
+                let n = file.read(&mut buf).await.map_err(|e| format!("读取二进制文件失败 {path}: {e}"))?;
+                body_preview_bytes = buf[..n].to_vec();
+                let _ = file.seek(std::io::SeekFrom::Start(0)).await;
+                builder = builder.body(Body::wrap_stream(ReaderStream::with_capacity(file, 64 * 1024)));
             } else {
-                raw.into_bytes()
-            };
-            body_preview_bytes = bytes.iter().take(16 * 1024).copied().collect();
-            builder = builder.body(bytes);
+                body_preview_bytes = raw.as_bytes().iter().take(16 * 1024).copied().collect();
+                builder = builder.body(raw);
+            }
         }
         _ => {}
     }
@@ -954,6 +967,27 @@ mod tests {
         assert!(lower.contains("content-type: application/x-www-form-urlencoded"), "{raw}");
         assert!(raw.contains("a+b=c%26d") || raw.contains("a%20b=c%26d"), "form 编码异常: {raw}");
         assert!(raw.contains("n=1"), "{raw}");
+    }
+
+    #[tokio::test]
+    async fn basic_auth_with_empty_credentials_sends_no_authorization_header() {
+        // B4：Basic 用户名与密码均为空时与 bearer 行为对齐——不发送 Authorization 头，
+        // 避免 `Basic Og==`（":" 的 base64）被部分网关拒绝
+        let (addr, server) = one_shot_server("ok", "text/plain");
+        let engine = test_engine();
+        let spec = RequestSpec {
+            method: "GET".into(),
+            url: format!("http://{}/basic-empty", addr),
+            auth: AuthConfig { auth_type: "basic".into(), ..Default::default() },
+            ..Default::default()
+        };
+        let out = execute(&engine, &spec, EngineVars { global_vars: &[], env_vars: &[], runtime_vars: &[] })
+            .await
+            .unwrap();
+        assert_eq!(out.response.status, 200);
+        let raw = server.join().unwrap();
+        let lower = raw.to_lowercase();
+        assert!(!lower.contains("authorization:"), "空 Basic 凭据不应发送 Authorization 头: {raw}");
     }
 
     #[tokio::test]

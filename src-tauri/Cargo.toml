@@ -1,6 +1,6 @@
 [package]
 name = "qingqiuhu-apistudio"
-version = "0.6.5"
+version = "0.6.6"
 description = "青丘湖 ApiStudio —— 基于 Rust + Tauri 2 的 API 调试与协作工作台，内置 API Agent 与 MCP（stdio）"
 authors = ["bobcheung <bob@qingqiuhu.com>"]
 edition = "2024"
@@ -38,6 +38,7 @@ url = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "io-std", "net"] }
+tokio-util = { version = "0.7", features = ["io"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "gzip", "brotli", "deflate", "zstd", "stream", "json", "cookies", "multipart", "charset", "http2", "system-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 futures-util = "0.3"

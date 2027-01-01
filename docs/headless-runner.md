@@ -1,6 +1,6 @@
 # 无界面执行器（Headless Runner）方案设计
 
-> 状态：方案定稿（2027-01-01；与 `collab-git-workspace.md` 配套，同日评审后落文档，未改代码）
+> 状态：已实现（2027-01-01 方案定稿并于当日落地 M1-M3；实施差异：编排层落在新增 `headless.rs` 而非 `runner.rs`——后者已是图形界面执行器；R3 以内存 SQLite 实体图承载，复用 `reindex` 同一套解析与校验代码）
 > 关联文件：`src-tauri/src/tools.rs`、`src-tauri/src/convert.rs`、`src-tauri/src/db.rs`、`src-tauri/src/index.rs`、`src-tauri/src/workspace.rs`、`src-tauri/src/collab.rs`、`src-tauri/src/commands.rs`、`src-tauri/src/store.rs`、`src-tauri/src/report.rs`（新增）、`src-tauri/src/runner.rs`（新增）、`src-tauri/src/bin/apistudio-mcp/main.rs`
 > 前置依赖：`collab-git-workspace.md` 的文件化工作区（文件为唯一事实源）已落地；`apistudio-mcp` 已具备只读校验入口 `--check-workspace`
 
@@ -15,7 +15,7 @@ Git 工作区方案解决了「团队成员共享同一份接口数据」，但�
 | 编号 | 决策 | 结论 |
 |---|---|---|
 | R1 | 交付形态 | 不新增二进制，复用现有 `apistudio-mcp` 增加运行模式，避免改动 macOS 签名与公证顺序 |
-| R2 | 读写权限 | 执行器对工作区**只读**，不写文件、不写 SQLite、不创建 `write.lock`，从根上免掉与图形界面及 MCP 服务端的并发设计 |
+| R2 | 读写权限 | 执行器对工作区**只读**，不写文件、不写 SQLite、不创建任何写锁文件（含 `locks/<工作区 uid>.lock`），从根上免掉与图形界面及 MCP 服务端的并发设计 |
 | R3 | 索引方式 | 执行器不落库，采用内存实体图（`build_index_in_memory`），由文件直接解析得到，与图形界面的 SQLite 索引共用同一套解析与校验代码 |
 | R4 | 执行逻辑归属 | `tools.rs` 中的请求执行、用例执行、流程执行下移为纯函数，模型上下文协议与命令行执行器共用同一份实现，不出现两套行为 |
 | R5 | 凭据来源 | 支持命令行参数、环境变量注入、本机覆盖文件三层来源，按序解析；持续集成场景下凭据只进内存，不落盘、不进报告 |
@@ -119,7 +119,7 @@ apistudio-mcp --run <工作区目录> [选项]               # 新增：执行
 | `src-tauri/src/tools.rs` | `execute_request`、`run_test_case`、`run_flow` 的核心逻辑下移为不带调用上下文的纯函数，模型上下文协议工具与执行器共用（R4） |
 | `apistudio-mcp` 入口 `main.rs` | 增加模式分发：`--run`、`--list` 走执行器；`--check-workspace` 走既有校验；其余情况进入原有标准输入输出服务模式 |
 
-**硬约束**：执行器运行期间不得创建或写入 `local-secrets`、SQLite 数据库文件、`write.lock` 三者中的任何一个。
+**硬约束**：执行器运行期间不得创建或写入 `local-secrets`、SQLite 数据库文件、工作区写锁文件三者中的任何一个。
 
 ## 7. 实施阶段
 

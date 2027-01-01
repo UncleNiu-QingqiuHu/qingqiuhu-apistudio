@@ -12,6 +12,8 @@ use crate::http::{self, EngineVars, HttpEngine, truncate_chars};
 use crate::inherit;
 use crate::model::*;
 
+use futures_util::StreamExt;
+
 pub type SharedDb = Arc<Mutex<Connection>>;
 
 fn with_db<T>(db: &SharedDb, f: impl FnOnce(&Connection) -> Result<T, String>) -> Result<T, String> {
@@ -135,6 +137,10 @@ pub async fn run_test_case(db: &SharedDb, engine: &HttpEngine, settings: &AppSet
     result
 }
 
+/// 测试集用例的并发度：各自 persist_outcome 走 write_tx 独立事务，锁竞争由重试兜底；
+/// 取值适中以避免对本机目标服务造成过量并发压力。
+const SUITE_CONCURRENCY: usize = 6;
+
 /// 执行整个测试集并返回报告。
 pub async fn run_test_suite(db: &SharedDb, engine: &HttpEngine, settings: &AppSettings, suite_id: i64) -> Result<SuiteReport, String> {
     let (suite, env_name) = with_db(db, |conn| {
@@ -144,21 +150,33 @@ pub async fn run_test_suite(db: &SharedDb, engine: &HttpEngine, settings: &AppSe
     })?;
     let started = Instant::now();
     let started_at = db::now();
-    let mut cases = Vec::new();
 
-    for case_id in &suite.case_ids {
+    // 先串行完成全部取数（SQLite 单连接，锁必须不跨 await），再按固定并发执行用例
+    let mut to_run: Vec<(usize, TestCase)> = Vec::new();
+    let mut missing: Vec<(usize, i64)> = Vec::new();
+    for (idx, case_id) in suite.case_ids.iter().enumerate() {
         let case = with_db(db, |conn| db::get_test_case(conn, *case_id).map_err(|e| e.to_string()))?;
         match case {
-            Some(c) if c.enabled => cases.push(run_test_case(db, engine, settings, &c).await),
+            Some(c) if c.enabled => to_run.push((idx, c)),
             Some(_) => {}
-            None => cases.push(TestCaseResult {
-                case_id: *case_id,
-                name: format!("用例 #{case_id}"),
-                error: Some("用例不存在".into()),
-                ..Default::default()
-            }),
+            None => missing.push((idx, *case_id)),
         }
     }
+
+    let executed: Vec<(usize, TestCaseResult)> = futures_util::stream::iter(to_run)
+        .map(|(idx, c)| async move { (idx, run_test_case(db, engine, settings, &c).await) })
+        .buffered(SUITE_CONCURRENCY)
+        .collect::<Vec<_>>()
+        .await;
+
+    let mut slots: Vec<Option<TestCaseResult>> = (0..suite.case_ids.len()).map(|_| None).collect();
+    for (idx, r) in executed {
+        slots[idx] = Some(r);
+    }
+    for (idx, case_id) in missing {
+        slots[idx] = Some(TestCaseResult { case_id, name: format!("用例 #{case_id}"), error: Some("用例不存在".into()), ..Default::default() });
+    }
+    let cases: Vec<TestCaseResult> = slots.into_iter().map(|s| s.expect("所有槽位均已填充")).collect();
 
     let total = cases.len();
     let passed = cases.iter().filter(|c| c.passed).count();

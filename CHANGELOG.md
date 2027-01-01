@@ -2,6 +2,47 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
+## [0.6.6] - 2027-01-01
+
+### 安全
+
+- Mock 服务 CORS 收紧：带 `Origin` 的请求此前一律回显任意来源并允许携带凭据，现改为仅当来源主机为 localhost / 回环地址（含 `[::1]`）时才回显并放行凭据，本机前端联调行为不变，用户浏览器里任意外部网页不再能跨源读取 Mock 响应或污染命中日志；外部来源与非法 Origin 不返回任何跨源放行头，新增 `is_loopback_origin` 边界单测与跨源集成断言。
+- Agent/MCP 通道本地文件读取白名单：`send_request` 的 form_data `@路径` 与二进制体文件路径此前可指向任意本地文件并随请求外发（提示注入场景下可把本机文件 POST 到任意外网地址），现要求路径必须位于应用数据目录内（`canonicalize` 后比对前缀，防 `..` 与符号链接绕过），越界路径直接报错；工具返回值新增 `files_read_local` 审计字段，列明本次请求实际读取的本地文件供调用方与用户审查，图形界面通道不受影响。
+
+### 修复
+
+- Mock 端口越界静默截断：`mock_start` 端口参数此前先 `as u16` 截断再过滤，传入 70000 会被截为 4464、传入 -1 会被截为 65535 后照常启动，现改为在 i64 域先校验 `1024–65535` 再转换，越界直接返回错误并提示范围。
+- `update_api`/`create_api`/`send_request` 参数解析静默吞错：`auth`、`assertions`、`spec` 三个结构化字段解析失败时此前既不报错也不写入，模型基于「已修改」的错误前提继续对话，现改为解析失败字段以 `warnings` 数组随返回值告警，模型可自我纠正。
+- Basic 认证空凭据：用户名与密码均为空时此前仍发送 `Authorization: Basic Og==` 头（与 bearer 空值跳过行为不一致，部分网关会拒绝请求），现改为两字段全空时跳过该头。
+- 前端确认框并发覆盖：`askConfirm`/`askText` 此前整体覆盖对话框状态导致前一个 Promise 永久挂起、调用方后续流程静默失联，现改为覆盖前以「取消」回调旧 resolver，前一个调用以取消语义正常落地，并补前端回归测试固化该行为。
+- Agent「本地服务免 Key」误判：本地判断此前用子串匹配，`https://evil.com/?host=127.0.0.1` 之类拼接会被误判为本地服务，现改为 URL 解析后按 `host_str` 与回环地址判断，新增 9 组边界单测。
+
+### 性能
+
+- Mock 规则缓存：Mock 服务此前每个请求都加锁查库取全量规则，压测 Mock 时全部请求串行化在同一把锁上，现改为 `Arc` 快照缓存、请求路径零查库，规则增删即时刷新、启动前刷新、状态轮询兜底刷新（覆盖协作导入旁路写入）三路保证一致性。
+- 上传流式化：form_data 的 `@文件` 与二进制体此前整文件读入内存再构造请求（上传 1GB 文件占用 1GB 堆内存），现改为 `ReaderStream` 64KB 分块流入请求，预览仍按 16KB 采样，新增 `tokio-util` 依赖。
+- 测试集并发执行：测试集此前逐用例串行 await，现改为用例级 `buffered(6)` 并发（取数保持串行、报告按原用例顺序槽位重排，语义与产物顺序不变）。
+- 变量替换复用映射：`{{变量}}` 替换此前每次调用都从变量表重建 HashMap，一次请求要重建几十次，现改为请求入口构建一次映射后全链路复用（HTTP 执行链 22 处替换全部切换），原接口保留为兼容包装。
+
+### 变更
+
+- 跨进程写锁改造：全局 `<数据目录>/write.lock` 改为按工作区粒度的 `<数据目录>/locks/<工作区 uid>.lock`（键取工作区跨机器 uid，同一工作区在所有机器上是同一把锁），互不相干的工作区写入不再竞争同一把锁；锁持有者由后台心跳线程每 3 秒续期锁内时间戳，等待方以「心跳超龄（≥12 秒无续期）」判定崩溃残留后才抢占，不再单看 mtime，修复大项目重建索引、网络盘工作区等合法长写入超过旧版 4 秒重试预算即报错、以及旧版 30 秒 mtime 抢占在慢写入时抢锁导致交错写的问题；总等待预算放宽到约 15 秒，Drop 释放与抢占均校验锁内 pid 归属，避免换手后误删对方锁文件；同步更新 `docs/collab-git-workspace.md` 与 `docs/headless-runner.md` 的锁描述。
+- db.rs 按领域拆分：2247 行的单文件拆为 `db/` 子模块目录（util/schema/init/settings/projects/folders/apis/trash/envs/history/testing/flows/mock_rules/changelog/tests 共 16 个文件），`mod.rs` 全量重导出，`db::` 公开 API 与调用路径完全不变，后续 schema 迁移与领域改动回归面更清晰。
+- 代码生成器骨架化：16 种语言的生成函数收敛为共用「请求头循环骨架」（`render_headers`），fetch 与 axios 共用同一 headers 块输出，删除与 `rust_quote` 重复的 `go_quote`，语言分发由 16 臂 match 改为查表（新增语言只需登记生成器）；重构前后 16 种语言共 289 行生成代码经金样对比逐字节一致。
+- 数值断言容差语义明确化：等值断言此前用 `f64::EPSILON` 当绝对容差（大数值上等效严格相等、语义含混），现改为文档化常量 `NUMERIC_EQ_TOLERANCE = 1e-9`，可吸收 0.1+0.2 类浮点抖动而不误判大数值。
+- 字节格式化统一：`formatBytes` 此前在 `utils.ts` 与 `updater.ts` 双份实现且行为不一（前者无 GB 档不处理非有限数），现统一为 utils.ts 单份健壮实现。
+- 版本同步脚本纳入 README 徽章：`sync-version.mjs` 此前只同步 package.json/Cargo.toml/tauri.conf.json/Cargo.lock，README 徽章靠发版手动改，现一并纳入（中英文两份），避免徽章与实际版本漂移。
+- 代码评审记录移至 `docs/CODE_REVIEW.md`。
+
+### 新增
+
+- 无界面执行器（Headless Runner）：复用 `apistudio-mcp` 二进制新增 `--run <工作区>` 与 `--list <工作区>` 模式（无参数仍进入 MCP stdio 服务），支持 `--suite/--flow/--case` 三类目标（互斥）、`--env`、`--var k=v`、`--secrets <路径|->`（标准输入注入）、`--reporter console,json,junit,html`、`--out`、`--fail-fast`、`--timeout`、`--concurrency` 与 `--quiet`；执行对工作区只读（内存索引 `build_in_memory`，不落盘、不建写锁、不写凭据），凭据按 `--secrets > 环境变量 APISTUDIO_SECRET_<环境名>_<键名> > 本机加密覆盖` 三层优先级解析并只进内存；退出码契约 0-5（通过 / 断言失败 / 工作区损坏 / 参数错误 / 凭据缺失 / 执行期错误）固定不变；四种报告器出口一律经既有脱敏逻辑加值级兜底掩码，凭据键名清单只列键名；运行前后 `git status` 一致作为纯净性硬指标。执行语义与图形界面共用 `runner` 同一份实现。新增 `headless.rs`、`report.rs` 与索引器内存构建路径；`apistudio-mcp` 补上 `--eval-script` 脚本沙箱子进程入口（此前脚本子进程只会拉到 MCP 主流程）。新增集成测试 `headless_cli.rs`（退出码 0-5 全矩阵、fail-fast、并发保序、凭据注入与脱敏、纯净性与 `--list`）共 13 项。
+- 前端自动化测试基建：引入 Vitest 5 并新增 `pnpm test` / `pnpm test:watch` 脚本，首版 33 个用例覆盖 `formatBytes` 边界与单位档位、JSON 词法分词（含引号转义）、Markdown 渲染五组 XSS 注入回归，以及对话框并发覆盖的行为固化。
+
+### 测试与验证
+
+- 全量验证通过：`cargo test` 197 个 Rust 用例（167 库 + 8 集成 + 13 headless + 5 进程池 + 4 沙箱）、`vue-tsc --noEmit` 零报错、`pnpm test` 33 例全过、`pnpm version:sync --check` 六处版本一致；代码生成器重构前后经金样对比逐字节一致（16 种语言 289 行）。
+
 ## [0.6.5] - 2027-01-01
 
 ### 安全

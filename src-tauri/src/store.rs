@@ -5,6 +5,7 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -13,58 +14,147 @@ use crate::model::{ApiDoc, Environment, Flow, Folder, MockRule, Project, TestCas
 use crate::workspace;
 
 // ---------------------------------------------------------------------------
-// 跨进程写锁：<数据目录>/write.lock
+// 跨进程写锁：按工作区粒度，<数据目录>/locks/<工作区 uid>.lock
+//
+// 持有者由心跳线程每 3 秒续期锁内时间戳；等待方以「心跳超龄（≥12 秒无续期）」判定
+// 崩溃残留后才抢占，不再单看 mtime——大项目重建索引、网络盘工作区等合法长写入
+// 不会被误抢造成交错写。总等待预算约 15 秒，按工作区隔离后互不相干的写入不再竞争同一把锁。
 // ---------------------------------------------------------------------------
+
+const HEARTBEAT_MILLIS: u64 = 3_000;
+const STALE_MILLIS: u128 = 12_000;
+const RETRY_ATTEMPTS: u32 = 60;
+const RETRY_INIT_MS: u64 = 10;
+const RETRY_MAX_MS: u64 = 300;
 
 pub struct WriteLock {
     path: PathBuf,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+fn now_millis() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+}
+
+/// 解析锁文件内的心跳时间戳；旧版（仅 pid）或损坏内容返回 None，由调用方回退 mtime。
+fn heartbeat_ts(path: &Path) -> Option<u128> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(text.trim()).ok()?;
+    v.get("ts").and_then(|t| t.as_u64()).map(|t| t as u128)
+}
+
+/// 锁文件的心跳超龄毫秒数；内容不可解析时回退文件 mtime。
+fn heartbeat_age_ms(path: &Path) -> Option<u128> {
+    if let Some(ts) = heartbeat_ts(path) {
+        return Some(now_millis().saturating_sub(ts));
+    }
+    std::fs::metadata(path).ok()?.modified().ok()?.elapsed().ok().map(|d| d.as_millis())
+}
+
+/// 只在锁仍归当前进程所有时删除锁文件，避免误删抢占者的锁。
+fn remove_if_owned(path: &Path) {
+    if let Ok(text) = std::fs::read_to_string(path) {
+        if text.contains(&format!(r#""pid":{}"#, std::process::id())) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 impl WriteLock {
-    pub fn acquire() -> Result<Self, String> {
-        let dir = crate::runtime::data_info().root.clone();
-        let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join("write.lock");
-        let mut delay = 10u64;
-        for attempt in 0..40 {
+    /// 锁键取工作区跨机器 uid：同一工作区在本机与对端机器上是同一把锁；
+    /// 工作区未登记 uid（异常或内存库）时退回数字 id。
+    fn lock_key(conn: &Connection, ws_id: i64) -> String {
+        let uid = crate::vault::workspace_uid(conn, ws_id).unwrap_or_default();
+        if uid.is_empty() {
+            format!("ws-{ws_id}")
+        } else {
+            workspace::sanitize_file_name(&uid)
+        }
+    }
+
+    pub fn acquire(conn: &Connection, ws_id: i64) -> Result<Self, String> {
+        Self::acquire_key(&Self::lock_key(conn, ws_id))
+    }
+
+    pub(crate) fn acquire_key(key: &str) -> Result<Self, String> {
+        let dir = crate::runtime::data_info().root.join("locks");
+        if std::fs::create_dir_all(&dir).is_err() {
+            // 数据目录不可写时不阻塞索引写入（内存索引路径本身不依赖锁）
+            return Ok(Self::no_op());
+        }
+        let path = dir.join(format!("{key}.lock"));
+        let mut delay = RETRY_INIT_MS;
+        for attempt in 0..RETRY_ATTEMPTS {
             match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut f) => {
-                    let _ = writeln!(f, "{}", std::process::id());
-                    return Ok(WriteLock { path });
+                    let _ = writeln!(f, r#"{{"pid":{},"ts":{}}}"#, std::process::id(), now_millis());
+                    return Ok(Self::with_heartbeat(path));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    // 超过 30 秒未释放的锁视为崩溃残留，清理后重试
-                    let stale = std::fs::metadata(&path)
-                        .ok()
-                        .and_then(|m| m.modified().ok())
-                        .and_then(|t| t.elapsed().ok())
-                        .map(|d| d.as_secs() > 30)
-                        .unwrap_or(false);
+                    // 心跳超龄（≥ STALE_MILLIS 无续期）才视为崩溃残留并抢占
+                    let stale = heartbeat_age_ms(&path).map(|age| age > STALE_MILLIS).unwrap_or(false);
                     if stale {
                         let _ = std::fs::remove_file(&path);
                         continue;
                     }
-                    if attempt == 39 {
-                        return Err("等待工作区写锁超时，请稍后重试".into());
+                    if attempt + 1 == RETRY_ATTEMPTS {
+                        return Err(format!("等待工作区写锁超时（{key}），可能有长写入正在进行，请稍后重试"));
                     }
                     std::thread::sleep(std::time::Duration::from_millis(delay));
-                    delay = (delay * 2).min(120);
+                    delay = (delay * 2).min(RETRY_MAX_MS);
                 }
                 Err(_) => {
-                    // 锁文件无法创建（例如数据目录只读）时不阻塞内存索引写入
-                    return Ok(WriteLock { path: PathBuf::new() });
+                    return Ok(Self::no_op());
                 }
             }
         }
-        Err("等待工作区写锁超时，请稍后重试".into())
+        Err(format!("等待工作区写锁超时（{key}），可能有长写入正在进行，请稍后重试"))
+    }
+
+    fn no_op() -> Self {
+        Self { path: PathBuf::new(), stop: Arc::new(std::sync::atomic::AtomicBool::new(true)), handle: None }
+    }
+
+    fn with_heartbeat(path: PathBuf) -> Self {
+        use std::sync::atomic::AtomicBool;
+        let stop = Arc::new(AtomicBool::new(false));
+        let hb_stop = Arc::clone(&stop);
+        let hb_path = path.clone();
+        let handle = std::thread::spawn(move || {
+            let mut since_renew = 0u64;
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                if hb_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                since_renew += 500;
+                if since_renew >= HEARTBEAT_MILLIS {
+                    since_renew = 0;
+                    match std::fs::OpenOptions::new().write(true).truncate(true).open(&hb_path) {
+                        Ok(mut f) => {
+                            let _ = writeln!(f, r#"{{"pid":{},"ts":{}}}"#, std::process::id(), now_millis());
+                        }
+                        // 锁已被抢占（心跳超龄判定或异常删除）：停止续期，避免复活僵尸锁
+                        Err(_) => break,
+                    }
+                }
+            }
+        });
+        Self { path, stop, handle: Some(handle) }
     }
 }
 
 impl Drop for WriteLock {
     fn drop(&mut self) {
-        if !self.path.as_os_str().is_empty() {
-            let _ = std::fs::remove_file(&self.path);
+        if self.path.as_os_str().is_empty() {
+            return;
         }
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+        remove_if_owned(&self.path);
     }
 }
 
@@ -467,7 +557,7 @@ pub fn sync_project(conn: &Connection, p: &Project) {
 
 fn sync_project_inner(conn: &Connection, p: &Project) -> Result<(), String> {
     let Some(ctx) = project_ctx(conn, p.id) else { return Ok(()) };
-    let _lock = WriteLock::acquire()?;
+    let _lock = WriteLock::acquire(conn, ctx.ws_id)?;
     // 项目改名导致目录名变化：整目录移动后刷新全部子文件映射
     let (old_rel_path, _) = old_rel(conn, KIND_PROJECT, p.id);
     let old_dir = old_rel_path.strip_prefix("projects/").and_then(|s| s.split('/').next()).unwrap_or("").to_string();
@@ -497,7 +587,7 @@ pub fn sync_folder(conn: &Connection, f: &Folder) {
 
 fn sync_folder_inner(conn: &Connection, f: &Folder) -> Result<(), String> {
     let Some(ctx) = project_ctx(conn, f.project_id) else { return Ok(()) };
-    let _lock = WriteLock::acquire()?;
+    let _lock = WriteLock::acquire(conn, ctx.ws_id)?;
     let uid = ensure_uid(conn, KIND_FOLDER, f.id);
     let content = workspace::to_canonical_json(&workspace::folder_to_file(f, &uid))?;
     let new_dir_rel = folder_dir_rel(conn, &ctx.project_dir, f.id);
@@ -526,7 +616,7 @@ pub fn sync_api(conn: &Connection, a: &ApiDoc) {
 
 fn sync_api_inner(conn: &Connection, a: &ApiDoc) -> Result<(), String> {
     let Some(ctx) = project_ctx(conn, a.project_id) else { return Ok(()) };
-    let _lock = WriteLock::acquire()?;
+    let _lock = WriteLock::acquire(conn, ctx.ws_id)?;
     let uid = ensure_uid(conn, KIND_API, a.id);
     // 凭据覆盖由 db 写入路径维护（加密落盘），这里只写剥离后的仓库文件
     let mut discard = serde_json::Value::Null;
@@ -544,7 +634,7 @@ pub fn sync_environment(conn: &Connection, e: &Environment) {
 
 fn sync_environment_inner(conn: &Connection, e: &Environment) -> Result<(), String> {
     let Some((ws_id, root)) = ctx_for_env(conn, e.id) else { return Ok(()) };
-    let _lock = WriteLock::acquire()?;
+    let _lock = WriteLock::acquire(conn, ws_id)?;
     let uid = ensure_uid(conn, KIND_ENV, e.id);
     let mut discard = serde_json::Value::Null;
     let file = workspace::env_to_file(e, &uid, &mut discard);
@@ -564,7 +654,7 @@ pub fn sync_mock_rule(conn: &Connection, m: &MockRule) {
 
 fn sync_mock_inner(conn: &Connection, m: &MockRule) -> Result<(), String> {
     let Some(ctx) = project_ctx(conn, m.project_id) else { return Ok(()) };
-    let _lock = WriteLock::acquire()?;
+    let _lock = WriteLock::acquire(conn, ctx.ws_id)?;
     let uid = ensure_uid(conn, KIND_MOCK, m.id);
     let content = workspace::to_canonical_json(&workspace::mock_to_file(m, &uid))?;
     let dir = format!("projects/{}/mock", ctx.project_dir);
@@ -579,7 +669,7 @@ pub fn sync_test_case(conn: &Connection, c: &TestCase) {
 
 fn sync_case_inner(conn: &Connection, c: &TestCase) -> Result<(), String> {
     let Some(ctx) = project_ctx(conn, c.project_id) else { return Ok(()) };
-    let _lock = WriteLock::acquire()?;
+    let _lock = WriteLock::acquire(conn, ctx.ws_id)?;
     let uid = ensure_uid(conn, KIND_CASE, c.id);
     let api_uid = if c.api_id != 0 { entity_uid(conn, KIND_API, c.api_id).unwrap_or_default() } else { String::new() };
     let env_uid = if c.env_id != 0 { entity_uid(conn, KIND_ENV, c.env_id).unwrap_or_default() } else { String::new() };
@@ -596,7 +686,7 @@ pub fn sync_test_suite(conn: &Connection, s: &TestSuite) {
 
 fn sync_suite_inner(conn: &Connection, s: &TestSuite) -> Result<(), String> {
     let Some(ctx) = project_ctx(conn, s.project_id) else { return Ok(()) };
-    let _lock = WriteLock::acquire()?;
+    let _lock = WriteLock::acquire(conn, ctx.ws_id)?;
     let uid = ensure_uid(conn, KIND_SUITE, s.id);
     let case_uids: Vec<String> = s.case_ids.iter().map(|id| entity_uid(conn, KIND_CASE, *id).unwrap_or_default()).collect();
     let content = workspace::to_canonical_json(&workspace::suite_to_file(s, &uid, case_uids))?;
@@ -612,7 +702,7 @@ pub fn sync_flow(conn: &Connection, f: &Flow) {
 
 fn sync_flow_inner(conn: &Connection, f: &Flow) -> Result<(), String> {
     let Some(ctx) = project_ctx(conn, f.project_id) else { return Ok(()) };
-    let _lock = WriteLock::acquire()?;
+    let _lock = WriteLock::acquire(conn, ctx.ws_id)?;
     let uid = ensure_uid(conn, KIND_FLOW, f.id);
     let step_uids: Vec<String> = f
         .steps
@@ -686,7 +776,7 @@ pub fn delete_api(conn: &Connection, id: i64) -> Result<(), String> {
     let ctx = project_ctx(conn, api.project_id);
     let mut removed_collab: Option<(i64, String)> = None;
     if let Some(ctx) = ctx.clone() {
-        let _lock = WriteLock::acquire()?;
+        let _lock = WriteLock::acquire(conn, ctx.ws_id)?;
         let uid = ensure_uid(conn, KIND_API, id);
         if !workspace::is_collab(&ctx.root) {
             // 非协作工作区：先把完整快照提交进回收站，随后删文件、删索引行
@@ -760,7 +850,7 @@ pub fn delete_folder(conn: &Connection, id: i64) -> Result<(), String> {
 pub fn delete_project(conn: &Connection, id: i64) -> Result<(), String> {
     let ctx = project_ctx(conn, id);
     if let Some(ctx) = ctx.as_ref() {
-        let _lock = WriteLock::acquire()?;
+        let _lock = WriteLock::acquire(conn, ctx.ws_id)?;
         let dir = ctx.root.join("projects").join(&ctx.project_dir);
         if dir.exists() {
             std::fs::remove_dir_all(&dir).map_err(|e| format!("删除项目目录失败: {e}"))?;
@@ -781,7 +871,7 @@ pub fn delete_project(conn: &Connection, id: i64) -> Result<(), String> {
 
 fn delete_simple_file_entity(conn: &Connection, kind: &str, table: &str, id: i64, ws: Option<(i64, PathBuf)>) -> Result<(), String> {
     if let Some((ws_id, root)) = ws {
-        let _lock = WriteLock::acquire()?;
+        let _lock = WriteLock::acquire(conn, ws_id)?;
         remove_old_file(conn, kind, id, &root);
         if let Some(uid) = entity_uid(conn, kind, id) {
             crate::vault::remove_items(ws_id, &uid);
@@ -1098,7 +1188,7 @@ pub fn move_env_to_workspace(conn: &Connection, env_id: i64, ws_id: i64) -> Resu
     let mut carried: Option<(String, std::collections::BTreeMap<String, String>)> = None;
     if let Some((old_ws, root)) = old {
         if old_ws != ws_id {
-            let _lock = WriteLock::acquire()?;
+            let _lock = WriteLock::acquire(conn, old_ws)?;
             if let Some(uid) = entity_uid(conn, KIND_ENV, env_id) {
                 // 覆盖密文的 AAD 绑定工作区 uid：迁移前先解出明文，迁到新工作区后按新 AAD 重新加密
                 let items = crate::vault::read_items(conn, old_ws, &uid)?;
@@ -1387,5 +1477,49 @@ mod tests {
         let folder = crate::db::save_folder(&f.conn, &Folder { project_id: f.project_id, name: "目录甲".into(), ..Default::default() }).unwrap();
         let err2 = crate::db::move_folder(&f.conn, folder.id, p2.id, 0).unwrap_err().to_string();
         assert!(err2.contains("跨工作区"), "目录跨工作区移动应被拒绝: {err2}");
+    }
+}
+
+#[cfg(test)]
+mod write_lock_tests {
+    use super::*;
+
+    #[test]
+    fn different_workspaces_lock_independently() {
+        let a = WriteLock::acquire_key("wl-test-a").unwrap();
+        let b = WriteLock::acquire_key("wl-test-b").unwrap();
+        assert_ne!(a.path, b.path, "不同工作区的锁文件必须互不相同");
+        drop(a);
+        drop(b);
+        assert!(!crate::runtime::data_info().root.join("locks").join("wl-test-a.lock").exists());
+        assert!(!crate::runtime::data_info().root.join("locks").join("wl-test-b.lock").exists());
+    }
+
+    #[test]
+    fn stale_heartbeat_is_stolen_but_fresh_one_blocks_short() {
+        let path = crate::runtime::data_info().root.join("locks").join("wl-test-stale.lock");
+        let _ = std::fs::create_dir_all(path.parent().unwrap());
+        // 模拟崩溃残留：心跳时间戳早已超龄，且 pid 不是当前进程
+        let old = now_millis() - (STALE_MILLIS + 5_000);
+        std::fs::write(&path, format!(r#"{{"pid":999999999,"ts":{old}}}"#)).unwrap();
+        assert!(heartbeat_age_ms(&path).unwrap() > STALE_MILLIS, "超龄心跳应被判定为 stale");
+        let guard = WriteLock::acquire_key("wl-test-stale").unwrap();
+        drop(guard);
+
+        // 新鲜心跳（其它 pid 持有）不应被判定为 stale
+        std::fs::write(&path, format!(r#"{{"pid":999999999,"ts":{}}}"#, now_millis())).unwrap();
+        assert!(heartbeat_age_ms(&path).unwrap() <= STALE_MILLIS, "新鲜心跳不得被判为 stale");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn drop_only_removes_own_lock_file() {
+        let path = crate::runtime::data_info().root.join("locks").join("wl-test-owned.lock");
+        let _ = std::fs::create_dir_all(path.parent().unwrap());
+        // 文件内容是别人 pid 的（锁被换手后原持有者 Drop）：不得误删
+        std::fs::write(&path, format!(r#"{{"pid":999999999,"ts":{}}}"#, now_millis())).unwrap();
+        remove_if_owned(&path);
+        assert!(path.exists(), "非本进程持有的锁不得被 Drop 删除");
+        let _ = std::fs::remove_file(&path);
     }
 }

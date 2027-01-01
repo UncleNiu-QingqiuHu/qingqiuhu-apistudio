@@ -20,9 +20,14 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 export function formatBytes(n: number): string {
+  // 全局唯一实现（updater.ts 亦引用）：非有限数与非正数统一回退 0 B，避免 NaN 直接进界面
+  if (!Number.isFinite(n) || n <= 0) return "0 B";
   if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(2)} MB`;
+  const kb = n / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
 }
 
 export function formatJsonText(body: string, kind: string): string {

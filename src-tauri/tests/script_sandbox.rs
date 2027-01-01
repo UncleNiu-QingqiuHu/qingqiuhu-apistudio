@@ -64,10 +64,11 @@ fn cpu_heavy_script_is_killed_by_parent_timeout() {
 }
 
 #[test]
-fn malformed_worker_input_reports_error_json() {
+fn malformed_worker_frame_exits_without_output() {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
+    // 非法帧：长度字段（"not-"）远超上限，worker 应立即退出且不产生任何输出
     let mut child = Command::new(worker_exe())
         .arg("--eval-script")
         .stdin(Stdio::piped())
@@ -77,7 +78,30 @@ fn malformed_worker_input_reports_error_json() {
         .expect("拉起脚本子进程失败");
     child.stdin.take().unwrap().write_all(b"not-json").unwrap();
     let output = child.wait_with_output().unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
-    let outcome: ScriptOutcome = serde_json::from_str(&text).expect("worker 应输出合法 JSON");
+    assert!(
+        output.stdout.is_empty(),
+        "非法帧不应产生输出: {:?}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+
+    // 合法帧但负载不是 ScriptJob → worker 应回帧报告参数解析失败，随后因 EOF 退出
+    let mut child = Command::new(worker_exe())
+        .arg("--eval-script")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let payload = serde_json::to_vec(&serde_json::json!({ "not": "a job" })).unwrap();
+    stdin.write_all(&(payload.len() as u32).to_le_bytes()).unwrap();
+    stdin.write_all(&payload).unwrap();
+    stdin.flush().unwrap();
+    drop(stdin); // 关闭 stdin 触发 EOF，worker 处理完当前帧后退出
+    let output = child.wait_with_output().unwrap();
+    let out = &output.stdout;
+    assert!(out.len() > 4, "应回传一帧结果，实际 {} 字节", out.len());
+    let len = u32::from_le_bytes([out[0], out[1], out[2], out[3]]) as usize;
+    assert_eq!(out.len(), 4 + len, "帧长度应与负载一致");
+    let outcome: ScriptOutcome = serde_json::from_slice(&out[4..]).expect("worker 应输出合法 JSON");
     assert!(outcome.error.unwrap_or_default().contains("参数解析失败"));
 }

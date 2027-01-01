@@ -351,7 +351,36 @@ fn summary_of_api(a: &ApiDoc) -> Value {
     })
 }
 
-fn apply_spec_patch(spec: &mut RequestSpec, args: &Value) {
+/// 校验并解析 mock_start 的端口参数（B1）：先在 i64 域上校验 1024–65535 再转 u16，
+/// 越界直接报错，避免 70000 截断为 4464、-1 截断为 65535 的静默取模；缺省回退设置值。
+fn resolve_mock_port(args: &Value, default: u16) -> Result<u16, String> {
+    match arg_i64(args, "port") {
+        Some(p) if (1024..=65535).contains(&p) => Ok(p as u16),
+        Some(p) => Err(format!("端口需在 1024–65535 之间，收到 {p}")),
+        None => Ok(default),
+    }
+}
+
+/// S1 白名单校验：本地文件路径必须落在数据目录内（canonicalize 后比较，防 `..` 与符号链接绕过）。
+/// GUI 通道不受此约束——用户在界面里显式配置的路径由本人负责。
+fn ensure_local_path_allowed(raw: &str, root: &std::path::Path) -> Result<(), String> {
+    let p = std::path::Path::new(raw);
+    let root_c = std::fs::canonicalize(root).map_err(|e| format!("数据目录不可访问：{e}"))?;
+    let p_c = std::fs::canonicalize(p).map_err(|e| format!("本地文件不存在或不可访问：{raw}（{e}）"))?;
+    if p_c.starts_with(&root_c) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Agent/MCP 通道禁止读取数据目录以外的本地文件：{raw}。如需上传该文件，请让用户在界面中直接发送该请求，或把文件放入数据目录（{}）后再试。",
+            root.display()
+        ))
+    }
+}
+
+/// 应用 LLM 传来的字段补丁；结构化字段（auth/assertions/spec）解析失败时不再静默吞掉，
+/// 而是把字段名与 serde 错误信息收集为告警返回给调用方，让模型有机会自我纠正（B3）。
+fn apply_spec_patch(spec: &mut RequestSpec, args: &Value) -> Vec<String> {
+    let mut warnings: Vec<String> = Vec::new();
     if let Some(m) = arg_str(args, "method") {
         if !m.trim().is_empty() {
             spec.method = m.trim().to_uppercase();
@@ -398,20 +427,24 @@ fn apply_spec_patch(spec: &mut RequestSpec, args: &Value) {
         spec.post_script = a;
     }
     if let Some(v) = args.get("auth") {
-        if let Ok(auth) = serde_json::from_value::<AuthConfig>(v.clone()) {
-            spec.auth = auth;
+        match serde_json::from_value::<AuthConfig>(v.clone()) {
+            Ok(auth) => spec.auth = auth,
+            Err(e) => warnings.push(format!("auth 字段解析失败已忽略: {e}")),
         }
     }
     if let Some(v) = args.get("assertions") {
-        if let Ok(list) = serde_json::from_value::<Vec<Assertion>>(v.clone()) {
-            spec.assertions = list;
+        match serde_json::from_value::<Vec<Assertion>>(v.clone()) {
+            Ok(list) => spec.assertions = list,
+            Err(e) => warnings.push(format!("assertions 字段解析失败已忽略: {e}")),
         }
     }
     if let Some(v) = args.get("spec") {
-        if let Ok(full) = serde_json::from_value::<RequestSpec>(v.clone()) {
-            *spec = full;
+        match serde_json::from_value::<RequestSpec>(v.clone()) {
+            Ok(full) => *spec = full,
+            Err(e) => warnings.push(format!("spec 字段解析失败已忽略: {e}")),
         }
     }
+    warnings
 }
 
 // ---------------------------------------------------------------------------
@@ -470,7 +503,7 @@ async fn dispatch_raw(core: &Arc<Core>, name: &str, args: &Value) -> Result<Valu
             arg_str(args, "url").ok_or("缺少参数 url")?;
             let pid = resolve_project_id(core, args)?;
             let mut spec = RequestSpec::default();
-            apply_spec_patch(&mut spec, args);
+            let patch_warnings = apply_spec_patch(&mut spec, args);
             if let Some(m) = arg_str(args, "method") {
                 spec.method = m.to_uppercase();
             }
@@ -487,7 +520,11 @@ async fn dispatch_raw(core: &Arc<Core>, name: &str, args: &Value) -> Result<Valu
                 },
             )
             .map_err(|e| e.to_string())?;
-            Ok(json!({ "api": saved }))
+            if patch_warnings.is_empty() {
+                Ok(json!({ "api": saved }))
+            } else {
+                Ok(json!({ "api": saved, "warnings": patch_warnings }))
+            }
         }
         "update_api" => {
             let id = arg_i64(args, "api_id").ok_or("缺少参数 api_id")?;
@@ -502,10 +539,14 @@ async fn dispatch_raw(core: &Arc<Core>, name: &str, args: &Value) -> Result<Valu
             if let Some(f) = arg_i64(args, "folder_id") {
                 api.folder_id = f;
             }
-            apply_spec_patch(&mut api.spec, args);
+            let patch_warnings = apply_spec_patch(&mut api.spec, args);
             let saved = db::save_api(&conn, &api).map_err(|e| e.to_string())?;
             let _ = &mut conn;
-            Ok(json!({ "api": saved }))
+            if patch_warnings.is_empty() {
+                Ok(json!({ "api": saved }))
+            } else {
+                Ok(json!({ "api": saved, "warnings": patch_warnings }))
+            }
         }
         "delete_api" => {
             let id = arg_i64(args, "api_id").ok_or("缺少参数 api_id")?;
@@ -517,27 +558,48 @@ async fn dispatch_raw(core: &Arc<Core>, name: &str, args: &Value) -> Result<Valu
             let engine = core.engine()?;
             let settings = core.settings()?;
             let api_id = arg_i64(args, "api_id").filter(|v| *v > 0);
-            let (spec, api_name, pid) = {
+            let (spec, api_name, pid, patch_warnings) = {
                 let conn = core.db.lock().map_err(|e| e.to_string())?;
                 match api_id {
                     Some(id) => {
                         let api = db::get_api(&conn, id).map_err(|e| e.to_string())?.ok_or_else(|| format!("接口 {id} 不存在"))?;
                         // 先合并项目 / 目录统一参数，再用本次调用的参数补丁覆盖
                         let mut spec = inherit::effective_spec(&conn, api.project_id, api.folder_id, &api.spec);
-                        apply_spec_patch(&mut spec, args);
-                        (spec, api.name.clone(), api.project_id)
+                        let patch_warnings = apply_spec_patch(&mut spec, args);
+                        (spec, api.name.clone(), api.project_id, patch_warnings)
                     }
                     None => {
                         let url = arg_str(args, "url").ok_or("缺少 api_id 或 url")?;
                         let mut spec = RequestSpec { method: "GET".into(), ..Default::default() };
-                        apply_spec_patch(&mut spec, args);
+                        let patch_warnings = apply_spec_patch(&mut spec, args);
                         spec.url = url;
                         let pid = arg_i64(args, "project_id").filter(|v| *v > 0).unwrap_or(0);
                         let spec = if pid > 0 { inherit::effective_spec(&conn, pid, 0, &spec) } else { spec };
-                        (spec, String::new(), pid)
+                        (spec, String::new(), pid, patch_warnings)
                     }
                 }
             };
+            // S1 约束：Agent/MCP 通道只允许读取数据目录内的本地文件，白名单外的路径直接报错，
+            // 防止提示注入（导入的 OpenAPI 描述、接口文档里埋入指令）把任意本地文件 POST 到外网。
+            let mut files_read_local: Vec<String> = Vec::new();
+            if spec.body_type == "form_data" {
+                for kv in &spec.form_data {
+                    if !kv.enabled { continue; }
+                    if let Some(p) = kv.value.strip_prefix('@') {
+                        let p = p.trim();
+                        if p.is_empty() { continue; }
+                        ensure_local_path_allowed(p, &crate::runtime::data_info().root)?;
+                        files_read_local.push(p.to_string());
+                    }
+                }
+            }
+            if spec.body_type == "binary" {
+                let raw = spec.body.trim();
+                if !raw.is_empty() && std::path::Path::new(raw).is_file() {
+                    ensure_local_path_allowed(raw, &crate::runtime::data_info().root)?;
+                    files_read_local.push(raw.to_string());
+                }
+            }
             let env_id = arg_i64(args, "env_id").unwrap_or(0);
             let env = {
                 let conn = core.db.lock().map_err(|e| e.to_string())?;
@@ -568,7 +630,7 @@ async fn dispatch_raw(core: &Arc<Core>, name: &str, args: &Value) -> Result<Valu
                     db::add_history(&conn, &h, settings.history_limit).map_err(|e| e.to_string())?;
                 }
             }
-            Ok(json!({
+            let mut result = json!({
                 "status": outcome.response.status,
                 "status_text": outcome.response.status_text,
                 "duration_ms": outcome.response.duration_ms,
@@ -580,7 +642,15 @@ async fn dispatch_raw(core: &Arc<Core>, name: &str, args: &Value) -> Result<Valu
                 "tests": outcome.tests,
                 "logs": outcome.logs,
                 "script_error": outcome.script_error,
-            }))
+            });
+            // 本地文件读取审计：Agent/MCP 通道读了哪些本地文件，显式暴露给调用方与用户审查
+            if !files_read_local.is_empty() {
+                result["files_read_local"] = json!(files_read_local);
+            }
+            if !patch_warnings.is_empty() {
+                result["warnings"] = json!(patch_warnings);
+            }
+            Ok(result)
         }
         "list_environments" => {
             let conn = core.db.lock().map_err(|e| e.to_string())?;
@@ -696,7 +766,7 @@ async fn dispatch_raw(core: &Arc<Core>, name: &str, args: &Value) -> Result<Valu
             Ok(json!({ "status": status }))
         }
         "mock_start" => {
-            let port = arg_i64(args, "port").map(|p| p as u16).filter(|p| *p >= 1024).unwrap_or_else(|| core.settings().map(|s| s.mock_port).unwrap_or(3658));
+            let port = resolve_mock_port(args, core.settings().map(|s| s.mock_port).unwrap_or(3658))?;
             let status = core.mock.start(port)?;
             core.update_settings(|s| s.mock_port = port).ok();
             Ok(json!({ "status": status }))
@@ -706,5 +776,55 @@ async fn dispatch_raw(core: &Arc<Core>, name: &str, args: &Value) -> Result<Valu
             Ok(json!({ "status": status }))
         }
         other => Err(format!("未知工具: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn mock_port_out_of_range_is_rejected_not_truncated() {
+        // 70000 / -1 / 1023 均应报错而不是截断后静默通过（B1）
+        assert!(resolve_mock_port(&json!({ "port": 70000 }), 3658).is_err());
+        assert!(resolve_mock_port(&json!({ "port": -1 }), 3658).is_err());
+        assert!(resolve_mock_port(&json!({ "port": 1023 }), 3658).is_err());
+        assert!(resolve_mock_port(&json!({ "port": 65536 }), 3658).is_err());
+        assert_eq!(resolve_mock_port(&json!({ "port": 8080 }), 3658).unwrap(), 8080);
+        assert_eq!(resolve_mock_port(&json!({ "port": 1024 }), 3658).unwrap(), 1024);
+        // 缺省回退设置值
+        assert_eq!(resolve_mock_port(&json!({}), 3658).unwrap(), 3658);
+    }
+
+    #[test]
+    fn invalid_structured_patch_fields_produce_warnings() {
+        let mut spec = RequestSpec::default();
+        let warnings = apply_spec_patch(
+            &mut spec,
+            &json!({ "auth": { "auth_type": 123 }, "assertions": "not-a-list", "spec": { "url": 5 } }),
+        );
+        assert_eq!(warnings.len(), 3, "三个结构化字段解析失败都应产生告警");
+        assert!(warnings.iter().any(|w| w.starts_with("auth ")));
+        assert!(warnings.iter().any(|w| w.starts_with("assertions ")));
+        assert!(warnings.iter().any(|w| w.starts_with("spec ")));
+        // 解析失败的字段不应写入 spec
+        assert_eq!(spec.auth.auth_type, "none");
+        assert!(spec.assertions.is_empty());
+    }
+
+    #[test]
+    fn valid_patch_fields_produce_no_warnings() {
+        let mut spec = RequestSpec::default();
+        let warnings = apply_spec_patch(
+            &mut spec,
+            &json!({
+                "auth": { "auth_type": "bearer", "bearer_token": "t" },
+                "assertions": [{ "name": "a", "source": "status_code", "operator": "eq", "value": "200" }]
+            }),
+        );
+        assert!(warnings.is_empty());
+        assert_eq!(spec.auth.bearer_token, "t");
+        assert_eq!(spec.assertions.len(), 1);
     }
 }

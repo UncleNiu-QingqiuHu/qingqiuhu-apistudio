@@ -191,6 +191,21 @@ fn model_client(total_secs: u64) -> Result<reqwest::Client, String> {
 }
 
 /// Chat Completions 端点：Base URL 已写到 `/chat/completions` 时原样使用，否则追加。
+/// 判断 Base URL 是否指向本机服务（S4）：用 Url 解析后比对 host_str，而不是对整个字符串做子串匹配，
+/// 避免 `https://evil.com/?host=127.0.0.1` 一类拼接被误判为本地服务而跳过 API Key 校验。
+/// 无法解析或无 host 的输入（如 `ollama` 这类裸主机名）按非本地处理，行为从紧。
+fn base_url_is_local(base: &str) -> bool {
+    let candidate = if base.contains("://") {
+        base.to_string()
+    } else {
+        format!("http://{base}")
+    };
+    match url::Url::parse(candidate.trim()) {
+        Ok(u) => matches!(u.host_str(), Some(h) if h.eq_ignore_ascii_case("localhost") || h == "127.0.0.1" || h == "::1" || h == "[::1]"),
+        Err(_) => false,
+    }
+}
+
 fn chat_endpoint(base_url: &str) -> String {
     let base = base_url.trim().trim_end_matches('/');
     if base.ends_with("/chat/completions") { base.to_string() } else { format!("{base}/chat/completions") }
@@ -250,7 +265,7 @@ pub async fn chat(
     if base.is_empty() {
         return Err("尚未配置模型 Base URL，请在「设置 → API Agent」中填写".into());
     }
-    let local = base.contains("localhost") || base.contains("127.0.0.1");
+    let local = base_url_is_local(&base);
     if cfg.api_key.trim().is_empty() && !local {
         return Err("尚未配置模型 API Key，请在「设置 → API Agent」中填写（本地 Ollama 服务可留空）".into());
     }
@@ -439,7 +454,7 @@ pub async fn list_models(cfg: &AgentConfig) -> Result<Vec<String>, String> {
     if base.is_empty() {
         return Err("请先填写 Base URL".into());
     }
-    let local = base.contains("localhost") || base.contains("127.0.0.1");
+    let local = base_url_is_local(base);
     if cfg.api_key.trim().is_empty() && !local {
         return Err("请先填写 API Key".into());
     }
@@ -494,6 +509,20 @@ mod tests {
         assert_eq!(effort_param("high"), Some("high"));
         assert_eq!(effort_param("max"), Some("xhigh"));
         assert_eq!(effort_param(""), None);
+    }
+
+    #[test]
+    fn local_base_url_detection_uses_host_not_substring() {
+        // S4：host 解析判断本地服务，URL 任意位置的子串不得造成误判
+        assert!(base_url_is_local("http://127.0.0.1:11434/v1"));
+        assert!(base_url_is_local("http://localhost:11434"));
+        assert!(base_url_is_local("http://LOCALHOST:11434"));
+        assert!(base_url_is_local("http://[::1]:11434"));
+        assert!(!base_url_is_local("ollama")); // 裸主机名补全 scheme 后 host 为 ollama，按非本地处理（从紧）
+        assert!(!base_url_is_local("https://evil.com/?host=127.0.0.1"));
+        assert!(!base_url_is_local("https://127.0.0.1.evil.com"));
+        assert!(!base_url_is_local("https://api.openai.com/v1"));
+        assert!(!base_url_is_local("https://localhost.evil.com"));
     }
 
     #[test]
