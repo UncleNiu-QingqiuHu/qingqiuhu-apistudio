@@ -1,16 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import type { Marked } from "marked";
 import { isTauri } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
-import { t } from "../i18n";
+import JsonView from "../components/JsonView.vue";
+import MarkdownView from "../components/MarkdownView.vue";
+import { locale, t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
 import { copyText } from "../utils";
 import type { ExportFile } from "../types";
 
 const store = useAppStore();
 const format = ref("markdown");
+// 文档语言：默认跟随界面语言，可独立切换后重新生成与导出（英文文件名自动追加 -en）
+const lang = ref<"zh" | "en">(locale.value === "en" ? "en" : "zh");
+const LANGS: { key: "zh" | "en"; label: Parameters<typeof t>[0] }[] = [
+  { key: "zh", label: "docs.langZh" },
+  { key: "en", label: "docs.langEn" },
+];
 const content = ref("");
 const error = ref("");
 const busy = ref(false);
@@ -28,50 +35,6 @@ const FORMATS: { key: string; label: Parameters<typeof t>[0] }[] = [
   { key: "html", label: "docs.fmtHtml" },
 ];
 
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-
-// 按需加载 marked，避免 Markdown 渲染库进入主包；渲染时转义内联 HTML 并限制链接协议，
-// 防止接口名 / 描述里夹带的标签被当作 HTML 执行
-const renderedMd = ref("");
-let mdInstance: Marked | null = null;
-let mdPromise: Promise<Marked> | null = null;
-
-function loadMarked(): Promise<Marked> {
-  if (mdInstance) return Promise.resolve(mdInstance);
-  if (!mdPromise) {
-    mdPromise = import("marked").then(({ Marked, Renderer }) => {
-      const inst = new Marked({ gfm: true, breaks: false });
-      const renderer = new Renderer();
-      renderer.html = ({ text }) => escapeHtml(text);
-      renderer.link = function ({ href, title, tokens }) {
-        const raw = href ?? "";
-        const safe = /^(https?:\/\/|mailto:|#|\/)/i.test(raw) ? raw : "#";
-        const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
-        return `<a href="${escapeHtml(safe)}"${titleAttr} target="_blank" rel="noopener noreferrer">${this.parser.parseInline(tokens)}</a>`;
-      };
-      inst.setOptions({ renderer });
-      mdInstance = inst;
-      return inst;
-    });
-  }
-  return mdPromise;
-}
-
-async function renderMarkdown(src: string) {
-  if (!src) {
-    renderedMd.value = "";
-    return;
-  }
-  try {
-    const inst = await loadMarked();
-    if (content.value === src) renderedMd.value = inst.parse(src) as string;
-  } catch {
-    renderedMd.value = "";
-  }
-}
-
 function setFormat(key: string) {
   format.value = key;
 }
@@ -79,7 +42,6 @@ function setFormat(key: string) {
 async function load() {
   exported.value = null;
   error.value = "";
-  renderedMd.value = "";
   const pid = store.activeProjectId;
   if (!pid) {
     content.value = "";
@@ -87,8 +49,7 @@ async function load() {
   }
   busy.value = true;
   try {
-    content.value = await api.generateDocs(pid, format.value);
-    if (format.value === "markdown") void renderMarkdown(content.value);
+    content.value = await api.generateDocs(pid, format.value, lang.value);
   } catch (e) {
     error.value = errText(e);
     content.value = "";
@@ -98,7 +59,7 @@ async function load() {
 }
 
 onMounted(load);
-watch([() => store.activeProjectId, format], () => {
+watch([() => store.activeProjectId, format, lang], () => {
   void load();
 });
 
@@ -111,7 +72,7 @@ async function exportFile() {
   if (!store.activeProjectId || exporting.value) return;
   exporting.value = true;
   try {
-    exported.value = await api.exportDocsFile(store.activeProjectId, format.value);
+    exported.value = await api.exportDocsFile(store.activeProjectId, format.value, lang.value);
     store.notify(t("docs.exported", { path: exported.value.path }), "ok");
   } catch (e) {
     store.notify(errText(e), "err");
@@ -148,6 +109,17 @@ async function reveal(path: string) {
       <h3>{{ t("docs.title") }}</h3>
       <span class="muted small">{{ t("docs.subtitle") }}</span>
       <span class="spacer"></span>
+      <div class="seg-tabs" role="tablist" :aria-label="t('docs.lang')">
+        <button
+          v-for="l in LANGS"
+          :key="l.key"
+          type="button"
+          :class="{ on: lang === l.key }"
+          @click="lang = l.key"
+        >
+          {{ t(l.label) }}
+        </button>
+      </div>
       <div class="seg-tabs" role="tablist" :aria-label="t('docs.format')">
         <button
           v-for="f in FORMATS"
@@ -178,8 +150,8 @@ async function reveal(path: string) {
       <div v-else-if="!content" class="empty panel docs-empty">{{ t("docs.empty") }}</div>
       <section v-else class="panel docs-panel">
         <iframe v-if="format === 'html'" class="docs-frame" :src="htmlSrc" sandbox="" :title="t('docs.title')"></iframe>
-        <div v-else-if="format === 'markdown'" class="docs-md" v-html="renderedMd"></div>
-        <pre v-else class="docs-pre">{{ content }}</pre>
+        <div v-else-if="format === 'markdown'" class="docs-md"><MarkdownView :source="content" /></div>
+        <JsonView v-else :text="content" class="docs-pre" />
       </section>
       <p class="hint">{{ t("docs.previewNote") }}</p>
     </template>

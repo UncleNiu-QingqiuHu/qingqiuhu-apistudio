@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { isTauri } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
+import JsonCodeEditor from "../components/JsonCodeEditor.vue";
 import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
 import { copyText } from "../utils";
@@ -181,13 +182,7 @@ async function reveal(path: string) {
               <button class="btn xs" @click="reveal(shareFile.path)">{{ t("docs.reveal") }}</button>
               <button class="btn xs" @click="openDir(shareFile.dir)">{{ t("docs.openDir") }}</button>
             </div>
-            <textarea
-              v-model="shareContent"
-              class="textarea mono"
-              rows="11"
-              readonly
-              :placeholder="t('share.placeholder')"
-            ></textarea>
+            <JsonCodeEditor v-model="shareContent" :rows="11" readonly :placeholder="t('share.placeholder')" />
           </div>
         </section>
 
@@ -214,12 +209,7 @@ async function reveal(path: string) {
                 <input type="file" accept=".json,application/json" style="display: none" @change="onImportFile" />
               </label>
             </div>
-            <textarea
-              v-model="importContent"
-              class="textarea mono"
-              rows="9"
-              :placeholder="t('share.importPlaceholder')"
-            ></textarea>
+            <JsonCodeEditor v-model="importContent" :rows="9" :placeholder="t('share.importPlaceholder')" />
             <div v-if="importError" class="about-alert error" style="margin-top: 0">{{ importError }}</div>
             <div class="row">
               <button class="btn primary" :disabled="!canImport" @click="doImport">

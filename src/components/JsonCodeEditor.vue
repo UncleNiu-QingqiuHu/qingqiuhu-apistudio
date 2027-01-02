@@ -4,7 +4,7 @@ import { tokenizeJsonLine, type JsonToken } from "../utils";
 
 // JSON 正文编辑器：透明文字的 textarea 叠在着色镜像层上方，输入、选区、光标与原生撤销保持不变，
 // 换行与滚动由两层同步，保证高亮文字与光标位置始终重合。
-const props = withDefaults(defineProps<{ modelValue: string; placeholder?: string; rows?: number }>(), {
+const props = withDefaults(defineProps<{ modelValue: string; placeholder?: string; rows?: number; readonly?: boolean }>(), {
   rows: 9,
 });
 const emit = defineEmits<{ (e: "update:modelValue", value: string): void }>();
@@ -50,6 +50,7 @@ watch(
       :value="modelValue"
       :placeholder="placeholder"
       :rows="rows"
+      :readonly="readonly"
       wrap="off"
       spellcheck="false"
       autocapitalize="off"

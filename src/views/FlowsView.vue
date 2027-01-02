@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { api } from "../api";
 import AssertEditor from "../components/AssertEditor.vue";
+import JsonView from "../components/JsonView.vue";
 import { t } from "../i18n";
 import { deepClone } from "../utils";
 import { errText, useAppStore } from "../stores/app";
@@ -318,7 +319,7 @@ function formatTime(iso: string): string {
           </div>
           <details v-if="s.body_preview" class="body-preview">
             <summary class="small">{{ t("flows.bodyPreview") }}</summary>
-            <pre>{{ s.body_preview }}</pre>
+            <JsonView :text="s.body_preview" />
           </details>
         </div>
       </div>

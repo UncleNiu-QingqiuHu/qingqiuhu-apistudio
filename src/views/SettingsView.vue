@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { api } from "../api";
+import JsonView from "../components/JsonView.vue";
 import { locale, setLocale, t } from "../i18n";
 import { errText, normalizeAgentBase, useAppStore } from "../stores/app";
 import { setTheme, theme } from "../theme";
@@ -485,14 +486,14 @@ async function copy(text: string, label: string) {
                 <span>{{ t("settings.way1") }}</span>
                 <button class="btn xs" @click="copy(mcpMain, t('settings.copyConfig'))">{{ t("settings.copyJson") }}</button>
               </div>
-              <pre class="code-box">{{ mcpMain }}</pre>
+              <JsonView :text="mcpMain" class="code-box" />
             </div>
             <div class="field">
               <div class="mcp-label">
                 <span>{{ t("settings.way2") }}</span>
                 <button class="btn xs" @click="copy(mcpStandalone, t('settings.copyConfig'))">{{ t("settings.copyJson") }}</button>
               </div>
-              <pre class="code-box">{{ mcpStandalone }}</pre>
+              <JsonView :text="mcpStandalone" class="code-box" />
             </div>
           </div>
           <p class="hint">{{ t("settings.mcpHint2") }}</p>

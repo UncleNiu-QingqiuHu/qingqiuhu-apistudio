@@ -10,9 +10,15 @@ The Docs view generates three documentation formats for the current project on t
 | **OpenAPI 3.0 JSON** | Feeding any OpenAPI-aware tool or platform (gateways, mock services, SDK generators) |
 | **Standalone HTML** | A single file with inline styles — send it to a colleague, open in any browser, no internet needed |
 
+## Language and quality
+
+- The toolbar carries a Chinese / English switch (defaults to the UI language); English docs translate headings, table headers and auth/assertion descriptions, emit `lang="en"` in the standalone HTML and append `-en` to exported file names.
+- Rendering goes through one structured document model: the table of contents lists each endpoint once (method + name) without duplicating the name, an overview table summarises method / name / path / description, parameter tables include cookies, and every endpoint ships a copy-ready cURL sample (`{{baseUrl}}` resolved to the base URL, secrets masked as above).
+- The standalone HTML uses a sidebar TOC plus endpoint cards with print styles; JSON in OpenAPI previews and Markdown code fences is token-highlighted.
+
 ## What's included
 
-Table of contents, request groups, parameter tables, bodies, auth, assertions and scripts; the OpenAPI output includes `paths` / `parameters` / `requestBody` / `securitySchemes` / `responses` plus `x-assertions` extensions.
+Table of contents, endpoint overview, request groups, parameter tables, bodies, auth, assertions, scripts and cURL samples; the OpenAPI output includes `paths` / `parameters` / `requestBody` / `securitySchemes` / `responses` plus `x-assertions` extensions.
 
 ## Masking rules
 

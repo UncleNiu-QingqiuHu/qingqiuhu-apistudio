@@ -53,6 +53,14 @@ const prettyLines = computed(() => prettyInfo.value?.prettyLines ?? []);
 const showLineNumbers = computed(() => prettyInfo.value !== null && prettyLines.value.length > 0 && prettyLines.value.length <= 3000);
 const isJsonResp = computed(() => prettyInfo.value?.isJson ?? false);
 const prettyTokens = computed(() => prettyInfo.value?.prettyTokens ?? []);
+// 原始视图同样对 JSON 响应着色：不重排格式，只按行分词，保持与后端返回逐字符一致
+const rawJsonLines = computed(() => {
+  const r = resp.value;
+  if (!r || props.tab.respView !== "raw") return [] as ReturnType<typeof tokenizeJsonLine>[];
+  if (!isJsonText(r.body, r.content_kind)) return [];
+  const lines = r.body.split("\n");
+  return lines.length <= 3000 ? lines.map(tokenizeJsonLine) : [];
+});
 const reqPreview = computed(() => props.tab.outcome?.request.body_preview ?? "");
 const reqPreviewIsJson = computed(() => isJsonText(reqPreview.value));
 const reqPreviewLines = computed(() => reqPreview.value.split("\n"));
@@ -245,6 +253,7 @@ async function copyTextValue(text: string) {
                 <span class="lc"><template v-if="isJsonResp"><span v-for="(tk, j) in prettyTokens[i]" :key="j" :class="tk.type ? 'tk-' + tk.type : undefined">{{ tk.text }}</span></template><template v-else>{{ line }}</template></span>
               </div>
             </div>
+            <pre v-else-if="tab.respView === 'raw' && rawJsonLines.length" class="code-view code-json"><template v-for="(tokens, i) in rawJsonLines" :key="i"><span v-for="(tk, j) in tokens" :key="j" :class="tk.type ? 'tk-' + tk.type : undefined">{{ tk.text }}</span>{{ i < rawJsonLines.length - 1 ? "\n" : "" }}</template></pre>
             <pre v-else class="code-view">{{ tab.respView === "pretty" ? prettyBody : resp.body }}</pre>
           </div>
         </div>

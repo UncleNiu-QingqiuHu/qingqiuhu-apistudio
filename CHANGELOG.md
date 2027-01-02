@@ -2,6 +2,33 @@
 
 本项目遵循语义化版本（SemVer），版本号以 `package.json` 为唯一来源，通过 `pnpm version:sync` 同步到 Rust 与 Tauri 配置。
 
+## [0.6.9] - 2027-01-02
+
+### 新增
+
+- 小青助理支持多段对话：标题栏新增「＋」新建对话与时钟图标历史对话，历史列表按最近更新时间排序，可点选切换或删除单段会话，会话写入本机 `localStorage`（`apistudio.agentChats.v1`，最多 30 段、每段最近 200 轮，仅保存已完成轮次），模型设置收进齿轮按钮避免标题栏拥挤，发送过程中禁用会话切换。
+- 小青助理回复与流式文本改为安全 Markdown 渲染：支持标题、列表、表格、引用、代码块与链接，原始 HTML 全部转义、链接限制为 http(s)/mailto/页内锚点，Markdown 动态加载且代码块内的 ```json 按 token 着色。
+- 接口文档新增英文版：`generate_docs` 与 `export_docs_file` 增加 `lang` 参数（zh/en，非法值报错），文档页标题栏新增「中文 / English」切换并默认跟随界面语言，英文文档的标题、表头、认证与断言描述全部本地化，静态 HTML 带 `lang="en"`，导出文件名自动追加 `-en`。
+- 全应用 JSON 高亮统一：新增 `JsonView` 只读高亮组件与 `highlight.ts` 工具，接入测试结果与流程结果的响应体预览、设置页 MCP 配置示例、接口文档 OpenAPI 预览、分享包预览与导入编辑、Mock 响应体、响应面板「原始」视图、小青助理工具参数/结果/审批卡片，Markdown（快速了解、文档 Markdown 预览、助手回复）里的 ```json 代码块同样着色。
+- 全局搜索与侧栏交互改为组合式函数与独立组件承载：`useTreeSearch` 统一接口树过滤与跨项目搜索，`GlobalSearchBox` 负责顶栏搜索框与结果浮层，`AppSidebar` 负责项目切换、新建菜单、cURL 导入、示例分组与接口树渲染，`usePaneLayout` 管理三栏拖拽宽度与折叠状态的持久化，`useWorkspaceSync` 管理状态栏协作状态轮询。
+
+### 变更
+
+- 文档模型重构：先构建结构化 `DocModel`（章节 / 端点 / 参数 / cURL）再分别渲染 Markdown 与 HTML，修复目录项重复拼接接口名的问题，新增项目级接口总览表（方法 / 名称 / 路径 / 说明），参数表补充 Cookie 位置与请求头脱敏，每个接口附带 cURL 示例（`{{baseUrl}}` 自动解析为基础地址，认证与敏感头沿用脱敏规则），静态 HTML 改为侧栏目录加接口卡片布局并增加打印样式，OpenAPI 的 `x-generated-by` 与其他文案随语言切换。
+- 前端拆分与减负：`src/App.vue` 由约 2600 行降到约 970 行，`src/stores/app.ts` 由约 956 行降到约 416 行，拆分出 `stores/helpers.ts`、`stores/catalogSlice.ts`、`stores/tabSlice.ts`、`components/AppSidebar.vue`、`components/GlobalSearchBox.vue` 及四个 composable；全部业务视图与小青助理改为 `defineAsyncComponent` 异步加载，生产构建主包由约 533 KB 降至约 405 KB（gzip 123 KB），Vite 体积告警消除。
+- Rust 命令入口模块化：`commands.rs` 拆为 `commands/mod.rs`、`commands/docs.rs`、`commands/share.rs`、`commands/agent.rs` 四个子模块并由 `pub use` 保持 `lib.rs` 注册不变，文档导出、分享包与助手相关命令从入口文件剥离。
+- 中英文 README 精简为门面文档：英文版由 39.8 KB 压到 9.2 KB、中文版由 19.9 KB 压到 5.7 KB，删除按右键菜单与对话框逐项罗列的说明书式段落，改为一句话定位、核心能力、快速开始、界面预览、MCP 配置、数据与凭据、技术栈、开发与文档索引，详细用法统一链接到 GitHub Wiki 与 `docs/`；「界面预览」由正文第二节下移到快速开始之后，改为浅色 / 深色双列对照表，并按 0.6.8 当前界面重拍 12 张 1600×1000 截图（小青助理对话、接口调试与响应、自动化测试、接口文档、Mock 服务、协作与 Git 工作区各含明暗两套），旧版六张截图移除。
+- GitHub Actions 构建提速：`src-tauri/Cargo.toml` 的 release profile 由 `lto = true`、`codegen-units = 1` 改为 `lto = "thin"`、`codegen-units = 16`，`crate-type` 由 `["staticlib", "cdylib", "rlib"]` 收敛为 `["rlib"]`（桌面端 `tauri build` 以 `--bins` 只链接 rlib），本机实测主程序由 20.84 MiB 增至 24.16 MiB、`apistudio-mcp` 由 15.32 MiB 增至 17.93 MiB（合计 +16.4%，LZMA 整包压缩后约 +0.25 MB），同机全量构建由 507 秒降到 280 秒；新增 `.github/workflows/warm-release-cache.yml`，在 `main` 上按 `Cargo.lock` / `Cargo.toml` 变化触发四平台预热，复用与 `release.yml` 相同的 `shared-key: release-<platform>` 并以 `pnpm tauri build --no-bundle`（Windows 追加 `qqhu-codesign` 签名 CLI）保证 Cargo 指纹一致；`release.yml` 的 rust-cache 改为 `save-if: false` 只读不写，`ci.yml` 的 rust 任务只在 `main` 保存缓存、移除 Node / pnpm 与前端构建步骤（`cargo test` 走 dev 档不读取 `frontendDist`）并设置 `CARGO_PROFILE_DEV_DEBUG=0` 关闭测试档调试信息。
+- `qqhu-codesign` 单测共享密钥夹具：新增 `src/fixtures.rs`（仅 `cfg(test)` 编译），用 `OnceLock` 在每个测试进程内只生成一套 CA、叶证书与第三方叶证书，签名、验签、PKCS#7 与证书解析用例复用夹具材料，`store` 的 CA 创建与身份签发流程用例保留独立生成，RSA-2048 密钥生成次数由约 18 次降到 5 次（33 项单测执行时间本机 11.24 秒），断言未删未改；CI 的 Dogfood 步骤改为先 `cargo build` 再直接执行二进制，并把 `--bogus` 的两次执行合并为一次同时取出退出码与输出检查。
+
+### 测试与验证
+
+- 新增文档回归测试：目录项不重复接口名、接口总览与 cURL 示例生成、英文 Markdown/HTML/OpenAPI 文案与 `lang="en"`、`DocLang` 非法语言拒绝；Rust 工作区全量 256 项测试通过、`cargo clippy --workspace --all-targets -- -D warnings` 无告警。
+- 前端 33 项 vitest 用例通过，`pnpm build` 主包 405.53 kB（gzip 123.52 kB）且不再触发 500 kB 体积警告；在浏览器 mock 模式下实测侧栏、顶栏搜索、工作台新建请求、文档页语言切换与小青助理历史对话下拉均可正常渲染与交互。
+- README 中英文全部相对链接、页内锚点与 12 张截图路径校验通过，Wiki 外部链接对应的 `docs/wiki/*.md` 页面均存在，`node scripts/check-wiki.mjs` 通过；截图由无头 Chromium 驱动 `pnpm dev:mock` 逐视图交互后按 1600×1000 截取，浅色与深色各一套且页面无脚本报错。
+- 写锁心跳释放用例的时序阈值由 150 毫秒放宽到 400 毫秒（仍小于 500 毫秒心跳周期，退回 `sleep` 的实现仍会失败），避免 Windows 文件 I/O 或调度抖动在 CI 上偶发误报。
+- 构建提速验证：`cargo test --workspace --locked` 全部通过（qqhu-codesign 33 项、主库 179 项等合计 256 项，夹具改写后断言无删改），`cargo clippy --workspace --all-targets --locked -- -D warnings` 无告警；在隐藏 `dist` 目录的情况下 `cargo test --workspace --locked` 仍通过，确认 Rust 任务移除前端构建步骤可行；三份工作流 YAML 通过语法解析；`src-tauri/Cargo.toml` 的 release profile 以 `cargo build --release --bins --features tauri/custom-protocol --locked` 实编成功并产出双可执行文件。
+
 ## [0.6.8] - 2027-01-02
 
 ### 新增

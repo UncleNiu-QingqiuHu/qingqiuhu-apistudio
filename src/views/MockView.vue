@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { api } from "../api";
 import KvEditor from "../components/KvEditor.vue";
+import JsonCodeEditor from "../components/JsonCodeEditor.vue";
 import { t } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
 import type { MockRule } from "../types";
@@ -248,7 +249,7 @@ function formatTime(iso: string): string {
             </div>
             <div class="field">
               <label>{{ t("mock.respBody") }}</label>
-              <textarea v-model="current.body" class="code-area" rows="8" placeholder='{"code":0}'></textarea>
+              <JsonCodeEditor v-model="current.body" :rows="8" placeholder='{"code":0}' />
             </div>
           </template>
         </div>

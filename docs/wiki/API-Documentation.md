@@ -10,9 +10,15 @@
 | **OpenAPI 3.0 JSON** | 交给支持 OpenAPI 规范的工具与平台继续消费（网关、Mock 平台、SDK 生成器等） |
 | **自包含静态 HTML** | 单文件内联样式，发给同事后浏览器打开即可阅读，无需联网 |
 
+## 语言与质量
+
+- 标题栏提供「中文 / English」语言切换，默认跟随界面语言；英文文档的标题、表头、认证与断言描述全部为英文，静态 HTML 带 `lang="en"`，导出文件名自动追加 `-en`。
+- 文档先组装统一的结构化模型再排版：目录只保留「方法 + 名称」链接不再重复接口名，新增接口总览表（方法 / 名称 / 路径 / 说明），参数表补上 Cookie，每个接口附可直接复制执行的 cURL 示例（`{{baseUrl}}` 自动替换为基础地址，敏感头与认证值沿用脱敏规则）。
+- 静态 HTML 采用侧栏目录 + 接口卡片布局并补充打印样式；OpenAPI 预览与 Markdown 代码块里的 JSON 按 token 高亮。
+
 ## 文档内容
 
-包含目录、接口分组、参数表、请求体、认证、断言与脚本；OpenAPI 输出含 `paths` / `parameters` / `requestBody` / `securitySchemes` / `responses` 与 `x-assertions` 等扩展。
+包含目录、接口总览、接口分组、参数表、请求体、认证、断言、脚本与 cURL 示例；OpenAPI 输出含 `paths` / `parameters` / `requestBody` / `securitySchemes` / `responses` 与 `x-assertions` 等扩展。
 
 ## 脱敏规则
 

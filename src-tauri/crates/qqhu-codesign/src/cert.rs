@@ -603,42 +603,17 @@ pub fn verify_rsa_sig_with_alg(cert_der: &[u8], message: &[u8], sig: &[u8], dige
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn ca_spec() -> CaSpec {
-        CaSpec {
-            common_name: "青丘湖数字签名根 CA".into(),
-            organization: Some("Qingqiuhu".into()),
-            organizational_unit: Some("IT".into()),
-            country: Some("CN".into()),
-            state: None,
-            locality: None,
-            validity_days: Some(3650),
-            key_bits: Some(2048),
-        }
-    }
-
-    fn leaf_spec(ca_id: &str) -> IdentitySpec {
-        IdentitySpec {
-            ca_id: Some(ca_id.into()),
-            common_name: "青丘湖 ApiStudio 数字签名".into(),
-            organization: Some("Qingqiuhu".into()),
-            organizational_unit: None,
-            country: Some("CN".into()),
-            validity_days: Some(730),
-            key_bits: Some(2048),
-        }
-    }
+    use crate::fixtures;
 
     #[test]
     fn ca_and_leaf_are_valid_rsa_chain() {
-        let ca = generate_ca(&ca_spec()).unwrap();
+        let (ca, leaf) = fixtures::ca_and_leaf();
         let info = parse_cert(&ca.cert_der).unwrap();
         assert!(info.is_ca);
         assert!(!info.has_code_signing_eku);
         assert_eq!(ca.key_algorithm, "RSA-2048");
         assert_eq!(ca.key_bits, 2048);
 
-        let leaf = issue_identity(&leaf_spec("ca1"), &ca.cert_der, &ca.key_pkcs8_der).unwrap();
         let linfo = parse_cert(&leaf.cert_der).unwrap();
         assert!(!linfo.is_ca);
         assert!(linfo.has_code_signing_eku);
@@ -661,8 +636,7 @@ mod tests {
 
     #[test]
     fn pfx_roundtrip_and_key_match() {
-        let ca = generate_ca(&ca_spec()).unwrap();
-        let leaf = issue_identity(&leaf_spec("ca1"), &ca.cert_der, &ca.key_pkcs8_der).unwrap();
+        let (ca, leaf) = fixtures::ca_and_leaf();
         let pfx = to_pfx(
             &leaf.cert_der,
             &leaf.key_pkcs8_der,
@@ -698,7 +672,7 @@ mod tests {
 
     #[test]
     fn verify_rsa_sig_supports_sha384_digest_alg() {
-        let ca = generate_ca(&ca_spec()).unwrap();
+        let (ca, _) = fixtures::ca_and_leaf();
         let key = load_private_key(&ca.key_pkcs8_der).unwrap();
         let message = b"tst-info-probe";
         let sig384 = key

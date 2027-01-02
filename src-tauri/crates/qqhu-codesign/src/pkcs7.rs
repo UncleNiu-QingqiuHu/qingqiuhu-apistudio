@@ -392,35 +392,10 @@ pub fn timestamp_from_unsigned(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{CaSpec, IdentitySpec};
 
     fn make_chain() -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
-        let ca = cert::generate_ca(&CaSpec {
-            common_name: "测试根 CA".into(),
-            organization: Some("Qingqiuhu".into()),
-            organizational_unit: None,
-            country: Some("CN".into()),
-            state: None,
-            locality: None,
-            validity_days: Some(365),
-            key_bits: Some(2048),
-        })
-        .unwrap();
-        let leaf = cert::issue_identity(
-            &IdentitySpec {
-                ca_id: None,
-                common_name: "测试数字签名".into(),
-                organization: Some("Qingqiuhu".into()),
-                organizational_unit: None,
-                country: Some("CN".into()),
-                validity_days: Some(365),
-                key_bits: Some(2048),
-            },
-            &ca.cert_der,
-            &ca.key_pkcs8_der,
-        )
-        .unwrap();
-        (ca.cert_der, leaf.cert_der, leaf.key_pkcs8_der, vec![])
+        let (ca_cert, leaf_cert, leaf_key) = crate::fixtures::chain_ders();
+        (ca_cert, leaf_cert, leaf_key, vec![])
     }
 
     #[test]

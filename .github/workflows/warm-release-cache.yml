@@ -1,0 +1,95 @@
+name: Warm Release Cache
+
+# 默认分支（main）按依赖锁变化预热 release 构建缓存：release.yml 在 tag 上运行时，
+# GitHub 缓存规则允许 tag 读取默认分支保存的条目，因此新 tag 可以省掉约 9 分钟的 398 个依赖冷编译。
+# 构建命令与 release.yml 完全一致（pnpm tauri build --no-bundle，含 tauri/custom-protocol 特性），
+# 保证 Cargo 指纹与 tag 构建匹配；仅在 Cargo.lock / Cargo.toml 或本工作流变化时触发。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src-tauri/Cargo.lock"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/crates/**/Cargo.toml"
+      - ".github/workflows/warm-release-cache.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-release-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  warm:
+    name: 预热 release 缓存（${{ matrix.platform }}）
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x86_64
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+          - os: macos-latest
+            platform: darwin-aarch64
+          - os: macos-15-intel
+            platform: darwin-x86_64
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.26.2
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装 Linux 系统依赖
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libxdo-dev patchelf
+
+      - name: 安装前端依赖
+        shell: bash
+        run: pnpm install --frozen-lockfile
+
+      - name: 安装 Rust 稳定工具链
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc -V
+          cargo -V
+
+      - name: 缓存 Cargo 构建产物
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "src-tauri -> target"
+          # 与 release.yml 相同的 shared-key，缓存键中的 rustc 版本与 Cargo.lock 哈希才能对上
+          shared-key: release-${{ matrix.platform }}
+
+      - name: 预热应用构建（与 release 相同的命令与特性）
+        shell: bash
+        run: pnpm tauri build --no-bundle
+
+      - name: 预热签名 CLI 构建（Windows）
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cargo build --manifest-path src-tauri/Cargo.toml -p qqhu-codesign --bin qqhu-codesign --release --locked

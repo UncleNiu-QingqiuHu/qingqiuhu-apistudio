@@ -2,6 +2,7 @@
 import { onMounted, ref, watch } from "vue";
 import { api } from "../api";
 import AssertEditor from "../components/AssertEditor.vue";
+import JsonView from "../components/JsonView.vue";
 import { t } from "../i18n";
 import { deepClone } from "../utils";
 import { errText, useAppStore } from "../stores/app";
@@ -404,7 +405,7 @@ function formatTime(iso: string): string {
         <div v-if="!caseResult.results.length && !caseResult.error" class="muted small">{{ t("tests.noAssertions") }}</div>
         <details v-if="caseResult.body_preview" class="body-preview">
           <summary class="small">{{ t("tests.bodyPreview") }}</summary>
-          <pre>{{ caseResult.body_preview }}</pre>
+          <JsonView :text="caseResult.body_preview" />
         </details>
       </div>
     </section>

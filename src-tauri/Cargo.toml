@@ -1,6 +1,6 @@
 [package]
 name = "qingqiuhu-apistudio"
-version = "0.6.8"
+version = "0.6.9"
 description = "青丘湖 ApiStudio —— 基于 Rust + Tauri 2 的 API 调试与协作工作台，内置 API Agent 与 MCP（stdio）"
 authors = ["bobcheung <bob@qingqiuhu.com>"]
 edition = "2024"
@@ -13,7 +13,9 @@ members = ["crates/qqhu-codesign", "crates/qqhu-secret"]
 
 [lib]
 name = "qingqiuhu_apistudio_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# 桌面端 `tauri build` 以 `cargo build --bins` 构建，只链接 rlib；staticlib / cdylib 仅移动端需要，
+# 若将来要构建移动端目标，需把 "staticlib"、"cdylib" 加回并同时恢复 fat LTO。
+crate-type = ["rlib"]
 
 # 注意：[[bin]] 声明顺序同时决定 Tauri 把二进制复制进 .app/Contents/MacOS 的顺序与 macOS 代码签名顺序。
 # 非主程序二进制（apistudio-mcp）必须排在主程序之前：Tauri 按 binaries 列表顺序逐个 codesign，
@@ -60,8 +62,10 @@ libc = "0.2"
 tempfile = "3"
 
 [profile.release]
-codegen-units = 1
-lto = true
+# 以体积换构建速度：thin LTO + 16 个 codegen 单元把主 crate 的 LTO 链接从十余分钟压到数分钟，
+# 代价是主程序与 apistudio-mcp 体积约增 16%（实测）；回退方式是把这两项改回 codegen-units = 1、lto = true。
+codegen-units = 16
+lto = "thin"
 opt-level = 3
 panic = "abort"
 strip = true

@@ -5,11 +5,8 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, State};
 
-use crate::agent;
-use crate::collab;
 use crate::convert;
 use crate::db;
-use crate::docs;
 use crate::http::{self, EngineVars};
 use crate::inherit;
 use crate::model::*;
@@ -17,7 +14,14 @@ use crate::runner;
 use crate::runtime::default_db_path;
 use crate::AppState;
 
-fn core(state: &State<'_, AppState>) -> Arc<crate::runtime::Core> {
+mod agent;
+mod docs;
+mod share;
+pub use agent::*;
+pub use docs::*;
+pub use share::*;
+
+pub(super) fn core(state: &State<'_, AppState>) -> Arc<crate::runtime::Core> {
     state.core.clone()
 }
 
@@ -69,11 +73,6 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<AppSettings, String> {
     state.core.update_settings(|s| *s = settings)
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn test_agent_connection(cfg: AgentConfig) -> Result<String, String> {
-    agent::test_connection(&cfg).await
 }
 
 // ---------------------------------------------------------------------------
@@ -568,107 +567,6 @@ pub fn export_project(state: State<'_, AppState>, project_id: i64, format: Strin
     convert::export_project(&conn, project_id, &format)
 }
 
-// ---------------------------------------------------------------------------
-// 接口文档
-// ---------------------------------------------------------------------------
-
-#[tauri::command(async, rename_all = "snake_case")]
-pub fn generate_docs(state: State<'_, AppState>, project_id: i64, format: String) -> Result<String, String> {
-    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    docs::generate_docs(&conn, project_id, &format)
-}
-
-/// 数据目录根：与 `about_info` 的 `data_root`、导出文件的落点保持同一来源。
-fn data_base_dir() -> std::path::PathBuf {
-    default_db_path()
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-}
-
-/// 解析前端可请求打开的受控目录：`data` 为数据目录根、`exports` 为数据目录下的导出子目录。
-///
-/// 只接受白名单取值，避免把任意路径交给系统默认程序打开。
-fn app_folder_path(kind: &str, base: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    match kind {
-        "data" => Ok(base.to_path_buf()),
-        "exports" => Ok(base.join("exports")),
-        "logs" => Ok(base.join("logs")),
-        other => Err(format!("不支持的目录类型: {other}（可选 data/exports/logs）")),
-    }
-}
-
-/// 用系统文件管理器打开应用自己的目录。
-///
-/// 走 Rust 侧 opener API 而非前端 `plugin:opener|open_path`：后者受 ACL 路径作用域限制，而数据目录在便携模式
-/// （程序同目录）、用户目录回退与 `APISTUDIO_DB` 自定义路径下位置不固定，静态 scope 无法覆盖全部模式，
-/// 在 ACL 里放开宽泛路径又会让前端具备打开任意路径的能力，因此收敛为只允许打开这两个受控目录。
-#[tauri::command(async, rename_all = "snake_case")]
-pub fn open_app_folder(kind: String) -> Result<(), String> {
-    let dir = app_folder_path(&kind, &data_base_dir())?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败 {}: {e}", dir.display()))?;
-    tauri_plugin_opener::open_path(&dir, None::<&str>).map_err(|e| format!("打开目录失败 {}: {e}", dir.display()))
-}
-
-/// 把导出内容写入数据目录下的 `exports/`，返回完整路径、目录与文件名。
-fn write_export_file(project_name: &str, slug: &str, ext: &str, content: &str) -> Result<docs::DocExport, String> {
-    let base_dir = data_base_dir();
-    let dir = base_dir.join("exports");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建导出目录失败 {}: {e}", dir.display()))?;
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let file_name = format!("{}-{}-{}.{}", docs::safe_file_stem(project_name), slug, stamp, ext);
-    let path = dir.join(&file_name);
-    std::fs::write(&path, content).map_err(|e| format!("写入文件失败 {}: {e}", path.display()))?;
-    Ok(docs::DocExport {
-        path: path.display().to_string(),
-        dir: dir.display().to_string(),
-        file_name,
-    })
-}
-
-#[tauri::command(async, rename_all = "snake_case")]
-pub fn export_docs_file(state: State<'_, AppState>, project_id: i64, format: String) -> Result<docs::DocExport, String> {
-    let (content, project_name) = {
-        let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-        let content = docs::generate_docs(&conn, project_id, &format)?;
-        let project = db::get_project(&conn, project_id)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| "项目不存在".to_string())?;
-        (content, project.name)
-    };
-    let slug = match format.as_str() {
-        "markdown" | "md" => "markdown",
-        "openapi" => "openapi",
-        "html" => "html",
-        other => return Err(format!("不支持的文档格式: {other}（可选 markdown/openapi/html）")),
-    };
-    write_export_file(&project_name, slug, docs::doc_extension(&format), &content)
-}
-
-// ---------------------------------------------------------------------------
-// 分享包：导出分享包与导入为新项目（合并已移除，团队协作走 Git 工作区）
-// ---------------------------------------------------------------------------
-
-#[tauri::command(async, rename_all = "snake_case")]
-pub fn export_share(state: State<'_, AppState>, project_id: i64) -> Result<String, String> {
-    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    collab::export_share(&conn, project_id)
-}
-
-#[tauri::command(async, rename_all = "snake_case")]
-pub fn export_share_file(state: State<'_, AppState>, project_id: i64) -> Result<docs::DocExport, String> {
-    let (content, project_name) = {
-        let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-        let content = collab::export_share(&conn, project_id)?;
-        let name = db::get_project(&conn, project_id)
-            .map_err(|e| e.to_string())?
-            .map(|p| p.name)
-            .unwrap_or_else(|| "project".into());
-        (content, name)
-    };
-    write_export_file(&project_name, "share", "json", &content)
-}
-
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn generate_code(spec: RequestSpec, vars: Vec<KeyValue>, language: String) -> Result<String, String> {
     convert::generate_code(&spec, &vars, &language)
@@ -677,24 +575,6 @@ pub fn generate_code(spec: RequestSpec, vars: Vec<KeyValue>, language: String) -
 #[tauri::command(async, rename_all = "snake_case")]
 pub fn parse_curl(command: String) -> Result<RequestSpec, String> {
     convert::parse_curl(&command)
-}
-
-// ---------------------------------------------------------------------------
-// API Agent
-// ---------------------------------------------------------------------------
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn agent_chat(app: AppHandle, state: State<'_, AppState>, messages: Vec<AgentMessage>) -> Result<AgentReply, String> {
-    let core = core(&state);
-    let emit = move |ev: Value| {
-        let _ = app.emit("agent:event", ev);
-    };
-    agent::chat(&core, &messages, Some(&emit)).await
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub async fn list_agent_models(cfg: AgentConfig) -> Result<Vec<String>, String> {
-    agent::list_models(&cfg).await
 }
 
 // ---------------------------------------------------------------------------
@@ -714,15 +594,6 @@ pub fn cookie_clear(state: State<'_, AppState>, project_id: i64) -> Result<(), S
     let engine = core.engine()?;
     engine.cookies.clear(project_id);
     Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Agent 写操作审批
-// ---------------------------------------------------------------------------
-
-#[tauri::command(rename_all = "snake_case")]
-pub fn agent_approve_tool(id: String, approved: bool) -> bool {
-    agent::resolve_tool_approval(&id, approved)
 }
 
 // ---------------------------------------------------------------------------
@@ -812,37 +683,6 @@ pub fn global_search(
     let conn = state.core.db.lock().map_err(|e| e.to_string())?;
     crate::search::global_search(&conn, &keyword, status.as_deref(), project_id)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::Path;
-
-    #[test]
-    fn app_folder_path_whitelists_data_and_exports() {
-        let base = Path::new("/tmp/apistudio-data");
-        assert_eq!(app_folder_path("data", base).unwrap(), base);
-        assert_eq!(app_folder_path("exports", base).unwrap(), base.join("exports"));
-        assert_eq!(app_folder_path("logs", base).unwrap(), base.join("logs"));
-    }
-
-    #[test]
-    fn app_folder_path_rejects_unknown_kind() {
-        let base = Path::new("/tmp/apistudio-data");
-        for bad in ["", "DATA", "downloads", "..", "../etc", "data/../../windows"] {
-            let err = app_folder_path(bad, base).unwrap_err();
-            assert!(err.contains("不支持的目录类型"), "kind={bad:?} err={err}");
-        }
-    }
-}
-
-
-#[tauri::command(async, rename_all = "snake_case")]
-pub fn import_share_project(state: State<'_, AppState>, content: String, workspace_id: i64) -> Result<Project, String> {
-    let conn = state.core.db.lock().map_err(|e| e.to_string())?;
-    collab::import_share_project(&conn, &content, workspace_id)
-}
-
 
 // ---------------------------------------------------------------------------
 // 环境激活（按工作区记录）

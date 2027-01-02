@@ -151,9 +151,9 @@ export const api = {
   exportProject: (project_id: number, format: string) => invoke<string>("export_project", { project_id, format }),
 
   // 接口文档
-  generateDocs: (project_id: number, format: string) => invoke<string>("generate_docs", { project_id, format }),
-  exportDocsFile: (project_id: number, format: string) =>
-    invoke<ExportFile>("export_docs_file", { project_id, format }),
+  generateDocs: (project_id: number, format: string, lang = "zh") => invoke<string>("generate_docs", { project_id, format, lang }),
+  exportDocsFile: (project_id: number, format: string, lang = "zh") =>
+    invoke<ExportFile>("export_docs_file", { project_id, format, lang }),
 
   // 分享（导出分享包 / 导入为新项目）
   exportShare: (project_id: number) => invoke<string>("export_share", { project_id }),

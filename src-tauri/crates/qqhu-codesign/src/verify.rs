@@ -367,36 +367,10 @@ fn verify_bytes(path: &Path, data: &[u8], rep: &mut VerifyReport) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{CaSpec, IdentitySpec};
-    use crate::store::CodeSignStore;
 
     fn setup_signed() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) {
         let tmp = tempfile::tempdir().unwrap();
-        let store = CodeSignStore::new(tmp.path().join("codesign"));
-        let ca = store
-            .create_ca(&CaSpec {
-                common_name: "测试根 CA".into(),
-                organization: None,
-                organizational_unit: None,
-                country: Some("CN".into()),
-                state: None,
-                locality: None,
-                validity_days: Some(365),
-                key_bits: Some(2048),
-            })
-            .unwrap();
-        let meta = store
-            .issue_identity(&IdentitySpec {
-                ca_id: Some(ca.id),
-                common_name: "测试签名证书".into(),
-                organization: None,
-                organizational_unit: None,
-                country: Some("CN".into()),
-                validity_days: Some(365),
-                key_bits: Some(2048),
-            })
-            .unwrap();
-        let id = store.load_identity(&meta.id).unwrap();
+        let id = crate::fixtures::identity();
         let pe = crate::pe::minimal_pe(128);
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let signed = rt.block_on(crate::sign::sign_pe_bytes(&pe, &id, &[], true)).unwrap();

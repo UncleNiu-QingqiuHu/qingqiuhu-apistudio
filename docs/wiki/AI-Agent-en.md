@@ -26,6 +26,12 @@ The model API key is encrypted like any other credential; see [Data & credential
 - **Failure triage**: hand a failing suite to the Agent to summarize why.
 - **Scaffolding**: say "create a list-orders request with pagination params and a status assertion" and it is done.
 
+## Conversation management and rendering
+
+- The "+" button in the panel header starts a new conversation, and the clock icon opens chat history where you can resume any session or delete it with the "×" button; sessions are stored in local `localStorage` (`apistudio.agentChats.v1`), keeping up to 30 conversations with the latest 200 turns each across restarts.
+- Assistant replies and streaming text are rendered as Markdown (headings, lists, tables, quotes and code blocks), raw HTML is always escaped and links are limited to http(s)/mailto/in-page anchors; tool arguments, tool results and JSON inside Markdown code fences are token-highlighted.
+- Model settings moved to a gear icon in the header so the new-chat and history buttons always have room; switching sessions is disabled while a reply is streaming so output cannot land in the wrong conversation.
+
 ## Boundaries and safety
 
 - Agent write operations are approval-gated; your data is never changed without confirmation.

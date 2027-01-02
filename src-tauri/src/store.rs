@@ -1684,7 +1684,9 @@ mod write_lock_tests {
         let started = std::time::Instant::now();
         drop(guard);
         let elapsed = started.elapsed();
-        assert!(elapsed < std::time::Duration::from_millis(150), "释放写锁不应等待心跳线程睡满 500ms，实际 {:?}", elapsed);
+        // 心跳周期为 500ms，阈值取 400ms：退回 sleep 的实现在测试先睡 30ms 后仍要等约 470ms 才会失败，
+        // 而正常实现只有几十毫秒；留出余量避免 Windows 文件 I/O 或调度抖动在 CI 上偶发误报
+        assert!(elapsed < std::time::Duration::from_millis(400), "释放写锁不应等待心跳线程睡满 500ms，实际 {:?}", elapsed);
     }
 
     #[test]

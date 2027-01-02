@@ -369,39 +369,9 @@ mod tests {
     use crate::cert as cert_mod;
     use std::io::Write;
 
-    fn identity() -> (tempfile::TempDir, SigningIdentity) {
-        let tmp = tempfile::tempdir().unwrap();
-        let store = crate::store::CodeSignStore::new(tmp.path().join("codesign"));
-        let ca = store
-            .create_ca(&CaSpec {
-                common_name: "测试根 CA".into(),
-                organization: None,
-                organizational_unit: None,
-                country: Some("CN".into()),
-                state: None,
-                locality: None,
-                validity_days: Some(365),
-                key_bits: Some(2048),
-            })
-            .unwrap();
-        let meta = store
-            .issue_identity(&IdentitySpec {
-                ca_id: Some(ca.id),
-                common_name: "测试签名证书".into(),
-                organization: None,
-                organizational_unit: None,
-                country: Some("CN".into()),
-                validity_days: Some(365),
-                key_bits: Some(2048),
-            })
-            .unwrap();
-        let id = store.load_identity(&meta.id).unwrap();
-        (tmp, id)
-    }
-
     #[test]
     fn batch_sign_without_timestamp_roundtrip() {
-        let (_tmp, id) = identity();
+        let id = crate::fixtures::identity();
         let work = tempfile::tempdir().unwrap();
         let pe = crate::pe::minimal_pe(333);
         let f1 = work.path().join("a.exe");
@@ -448,8 +418,8 @@ mod tests {
 
     #[test]
     fn third_party_signature_is_skipped() {
-        let (_tmp, id) = identity();
-        let (_tmp2, other) = identity();
+        let id = crate::fixtures::identity();
+        let other = crate::fixtures::other_identity();
         let work = tempfile::tempdir().unwrap();
         let pe = crate::pe::minimal_pe(64);
         let f = work.path().join("lib.dll");
@@ -478,7 +448,7 @@ mod tests {
 
     #[test]
     fn bad_timestamp_fails_without_touching_original() {
-        let (_tmp, id) = identity();
+        let id = crate::fixtures::identity();
         let work = tempfile::tempdir().unwrap();
         let pe = crate::pe::minimal_pe(64);
         let f = work.path().join("a.exe");

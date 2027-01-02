@@ -55,6 +55,9 @@ jobs:
     name: Rust 工作区测试（${{ matrix.os }}）
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # CI 只跑测试不调试，关掉 dev/test 档的 DWARF 调试信息可显著缩短编译链接与缓存体积；release 产物不受影响
+      CARGO_PROFILE_DEV_DEBUG: "0"
     strategy:
       fail-fast: false
       matrix:
@@ -62,17 +65,6 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: 安装 pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 10.26.2
-
-      - name: 安装 Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: pnpm
 
       - name: 安装 Linux 系统依赖
         if: runner.os == 'Linux'
@@ -83,12 +75,6 @@ jobs:
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
             librsvg2-dev libssl-dev libxdo-dev patchelf
 
-      - name: 安装前端依赖并构建前端产物
-        shell: bash
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
-
       - name: 安装 Rust 稳定工具链
         shell: bash
         run: |
@@ -97,11 +83,16 @@ jobs:
           rustc -V
           cargo -V
 
+      # cargo test 走 dev 档，未启用 custom-protocol 时 Tauri 使用 devUrl、不读取 frontendDist，
+      # 因此 Rust 任务不再安装 Node / pnpm 或构建前端产物；前端校验由 frontend 任务负责，
+      # Dogfood 步骤里的 node scripts/ci-smoke-server.mjs 使用托管运行器预装的 Node 即可。
       - name: 缓存 Cargo 构建产物
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "src-tauri -> target"
           shared-key: ci-${{ matrix.os }}
+          # PR（refs/pull/N/merge）的缓存只对该 PR 可见却同样占用 10 GB 仓库额度，只允许 main 保存
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: 安装 clippy 组件
         if: matrix.os == 'ubuntu-24.04'
@@ -120,18 +111,23 @@ jobs:
       - name: Dogfood 无界面执行器（--run 冒烟 + 未识别 flag 必须退出 3）
         shell: bash
         run: |
+          # 先装一次调试二进制，后续三次执行直接跑产物，避免重复进入 cargo；Windows 运行时补 .exe 后缀
+          cargo build --locked --manifest-path src-tauri/Cargo.toml --bin apistudio-mcp
+          BIN="src-tauri/target/debug/apistudio-mcp"
+          if [ -f "$BIN.exe" ]; then BIN="$BIN.exe"; fi
           # 起本地 HTTP 服务作为压测/回归目标，证明退出码 0 的全链路在本仓库可复现
           node scripts/ci-smoke-server.mjs &
           SERVER_PID=$!
           trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
           sleep 1
-          cargo run --locked --manifest-path src-tauri/Cargo.toml --bin apistudio-mcp -- --run fixtures/ci-workspace --suite 冒烟 --env ci
-          # 未识别 flag 必须报用法并退出 3，而不是静默回落 MCP stdio 后因 stdin EOF 退出 0（假绿）
-          if cargo run --locked --manifest-path src-tauri/Cargo.toml --bin apistudio-mcp -- --bogus >bogus.log 2>&1; then
-            echo "--bogus 未按预期失败（应为退出 3）"; cat bogus.log; exit 1
-          fi
-          CODE=$(cargo run --locked --manifest-path src-tauri/Cargo.toml --bin apistudio-mcp -- --bogus >/dev/null 2>&1; echo $?)
+          "$BIN" --run fixtures/ci-workspace --suite 冒烟 --env ci
+          # 未识别 flag 必须报用法并退出 3，而不是静默回落 MCP stdio 后因 stdin EOF 退出 0（假绿）；
+          # 只执行一次，同时取出退出码与输出检查
+          set +e
+          "$BIN" --bogus >bogus.log 2>&1
+          CODE=$?
+          set -e
           if [ "$CODE" != "3" ]; then
-            echo "--bogus 退出码应为 3，实际 $CODE"; exit 1
+            echo "--bogus 退出码应为 3，实际 $CODE"; cat bogus.log; exit 1
           fi
           grep -q "用法" bogus.log || { echo "未输出用法说明"; cat bogus.log; exit 1; }

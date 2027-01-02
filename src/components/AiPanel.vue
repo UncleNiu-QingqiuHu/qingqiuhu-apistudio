@@ -2,9 +2,12 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api } from "../api";
-import { t, type MessageKey } from "../i18n";
+import JsonView from "./JsonView.vue";
+import MarkdownView from "./MarkdownView.vue";
+import { locale, t, type MessageKey } from "../i18n";
 import { errText, useAppStore } from "../stores/app";
-import type { AgentConfig, AgentMessage, AgentToolTrace } from "../types";
+import { useAgentChat, type ChatSession, type ChatTurn } from "../composables/useAgentChat";
+import type { AgentConfig, AgentMessage } from "../types";
 
 type Effort = "low" | "medium" | "high" | "max";
 const EFFORTS: Effort[] = ["low", "medium", "high", "max"];
@@ -12,15 +15,6 @@ const COMPOSER_H_KEY = "apistudio.composerHeight";
 const COMPOSER_H_DEFAULT = 112;
 const COMPOSER_H_MIN = 72;
 const COMPOSER_H_MAX = 420;
-
-interface ChatTurn {
-  id: number;
-  role: "user" | "assistant";
-  content: string;
-  steps?: AgentToolTrace[];
-  error?: string;
-  pending?: boolean;
-}
 
 interface LiveEvent {
   type: string;
@@ -44,7 +38,7 @@ defineProps<{ collapsed: boolean }>();
 const emit = defineEmits<{ (e: "toggle"): void }>();
 
 const store = useAppStore();
-const turns = ref<ChatTurn[]>([]);
+const { turns, sortedSessions, activeId, persist, newChat, selectChat, deleteSession } = useAgentChat();
 const input = ref("");
 const sending = ref(false);
 const liveText = ref("");
@@ -55,9 +49,11 @@ const modelOpen = ref(false);
 const effortOpen = ref(false);
 const modelRef = ref<HTMLElement | null>(null);
 const effortRef = ref<HTMLElement | null>(null);
+const histRef = ref<HTMLElement | null>(null);
+const histOpen = ref(false);
 const refreshingModels = ref(false);
 const composerHeight = ref(readComposerHeight());
-let turnSeq = 0;
+let turnSeq = Date.now();
 let unlisten: UnlistenFn | null = null;
 
 const EXAMPLES = computed(() => [t("agent.ex.1"), t("agent.ex.2"), t("agent.ex.3"), t("agent.ex.4"), t("agent.ex.5")]);
@@ -172,12 +168,14 @@ function onDocPointerDown(e: PointerEvent) {
   if (!node) return;
   if (modelOpen.value && modelRef.value && !modelRef.value.contains(node)) modelOpen.value = false;
   if (effortOpen.value && effortRef.value && !effortRef.value.contains(node)) effortOpen.value = false;
+  if (histOpen.value && histRef.value && !histRef.value.contains(node)) histOpen.value = false;
 }
 
 function onDocKeydown(e: KeyboardEvent) {
   if (e.key !== "Escape") return;
   modelOpen.value = false;
   effortOpen.value = false;
+  histOpen.value = false;
 }
 
 onMounted(async () => {
@@ -237,6 +235,8 @@ async function send(text?: string) {
   liveText.value = "";
   liveEvents.value = [];
   approvals.value = [];
+  // 先把用户这一轮落入会话（pending 的助手占位不落盘）
+  persist();
   void scrollToBottom();
   try {
     const history = historyForApi();
@@ -257,15 +257,41 @@ async function send(text?: string) {
     liveText.value = "";
     liveEvents.value = [];
     approvals.value = [];
+    persist();
     void scrollToBottom();
   }
 }
 
-function clearChat() {
-  turns.value = [];
-  liveText.value = "";
-  liveEvents.value = [];
-  approvals.value = [];
+function startNewChat() {
+  if (sending.value) return;
+  histOpen.value = false;
+  modelOpen.value = false;
+  effortOpen.value = false;
+  newChat();
+}
+
+function toggleHistory() {
+  if (sending.value) return;
+  modelOpen.value = false;
+  effortOpen.value = false;
+  histOpen.value = !histOpen.value;
+}
+
+function openSession(id: string) {
+  if (sending.value) return;
+  histOpen.value = false;
+  selectChat(id);
+  scrollToBottom();
+}
+
+function removeSession(id: string) {
+  deleteSession(id);
+  if (!sortedSessions.value.length) histOpen.value = false;
+  scrollToBottom();
+}
+
+function sessionMeta(s: ChatSession): string {
+  return `${t("agent.turnsCount", { n: s.turns.length })} · ${new Date(s.updatedAt).toLocaleString(locale.value === "en" ? "en-US" : "zh-CN")}`;
 }
 
 function formatArgs(args: unknown): string {
@@ -317,8 +343,45 @@ function gotoSettings() {
         </span>
         <span v-if="!store.settings.agent.api_key" class="pill warn">{{ t("agent.noKeyPill") }}</span>
         <span class="spacer"></span>
-        <button class="btn xs" type="button" @click="gotoSettings">{{ t("agent.modelSettings") }}</button>
-        <button class="btn xs" type="button" :disabled="sending || !turns.length" @click="clearChat">{{ t("agent.clearChat") }}</button>
+        <button class="icon-btn" type="button" :title="t('agent.modelSettings')" :aria-label="t('agent.modelSettings')" @click="gotoSettings">
+          <span aria-hidden="true">⚙</span>
+        </button>
+        <button class="icon-btn" type="button" :title="t('agent.newChat')" :aria-label="t('agent.newChat')" :disabled="sending" @click="startNewChat">
+          <span aria-hidden="true">＋</span>
+        </button>
+        <div ref="histRef" class="chip-dd">
+          <button
+            class="icon-btn"
+            type="button"
+            :title="t('agent.history')"
+            :aria-label="t('agent.history')"
+            :aria-expanded="histOpen"
+            aria-haspopup="menu"
+            :disabled="sending"
+            @click="toggleHistory"
+          >
+            <span aria-hidden="true">◷</span>
+          </button>
+          <div v-if="histOpen" class="chip-menu hist-menu" role="menu">
+            <div class="chip-menu-title">{{ t("agent.history") }}</div>
+            <div v-if="!sortedSessions.length" class="chip-empty">{{ t("agent.historyEmpty") }}</div>
+            <div v-for="s in sortedSessions" :key="s.id" class="hist-item" :class="{ active: s.id === activeId }">
+              <button type="button" class="hist-open" role="menuitem" @click="openSession(s.id)">
+                <span class="ellipsis hist-title">{{ s.title || t("agent.untitled") }}</span>
+                <span class="hist-meta">{{ sessionMeta(s) }}</span>
+              </button>
+              <button
+                type="button"
+                class="hist-del"
+                :title="t('agent.historyDelete')"
+                :aria-label="t('agent.historyDelete')"
+                @click.stop="removeSession(s.id)"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        </div>
         <button class="icon-btn" type="button" :title="t('ai.collapse')" :aria-label="t('ai.collapse')" @click="emit('toggle')">
           <span aria-hidden="true">›</span>
         </button>
@@ -352,7 +415,7 @@ function gotoSettings() {
                       <span class="pill warn">{{ t("agent.approvalTitle") }}</span>
                       <code>{{ a.name }}</code>
                     </div>
-                    <pre v-if="a.arguments">{{ formatArgs(a.arguments) }}</pre>
+                    <JsonView v-if="a.arguments" :text="formatArgs(a.arguments)" />
                     <div v-if="a.decision === 'approved'" class="muted small">{{ t("agent.approved") }}</div>
                     <div v-else-if="a.decision === 'denied'" class="muted small">{{ t("agent.denied") }}</div>
                     <div v-else class="approval-actions">
@@ -365,14 +428,14 @@ function gotoSettings() {
                   <div v-for="(ev, i) in liveEvents.filter((x) => x.type === 'tool_call').slice(-6)" :key="i" class="live-tool">
                     <span class="pill info">{{ t("agent.callingTool") }}</span>
                     <code>{{ ev.name }}</code>
-                    <pre v-if="ev.arguments">{{ formatArgs(ev.arguments) }}</pre>
+                    <JsonView v-if="ev.arguments" :text="formatArgs(ev.arguments)" />
                   </div>
                 </div>
-                <div v-if="liveText" class="text live-text">{{ liveText }}</div>
+                <div v-if="liveText" class="live-text"><MarkdownView :source="liveText" /></div>
                 <div class="thinking"><span class="spinner"></span>{{ t("agent.thinking") }}</div>
               </div>
               <template v-else>
-                <div v-if="turn.content" class="text">{{ turn.content }}</div>
+                <div v-if="turn.content" class="md-text"><MarkdownView :source="turn.content" /></div>
                 <div v-if="turn.steps && turn.steps.length" class="steps">
                   <details v-for="(s, i) in turn.steps" :key="i" class="step" :open="!s.ok">
                     <summary>
@@ -381,9 +444,9 @@ function gotoSettings() {
                     </summary>
                     <div class="step-detail">
                       <div class="muted small">{{ t("agent.params") }}</div>
-                      <pre>{{ formatArgs(s.arguments) }}</pre>
+                      <JsonView :text="formatArgs(s.arguments)" />
                       <div class="muted small">{{ t("agent.result") }}</div>
-                      <pre>{{ s.result }}</pre>
+                      <JsonView :text="s.result" />
                     </div>
                   </details>
                 </div>
@@ -582,6 +645,15 @@ function gotoSettings() {
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 130px;
+}
+.ai-head .pill {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-title {
+  flex: none;
 }
 .icon-btn {
   width: 26px;
@@ -1047,5 +1119,175 @@ function gotoSettings() {
 .approval-actions {
   display: flex;
   gap: 6px;
+}
+
+/* 助手回复 Markdown 排版：表格、代码块与列表在 420px 侧栏内可横向滚动，不撑破气泡 */
+.md-text {
+  font-size: 13.5px;
+  line-height: 1.7;
+  word-break: break-word;
+}
+.md-text :deep(.md-view > :first-child),
+.live-text :deep(.md-view > :first-child) {
+  margin-top: 0;
+}
+.md-text :deep(.md-view > :last-child),
+.live-text :deep(.md-view > :last-child) {
+  margin-bottom: 0;
+}
+.md-text :deep(p),
+.live-text :deep(p) {
+  margin: 0 0 8px;
+}
+.md-text :deep(ul),
+.md-text :deep(ol),
+.live-text :deep(ul),
+.live-text :deep(ol) {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+.md-text :deep(h1),
+.md-text :deep(h2),
+.md-text :deep(h3),
+.md-text :deep(h4),
+.live-text :deep(h1),
+.live-text :deep(h2),
+.live-text :deep(h3),
+.live-text :deep(h4) {
+  margin: 10px 0 6px;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.md-text :deep(code),
+.live-text :deep(code) {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  background: var(--inline-code-bg);
+  color: var(--inline-code-text);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+.md-text :deep(pre),
+.live-text :deep(pre) {
+  margin: 6px 0 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  overflow: auto;
+  max-height: 260px;
+}
+.md-text :deep(pre code),
+.live-text :deep(pre code) {
+  background: transparent;
+  padding: 0;
+  color: var(--text);
+  white-space: pre;
+}
+.md-text :deep(table),
+.live-text :deep(table) {
+  border-collapse: collapse;
+  margin: 6px 0 8px;
+  font-size: 12.5px;
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.md-text :deep(th),
+.md-text :deep(td),
+.live-text :deep(th),
+.live-text :deep(td) {
+  border: 1px solid var(--border);
+  padding: 4px 7px;
+  text-align: left;
+  vertical-align: top;
+}
+.md-text :deep(th),
+.live-text :deep(th) {
+  background: var(--code-bg);
+  font-weight: 600;
+}
+.md-text :deep(a),
+.live-text :deep(a) {
+  color: var(--primary);
+  text-decoration: underline;
+  word-break: break-all;
+}
+.md-text :deep(blockquote),
+.live-text :deep(blockquote) {
+  margin: 6px 0 8px;
+  padding: 2px 10px;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-2);
+}
+.md-text :deep(hr),
+.live-text :deep(hr) {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 10px 0;
+}
+.hist-menu {
+  top: calc(100% + 6px);
+  bottom: auto;
+  right: 0;
+  left: auto;
+  width: 280px;
+  max-height: 340px;
+  overflow: auto;
+}
+.hist-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+.hist-item:hover,
+.hist-item.active {
+  background: var(--ghost-hover);
+}
+.hist-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 5px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.hist-title {
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.hist-meta {
+  font-size: 11px;
+  color: var(--muted);
+}
+.hist-del {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.hist-del:hover {
+  background: var(--danger-soft, rgba(239, 68, 68, 0.14));
+  color: var(--danger);
+}
+.icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 </style>

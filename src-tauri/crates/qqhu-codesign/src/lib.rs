@@ -12,6 +12,8 @@
 
 pub mod cert;
 pub mod der;
+#[cfg(test)]
+mod fixtures;
 pub mod model;
 pub mod pe;
 pub mod pkcs7;

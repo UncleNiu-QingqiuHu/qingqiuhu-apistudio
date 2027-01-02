@@ -93,6 +93,8 @@ jobs:
         with:
           workspaces: "src-tauri -> target"
           shared-key: release-${{ matrix.platform }}
+          # tag 运行可恢复默认分支（main）由 warm-release-cache.yml 预热保存的缓存；每个 tag 各存一份只会挤占额度
+          save-if: false
 
       - name: Windows 构建、Authenticode 签名与安装包签名
         if: runner.os == 'Windows'

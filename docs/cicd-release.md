@@ -1,11 +1,11 @@
 # CI/CD 自动发版说明（GitHub Actions）
 
 > 状态：流水线、发布脚本与签名材料已落盘（2026-12-31），已完成首个自动发版 `v0.6.0`，运行证据见第 8 节
-> 关联文件：`.github/workflows/ci.yml`、`.github/workflows/release.yml`、`scripts/ci/release.mjs`、`scripts/sign-release.ps1`、`scripts/sync-version.mjs`、`src-tauri/crates/qqhu-codesign`、`src-tauri/crates/qqhu-secret`、`assets/QingqiuhuCodeSignRootCA.cer`
+> 关联文件：`.github/workflows/ci.yml`、`.github/workflows/release.yml`、`.github/workflows/warm-release-cache.yml`、`scripts/ci/release.mjs`、`scripts/sign-release.ps1`、`scripts/sync-version.mjs`、`src-tauri/crates/qqhu-codesign`、`src-tauri/crates/qqhu-secret`、`assets/QingqiuhuCodeSignRootCA.cer`
 
 ## 1. 流水线结构
 
-`ci.yml` 在拉取请求、推送 `main` 与手工触发时运行，其中 `frontend` 任务在 Ubuntu 上执行 `pnpm install --frozen-lockfile`、`node scripts/sync-version.mjs --check` 与 `pnpm build`（含 `vue-tsc` 类型检查），`rust` 任务在 `windows-latest`、`ubuntu-24.04`、`macos-15-intel` 三平台矩阵上先安装 Linux 的 `libwebkit2gtk-4.1-dev` 等系统依赖并构建前端产物，再执行 `cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml` 运行主程序与 `qqhu-codesign`、`qqhu-secret` 两个工作区成员的全量测试，所有第三方 Action 均按提交 SHA 锁定并对 `src-tauri -> target` 的 Cargo 构建产物做缓存。
+`ci.yml` 在拉取请求、推送 `main` 与手工触发时运行，其中 `frontend` 任务在 Ubuntu 上执行 `pnpm install --frozen-lockfile`、`node scripts/sync-version.mjs --check` 与 `pnpm build`（含 `vue-tsc` 类型检查），`rust` 任务在 `windows-latest`、`ubuntu-24.04`、`macos-15-intel` 三平台矩阵上先安装 Linux 的 `libwebkit2gtk-4.1-dev` 等系统依赖，再执行 `cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml` 运行主程序与 `qqhu-codesign`、`qqhu-secret` 两个工作区成员的全量测试；Rust 任务不再安装 Node / pnpm 或构建前端产物（`cargo test` 走 dev 档、未启用 `custom-protocol`，Tauri 使用 `devUrl` 不读取 `frontendDist`），并通过 `CARGO_PROFILE_DEV_DEBUG=0` 关闭测试档调试信息以缩短编译与缓存体积，所有第三方 Action 均按提交 SHA 锁定，对 `src-tauri -> target` 的 Cargo 构建产物做缓存并只在 `main` 上保存（PR 运行只读恢复）。`warm-release-cache.yml` 在推送 `main` 且 `src-tauri/Cargo.lock`、`src-tauri/Cargo.toml`、子 crate 的 `Cargo.toml` 或该工作流自身变化时（以及手工触发时）运行，用与 `release.yml` 相同的四平台矩阵、`shared-key: release-<platform>` 与 `pnpm tauri build --no-bundle`（Windows 追加 `qqhu-codesign` 签名 CLI）在默认分支预热 release 缓存；由于 GitHub 缓存规则允许 tag 运行恢复默认分支保存的条目，`release.yml` 的 rust-cache 设为 `save-if: false` 只读不写，新 tag 的依赖编译因此由约 9 分钟降到 1 分钟量级，且同一把缓存键只占用一份仓库额度。`src-tauri/Cargo.toml` 的 release profile 采用 `lto = "thin"` 与 `codegen-units = 16`（替代 `lto = true`、`codegen-units = 1`），以主程序与 `apistudio-mcp` 体积约增 16% 的代价把主 crate 的 LTO 链接耗时从十余分钟压到数分钟，`crate-type` 收敛为 `rlib`（桌面端 `tauri build` 以 `--bins` 只链接 rlib，移动端目标需恢复 `staticlib`/`cdylib`）。
 
 `release.yml` 由推送 `v*` 语义化标签触发，先由 `verify` 任务调用 `scripts/ci/release.mjs check` 校验标签版本与 `src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`package.json`、`src-tauri/tauri.conf.json` 四处版本号以及 `CHANGELOG.md` 条目完全一致，任何一处不一致立即失败且不进入构建；随后 `build` 任务在四个平台并行构建，其中 `windows-latest` 产出 `windows-x86_64`，`ubuntu-24.04` 产出 `linux-x86_64`，`macos-latest`（Apple Silicon）产出 `darwin-aarch64`，`macos-15-intel` 产出 `darwin-x86_64`，每个平台构建完成后由 `release.mjs stage` 把产物复制为 ASCII 资产名（`qingqiuhu-apistudio_<版本>_<架构>…`）并写出该平台的清单片段；四个平台全部成功后 `publish` 任务合并清单片段生成 `latest.json`、从 `CHANGELOG.md` 抽取本版本发布说明、复制根证书资产，并创建或更新带 `latest` 标记的 GitHub Release，最后调用 `release.mjs verify` 在线校验 `releases/latest/download/latest.json` 版本、四个平台键与各资产下载地址均可达。
 
@@ -57,7 +57,7 @@ node scripts/ci/release.mjs check --tag v0.6.0          # 期望四处一致 + C
 node scripts/ci/release.mjs check --tag v0.7.0          # 期望退出码 1
 node scripts/ci/release.mjs notes --version 0.6.0 | head -6
 pnpm version:sync --check
-node --check scripts/ci/release.mjs && pnpm dlx js-yaml .github/workflows/ci.yml > /dev/null && pnpm dlx js-yaml .github/workflows/release.yml > /dev/null
+node --check scripts/ci/release.mjs && pnpm dlx js-yaml .github/workflows/ci.yml > /dev/null && pnpm dlx js-yaml .github/workflows/release.yml > /dev/null && pnpm dlx js-yaml .github/workflows/warm-release-cache.yml > /dev/null
 pwsh -NoProfile -File scripts\sign-release.ps1 -StoreDir <临时证书库> -IdentityId <身份id> -Build -Bundle
 ```
 

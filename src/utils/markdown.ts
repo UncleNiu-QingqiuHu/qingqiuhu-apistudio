@@ -2,7 +2,9 @@
 //
 // 支持：标题（# ~ ####，生成锚点 id 与目录项）、段落、无序 / 有序列表、围栏代码块、引用、分割线、
 // 行内代码、加粗、链接（仅页内锚点与 http(s)，外链自动带 noopener）；
-// 渲染前统一做 HTML 转义，再套用受控标签，因此不会把文档里的尖括号或脚本当 HTML 执行。
+// ```json 围栏块按 tokenizeJsonLine 着色；渲染前统一做 HTML 转义，再套用受控标签，因此不会把文档里的尖括号或脚本当 HTML 执行。
+
+import { formatJsonForDisplay, jsonHighlightHtml } from "./highlight";
 
 export interface MarkdownHeading {
   id: string;
@@ -70,6 +72,7 @@ export function renderMarkdown(md: string): MarkdownResult {
     }
 
     if (/^```/.test(line.trim())) {
+      const lang = line.trim().slice(3).trim().split(/\s+/)[0]?.toLowerCase() ?? "";
       const buf: string[] = [];
       i++;
       while (i < lines.length && !/^```\s*$/.test(lines[i].trim())) {
@@ -77,7 +80,15 @@ export function renderMarkdown(md: string): MarkdownResult {
         i++;
       }
       if (i < lines.length) i++;
-      html.push(`<pre><code>${escapeHtml(buf.join("\n"))}</code></pre>`);
+      const code = buf.join("\n");
+      if (lang === "json" || lang === "jsonc") {
+        const formatted = formatJsonForDisplay(code);
+        if (formatted.isJson) {
+          html.push(`<pre><code class="language-json">${jsonHighlightHtml(formatted.text)}</code></pre>`);
+          continue;
+        }
+      }
+      html.push(`<pre><code${lang ? ` class="language-${escapeHtml(lang)}"` : ""}>${escapeHtml(code)}</code></pre>`);
       continue;
     }
 
